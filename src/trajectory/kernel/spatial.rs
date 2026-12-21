@@ -4,7 +4,6 @@ use super::{rotate, sqrt, Quat, Vec3, FORWARD};
 use libm::{acos, sin};
 
 /// A published pose row: position xyz, a reserved zero, then quaternion xyzw.
-#[cfg(any(not(target_arch = "wasm32"), feature = "motion"))]
 pub type PackedPose = [f32; 8];
 
 /// Fill cumulative travel by tick and record the starting tick of each moving span.
@@ -108,7 +107,6 @@ pub(crate) fn interpolate(
     }
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "motion"))]
 mod owned {
     use super::{station, walk};
 
@@ -228,7 +226,6 @@ mod owned {
     }
 }
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "motion"))]
 pub use owned::{prepare, PrepareError, PreparedStations};
 #[cfg(feature = "motion")]
 pub(crate) use owned::{prepare_detailed, PreparationFailure};

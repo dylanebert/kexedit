@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import type { Path } from "../../src/path/path";
-import type { Refusal } from "../../src/trajectory/policies";
+import type { Refusal } from "../../src/trajectory/motion-types";
 import type { Trajectory, EndReason } from "../../src/trajectory/trajectory";
 import type { EvaluateMotion } from "./motion-analytic";
 import type { Target } from "./motion-target";

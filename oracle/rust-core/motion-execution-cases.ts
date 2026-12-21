@@ -1,6 +1,5 @@
-import type { Input } from "../../src/trajectory/integrator";
-import type { RideSource } from "../../src/trajectory/ride";
-import { sources } from "./motion-source-cases";
+import type { Input } from "../../src/trajectory/motion-types";
+import { sources, type RideSource } from "./motion-source-cases";
 
 export const hold: Input = { omega: [0, 0, 0], a: 0 };
 export type Edit = { from: number; count: number; input: Input };

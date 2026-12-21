@@ -40,6 +40,4 @@ time timeout 30s bash -euo pipefail -c '
     cargo test --quiet --locked --manifest-path "$1/Cargo.toml" \
         --target-dir "$2" --test spatial_poses --test spatial_preparation
     bun test ./oracle/rust-core/spatial-poses.check.ts
-    bun src/trajectory/kernel/build.ts --check
-    bun test src/trajectory/execution.test.ts src/trajectory/wasm.test.ts
 ' _ "$kernel" "$scratch/candidate-target"

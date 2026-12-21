@@ -1,5 +1,4 @@
-import type { State } from "../../src/trajectory/integrator";
-import type { Intent } from "../../src/trajectory/policies";
+import type { Intent, State } from "../../src/trajectory/motion-types";
 import { laneOf, TICK_FLOATS, type RideConstants, type TrajectoryHeader } from "../../src/trajectory/trajectory";
 
 const initial: State = { position: [-0, 2, 0], rotation: [-0, 0, 0, -1], speed: 8, distance: -0 };

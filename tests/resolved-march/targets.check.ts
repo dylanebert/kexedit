@@ -1,44 +1,34 @@
 import { beforeAll, test } from "bun:test";
 import { check } from "../../oracle/rust-core/compare";
 import { checkOrder, error, flat, helix, initial, inputsAt, truth, varying, varyingBounds } from "../../oracle/rust-core/rk4";
-import { createRide } from "../../src/trajectory/execution";
-import type { Input, State } from "../../src/trajectory/integrator";
-import { compareTrace, nativeTrace, type Trace } from "./trace";
+import { loadPolicyTransfers, targets } from "../../oracle/rust-core/policy-targets";
+import type { Input, State } from "../../src/trajectory/motion-types";
+import { compareTrace, type Trace } from "./trace";
 
-// A cold release build does not belong in the first trace's 250 ms budget.
-beforeAll(() => {
-    const build = Bun.spawnSync(["cargo", "build", "--locked", "--release", "--example", "march_trace"], {
-        cwd: `${import.meta.dir}/../../src/trajectory/kernel`, stderr: "inherit",
-    });
-    check("native", "release march build exit code", build.exitCode, 0);
+type Target = typeof targets[number];
+const transfers = {} as Record<Target, Awaited<ReturnType<typeof loadPolicyTransfers<"resolvedTrace">>>>;
+beforeAll(async () => {
+    for (const target of targets) transfers[target] = await loadPolicyTransfers(target, ["resolvedTrace"]);
 }, 30_000);
 
 const roundoff = 1e-9;
 const uniform = (bound: number) => Array<number>(9).fill(bound);
 
-function wasmTrace(state: State, inputs: readonly Input[], rate: number): Trace {
-    const ride = createRide({
-        chunk: 1, ticks: inputs.length + 1, poses: 128, rate,
-        constants: { g: 8, heartToCom: 0, friction: 0, drag: 0, mass: 1 },
-    });
-    ride.setInitial(state);
-    ride.setInputs(inputs);
-    ride.march();
-    // Each boundary is the full f64 state from the production WASM march;
-    // the packed trajectory would hide errors below binary32 precision.
-    const { count, endTick } = ride.trajectory().header;
-    check("wasm", "endTick", endTick, inputs.length);
-    check("wasm", "count", count, inputs.length + 1);
-    const bounds = ride.boundaries();
-    return Array.from({ length: count }, (_, i) => Array.from(bounds.subarray(i * 9, (i + 1) * 9)));
+function releaseTrace(target: Target, state: State, inputs: readonly Input[], rate: number): Trace {
+    const source = Float64Array.from([1 / rate, ...flat(state), ...inputs.flatMap(({ omega, a }) => [...omega, a])]);
+    // The packed trajectory would hide errors below binary32 precision.
+    const rows = new Float64Array(9 * (inputs.length + 1)).fill(NaN);
+    const count = transfers[target].resolvedTrace(source, inputs.length, rows, new Uint8Array(0));
+    check(target, "trace count", count, inputs.length + 1);
+    return Array.from({ length: count }, (_, i) => Array.from(rows.subarray(i * 9, (i + 1) * 9)));
 }
 
 function compareTargets(
     name: string, state: State, inputs: readonly Input[], rate: number,
     expected: Trace, boundsAt: (tick: number) => readonly number[],
 ) {
-    const native = nativeTrace(state, inputs, rate);
-    const wasm = wasmTrace(state, inputs, rate);
+    const native = releaseTrace("native", state, inputs, rate);
+    const wasm = releaseTrace("wasm", state, inputs, rate);
     compareTrace(`native ${name}`, native, expected, boundsAt, true);
     compareTrace(`wasm ${name}`, wasm, expected, boundsAt, true);
     // The two builds evaluate the same f64 transition with the same libm

@@ -1,5 +1,4 @@
-import type { Input, State } from "../../src/trajectory/integrator";
-import type { Intent, Refusal } from "../../src/trajectory/policies";
+import type { Input, Intent, Refusal, State } from "../../src/trajectory/motion-types";
 import { check, compare } from "../../oracle/rust-core/compare";
 
 export const rate = 2;

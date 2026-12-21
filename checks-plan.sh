@@ -6,8 +6,7 @@ select_local_checks() {
         case "$path" in
             checks-plan.sh|tests/check-selection.sh) ;;
             README.md|CONTRIBUTING.md|AGENTS.md|docs/*.md|*/README.md) ;;
-            src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|src/trajectory/kernel/build.ts|\
-            src/trajectory/kernel/nightly|src/trajectory/kernel.wasm.ts|\
+            src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
             tests/resolved-march/*|tests/driven-policy/*|oracle/rust-core/policy-targets.check.ts|\
             oracle/rust-core/publication-targets.check.ts) kernel=kernel-local ;;
             src/authoring/rust/*|scripts/build-native-cli.sh|scripts/kexedit-native.sh|\
@@ -83,9 +82,8 @@ select_checks() {
             oracle/rust-core/saved-ride-release-reference.jsonl|oracle/rust-core/v[56]-motion-reference.jsonl|\
             oracle/rust-core/v1-v4-motion-reference.jsonl|src/authoring/first-drop.kex|src/authoring/geometric-handoff.kex|\
             src/authoring/prescriptions.ts|\
-            src/trajectory/execution.ts|src/trajectory/integrator.ts|src/trajectory/kernel.wasm.ts|src/trajectory/norm.ts|\
-            src/trajectory/observation.fixture.ts|src/trajectory/observe.ts|src/trajectory/policies.ts|\
-            src/trajectory/resample.ts|src/trajectory/ride.ts|src/trajectory/trajectory.ts|src/trajectory/transport.ts|\
+            src/trajectory/motion-types.ts|src/trajectory/observation.fixture.ts|\
+            src/trajectory/trajectory.ts|src/trajectory/transport.ts|\
             src/path/path.ts|src/path/placement.ts|src/path/segments.ts|src/path/view.ts|\
             src/timeline/lanes.ts|src/timeline/observations.ts|src/playback.ts|src/presentation.ts|src/ride.ts|\
             src/rider-view.ts|src/transport.ts|src/view-scene.check.ts|src/world.ts|tests/preload.ts) view_wasm=view-wasm ;;
@@ -148,9 +146,9 @@ select_checks() {
             oracle/rust-core/v[56]-motion-reference.jsonl|oracle/rust-core/legacy-key-*.tsv) authoring=authoring-rust ;;
             src/authoring/legacy_keys.rs|src/authoring/legacy_regions.rs)
                 kernel=kernel; authoring=authoring-rust; focus=focus ;;
-            # Rust, not its TS consumers: kernel verifies the release bytes are unchanged.
+            # Rust changes qualify both release targets.
             src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.toml|src/trajectory/kernel/Cargo.lock) kernel=kernel ;;
-            src/trajectory/kernel/build.ts|src/trajectory/kernel/nightly|src/authoring/*.rs|\
+            src/authoring/*.rs|\
             tests/driven-policy/*|tests/resolved-march/*|oracle/rust-core/execution*|\
             oracle/rust-core/check-execution-*|oracle/rust-core/*spatial-*) kernel=kernel; focus=focus ;;
             oracle/rust-core/*)
@@ -159,11 +157,6 @@ select_checks() {
             src/trajectory/*.test.ts|src/path/*.test.ts) focus=focus ;;
             src/*.test.ts) application=application ;;
             src/path/*.fixture.ts) focus=focus ;;
-            src/trajectory/kernel.wasm.ts)
-                kernel=kernel; focus=focus; browser=${browser:-browser-smoke} ;;
-            src/trajectory/train.ts) application=application ;;
-            src/trajectory/observe.ts)
-                application=application; gpu=gpu; browser=browser ;;
             src/trajectory/*.ts|src/path/path.ts)
                 kernel=kernel; application=application; gpu=gpu; browser=browser ;;
             tests/native-cli.ts) application=application; gpu=gpu; browser=browser ;;

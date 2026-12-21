@@ -1,7 +1,6 @@
 import { dlopen, suffix } from "bun:ffi";
 import { resolve } from "node:path";
-import type { State } from "../../src/trajectory/integrator";
-import type { Intent, Refusal } from "../../src/trajectory/policies";
+import type { Intent, Refusal, State } from "../../src/trajectory/motion-types";
 import { TICK_BYTES, TICK_LANES, type RideConstants } from "../../src/trajectory/trajectory";
 import type { Trace } from "../../tests/driven-policy/cases";
 import { check } from "./compare";

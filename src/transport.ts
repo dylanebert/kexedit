@@ -3,11 +3,9 @@ import { LaneDisplay, readRide, RideHeader, Transport, type RideEntity } from ".
 import { scrub } from "./trajectory/transport";
 import { MotionPlugin, TransportSystem } from "./playback";
 import type { LaneSpan } from "./timeline/lanes";
-import { observationSeries, projectObservations, type ObservationSeries, type ObservationTrace } from "./timeline/observations";
-import type { Trajectory } from "./trajectory/trajectory";
+import { observationSeries, projectObservations, type ObservationTrace } from "./timeline/observations";
 import { RiderView } from "./rider-view";
 
-type ReadSeries = (trajectory: Trajectory, offset: number) => ObservationSeries;
 type Observations = { traces: ObservationTrace[]; error?: undefined } | { traces?: undefined; error: string };
 
 export interface TransportSnapshot {
@@ -29,26 +27,25 @@ export const TransportObservationPlugin: Plugin = {
 export const TRANSPORT_CONTEXT = Symbol("KexEdit transport");
 
 /** One editor's UI bridge. Disposal releases its World; no app shares state or subscriptions. */
-export function createTransport(readSeries?: ReadSeries) {
+export function createTransport() {
     let world: World | undefined;
     let toggleRider: (() => boolean) | undefined;
     let snapshot: TransportSnapshot | null = null;
     const listeners = new Set<Listener>();
     let offset = 0;
-    let cached: { source: RideEntity["ride"] | LaneSpan[][]; generation: number; offset: number; result: Observations } | undefined;
+    let cached: { source: LaneSpan[][]; offset: number; result: Observations } | undefined;
     function observations(world: World, ride: RideEntity): Observations | undefined {
-        if (!ride.observe && !readSeries) return;
-        const source = ride.ride ?? ride.lanes;
-        const generation = ride.ride?.generation() ?? 0;
-        if (cached?.source === source && cached.generation === generation && cached.offset === offset) return cached.result;
+        if (!ride.observe) return;
+        const source = ride.lanes;
+        if (cached?.source === source && cached.offset === offset) return cached.result;
         let result: Observations;
         try {
-            const series = ride.observe ? observationSeries(ride.observe(offset)) : readSeries!(ride.trajectory, offset);
+            const series = observationSeries(ride.observe(offset));
             result = { traces: projectObservations(series, ride.trajectory.header.endTick, world.resource(LaneDisplay).ranges) };
         } catch (error) {
             result = { error: error instanceof Error ? error.message : String(error) };
         }
-        cached = { source, generation, offset, result };
+        cached = { source, offset, result };
         return result;
     }
     const publish = () => {

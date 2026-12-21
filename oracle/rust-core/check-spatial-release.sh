@@ -32,8 +32,4 @@ time timeout 10s bash -euo pipefail -c '
     test "$status" -eq 1
 ' _ "$scratch/mutant"
 
-time timeout 60s bash -euo pipefail -c '
-    bun test ./oracle/rust-core/spatial-poses.check.ts ./oracle/rust-core/spatial-browser.check.ts \
-        ./src/trajectory/wasm.test.ts
-    bun src/trajectory/kernel/build.ts --check
-'
+time timeout 60s bun test ./oracle/rust-core/spatial-poses.check.ts

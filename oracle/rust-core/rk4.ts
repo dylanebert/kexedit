@@ -1,4 +1,4 @@
-import type { Input, State } from "../../src/trajectory/integrator";
+import type { Input, State } from "../../src/trajectory/motion-types";
 import { check, compare } from "./compare";
 
 export type Signal = (t: number) => Input;

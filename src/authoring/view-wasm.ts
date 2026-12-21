@@ -1,6 +1,5 @@
 import { type Path, type PathHeader, readPath, type Vec3, type Quat } from "../path/path";
-import type { ReadObservation } from "../trajectory/observe";
-import type { Refusal } from "../trajectory/policies";
+import type { ReadObservation, Refusal } from "../trajectory/motion-types";
 import { type Trajectory, type TrajectoryHeader, readTrajectory } from "../trajectory/trajectory";
 import type { PrescriptionLanes } from "./prescriptions";
 

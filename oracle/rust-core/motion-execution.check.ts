@@ -1,7 +1,6 @@
 import { beforeAll, test } from "bun:test";
 import assert from "node:assert/strict";
 import { readPath } from "../../src/path/path";
-import { KERNEL_WASM_BASE64, KERNEL_MAX_MEMORY } from "../../src/trajectory/kernel.wasm";
 import { cases } from "./motion-execution-cases";
 import { motionTests } from "./motion-analytic";
 import { decodeMotion } from "./motion-decode";
@@ -44,10 +43,3 @@ for (const [spacing, expectedCount] of [[-0.05, -2], [-0.1, 0], [-0.2, 1]]) {
         }
     });
 }
-
-test("the shipped module has the pinned capacity heap base", () => {
-    const wasm = Buffer.from(KERNEL_WASM_BASE64, "base64");
-    const memory = new WebAssembly.Memory({ initial: 128, maximum: KERNEL_MAX_MEMORY / 65536, shared: true });
-    const { __heap_base } = new WebAssembly.Instance(new WebAssembly.Module(wasm), { env: { memory } }).exports;
-    assert.equal((__heap_base as WebAssembly.Global).value, 1049152);
-});

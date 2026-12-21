@@ -9,8 +9,7 @@
 // rates-shaped driven brake stops the train at 1 g. Segment lengths are tuned so each shape ends where the
 // next begins; the policies are untouched.
 
-import type { State } from "./integrator";
-import type { Intent } from "./policies";
+import type { Intent, State } from "./motion-types";
 import type { RideConstants } from "./trajectory";
 
 export const RIDE_RATE = 100;

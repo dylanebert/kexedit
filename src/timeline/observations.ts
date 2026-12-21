@@ -1,5 +1,5 @@
 import type { Lane } from "../authoring/prescriptions";
-import { type MotionObservation, type ReadObservation } from "../trajectory/observe";
+import { type MotionObservation, type ReadObservation } from "../trajectory/motion-types";
 import { emptyRange, fixedRange, include, laneRows, ordinate, type DisplayRanges } from "./lanes";
 
 type Quantity = keyof DisplayRanges;

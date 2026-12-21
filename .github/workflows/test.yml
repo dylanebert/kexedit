@@ -58,14 +58,11 @@ jobs:
       - if: needs.select.outputs.needs-bun == 'true'
         run: bun install --frozen-lockfile
       - name: Rust WASM target
-        if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|') || contains(env.PLAN, '|release-benchmark|') || contains(env.PLAN, '|view-wasm|') || contains(env.PLAN, '|application|') || contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|') || contains(env.PLAN, '|browser-smoke|')
+        if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|') || contains(env.PLAN, '|release-benchmark|') || contains(env.PLAN, '|view-wasm|') || contains(env.PLAN, '|application|') || contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|')
         run: rustup target add wasm32-unknown-unknown
       - name: Rust release benchmark workloads
         if: contains(env.PLAN, '|release-benchmark|')
         run: bash checks.sh run release-benchmark
-      - name: Pinned shared-memory WASM toolchain
-        if: contains(env.PLAN, '|kernel|')
-        run: rustup toolchain install "$(<src/trajectory/kernel/nightly)" --profile minimal --component rust-src --target wasm32-unknown-unknown
       - name: Rust kernel and authoring checks
         if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|')
         env:
@@ -80,14 +77,14 @@ jobs:
         if: contains(env.PLAN, '|focus|')
         run: bash checks.sh run focus
       - name: Software Vulkan host
-        if: contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|') || contains(env.PLAN, '|browser-smoke|')
+        if: contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|')
         run: |
           sudo apt-get update
           sudo apt-get install -y mesa-vulkan-drivers
           icd=$(find /usr/share/vulkan/icd.d -name '*lvp*' -print -quit)
           test -n "$icd"
           echo "VK_ICD_FILENAMES=$icd" >> "$GITHUB_ENV"
-      - if: contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|browser|') || contains(env.PLAN, '|browser-smoke|')
+      - if: contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|browser|')
         run: bunx playwright install --with-deps chromium
       - name: Application, native CLI and headless presentation
         env:
@@ -97,7 +94,6 @@ jobs:
           NATIVE_PRESENTATION: ${{ contains(env.PLAN, '|native-presentation|') }}
           GPU: ${{ contains(env.PLAN, '|gpu|') }}
           BROWSER: ${{ contains(env.PLAN, '|browser|') }}
-          BROWSER_SMOKE: ${{ contains(env.PLAN, '|browser-smoke|') }}
           KEXEDIT_BROWSER_ADAPTER: swiftshader
           KEXEDIT_CAPTURE_ADAPTER: llvmpipe
         run: |
@@ -108,10 +104,9 @@ jobs:
           if [[ $NATIVE_PRESENTATION == true ]]; then tiers+=(native-presentation); fi
           if [[ $GPU == true ]]; then tiers+=(gpu); fi
           if [[ $BROWSER == true ]]; then tiers+=(browser); fi
-          if [[ $BROWSER_SMOKE == true ]]; then tiers+=(browser-smoke); fi
           bash checks.sh run "${tiers[@]}"
       - uses: actions/upload-artifact@v6
-        if: failure() && (contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|browser|') || contains(env.PLAN, '|browser-smoke|'))
+        if: failure() && (contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|browser|'))
         with:
           name: page-failure
           path: test-results

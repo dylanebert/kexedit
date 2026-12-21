@@ -1,5 +1,5 @@
 import type { Quat, Vec3 } from "../path/path";
-import type { EnergyIntent } from "../trajectory/policies";
+import type { EnergyIntent } from "../trajectory/motion-types";
 import type { RideConstants } from "../trajectory/trajectory";
 import type { Lane, SampledLanes } from "./prescriptions";
 

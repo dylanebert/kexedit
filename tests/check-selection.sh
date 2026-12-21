@@ -25,7 +25,7 @@ expect() {
 }
 
 put docs/notes.md
-put src/trajectory/kernel.wasm.ts
+put tests/resolved-march/targets.check.ts
 put src/authoring/rust/src/lib.rs
 put oracle/rust-core/saved-ride.check.ts
 base=$(commit)
@@ -80,14 +80,14 @@ for bad in $'native-cli\nunknown\n' $'native-cli\n\n' $'unknown\n' $'native-cli|
     grep -q 'Invalid hosted check' bad-plan
     rm bad-plan
 done
-put src/trajectory/kernel.wasm.ts changed
+put tests/resolved-march/targets.check.ts changed
 kernel=$(commit)
-expect 'kernel view-wasm focus browser-smoke' "$docs" "$kernel"
+expect 'kernel focus' "$docs" "$kernel"
 put tests/editor.e2e.ts
 interaction=$(commit)
 expect 'browser' "$kernel" "$interaction"
 expect "browser $presentation_hosts" --hosted "$kernel" "$interaction"
-expect 'kernel view-wasm focus browser' "$docs" "$interaction"
+expect 'kernel focus browser' "$docs" "$interaction"
 put benchmarks/rust-core/baseline.jsonl
 put benchmarks/rust-core/notes/results.json
 assets=$(commit)
@@ -105,9 +105,9 @@ expect 'release-benchmark' "$release_bench" "$workloads"
 expect 'release-benchmark' --hosted "$release_bench" "$workloads"
 [[ $(bash "$runner" plan --hosted "$release_bench" "$workloads" | bash "$runner" ci-outputs) == $'plan=|release-benchmark|\nneeds-bun=true' ]]
 mkdir -p docs
-git mv src/trajectory/kernel.wasm.ts $'docs/old\nk ernel.md'
+git mv tests/resolved-march/targets.check.ts $'docs/old\nk ernel.md'
 rename=$(commit)
-expect 'kernel view-wasm focus browser-smoke' "$workloads" "$rename"
+expect 'kernel focus' "$workloads" "$rename"
 git rm -q src/authoring/rust/src/lib.rs
 deletion=$(commit)
 expect 'authoring-rust native-cli view-wasm blender-package' "$rename" "$deletion"
@@ -125,7 +125,7 @@ put oracle/rust-core/execution-targets.check.ts
 oracle_execution=$(commit)
 expect 'kernel focus' "$native" "$oracle_execution"
 expect 'kernel native-cli view-wasm focus blender-package' "$saved" "$oracle_execution"
-put src/trajectory/observe.test.ts
+put src/trajectory/transport.test.ts
 test=$(commit)
 expect 'focus' "$oracle_execution" "$test"
 put oracle/rust-core/edit-targets.check.ts
@@ -145,16 +145,16 @@ expect "release-benchmark native-cli view-wasm application gpu browser blender-p
 put src/trajectory/fixtures.fixture.ts
 trajectory_fixture=$(commit)
 expect 'kernel application gpu browser' "$fixture" "$trajectory_fixture"
-put src/trajectory/observe.ts
+put src/trajectory/motion-types.ts
 observe=$(commit)
-expect 'view-wasm application gpu browser' "$trajectory_fixture" "$observe"
-put src/trajectory/train.ts
+expect 'kernel view-wasm application gpu browser' "$trajectory_fixture" "$observe"
+put src/ride-selection.test.ts
 train=$(commit)
 expect 'application' "$observe" "$train"
 put src/path/path.ts
 path=$(commit)
 expect 'kernel view-wasm application gpu browser' "$train" "$path"
-put src/trajectory/kernel.wasm.ts
+put tests/resolved-march/targets.check.ts
 mixed=$(commit)
 expect 'kernel view-wasm application gpu browser' "$trajectory_fixture" "$mixed"
 expect 'kernel view-wasm application gpu browser' "$fixture" "$mixed"
@@ -272,12 +272,12 @@ put src/trajectory/kernel/Cargo.toml
 manifest=$(commit)
 expect 'kernel native-cli view-wasm blender-package' "$legacy_regions" "$manifest"
 expect 'kernel native-cli view-wasm blender-package native-macos native-windows' --hosted "$legacy_regions" "$manifest"
-put src/trajectory/kernel/build.ts
-build_driver=$(commit)
-expect 'kernel focus' "$manifest" "$build_driver"
+put src/trajectory/kernel/policy_test.rs
+kernel_source=$(commit)
+expect 'kernel native-cli view-wasm blender-package' "$manifest" "$kernel_source"
 put src/trajectory/kernel/extra-input.bin
 unknown_kernel=$(commit)
-expect "$full" "$build_driver" "$unknown_kernel"
+expect "$full" "$kernel_source" "$unknown_kernel"
 
 previous=$unknown_kernel
 host_input() {
@@ -344,7 +344,7 @@ view_input src/timeline/lanes.test.ts 'application'
 view_input src/testing/sampled-ride.ts 'application gpu'
 view_input src/timeline/lanes.ts 'view-wasm application gpu browser'
 view_input src/timeline/observations.ts 'view-wasm application gpu browser'
-view_input src/trajectory/observe.ts 'view-wasm application gpu browser'
+view_input src/trajectory/motion-types.ts 'kernel view-wasm application gpu browser'
 view_input oracle/rust-core/v1-v4-motion-reference.jsonl 'authoring-rust view-wasm'
 view_input oracle/rust-core/v5-motion-reference.jsonl 'authoring-rust view-wasm'
 view_input oracle/rust-core/v6-motion-reference.jsonl 'authoring-rust view-wasm'
@@ -398,7 +398,7 @@ for trajectory_module in trajectory transport; do
 done
 host_input src/authoring/prescriptions.ts 'kernel view-wasm application gpu browser' "$presentation_hosts"
 host_input src/authoring/rust/src/ffi.rs 'authoring-rust native-cli view-wasm blender-package' ''
-host_input src/trajectory/integrator.ts 'kernel view-wasm application gpu browser' ''
+host_input src/trajectory/motion-types.ts 'kernel view-wasm application gpu browser' ''
 host_input tests/host-view.e2e.ts browser presentation-macos
 host_input src/authoring/capture.gpu.test.ts 'application gpu' presentation-macos
 host_input tests/capture-device-companion.ts gpu presentation-macos
@@ -459,7 +459,7 @@ for tool in bun cargo bunx; do
     chmod +x "bin/$tool"
 done
 commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run kernel-local authoring-unit static)
-expected=$'\n== kernel-local ==\nbun src/trajectory/kernel/build.ts --check\ncargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --lib\nbun test --timeout 10000 ./tests/resolved-march/targets.check.ts ./oracle/rust-core/policy-targets.check.ts ./oracle/rust-core/publication-targets.check.ts\n\n== authoring-unit ==\ncargo test --locked --manifest-path src/authoring/rust/Cargo.toml --features cli --lib --bins\n\n== static ==\nbun check\nbun run typecheck'
+expected=$'\n== kernel-local ==\ncargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --lib\nbun test --timeout 10000 ./tests/resolved-march/targets.check.ts ./oracle/rust-core/policy-targets.check.ts ./oracle/rust-core/publication-targets.check.ts\n\n== authoring-unit ==\ncargo test --locked --manifest-path src/authoring/rust/Cargo.toml --features cli --lib --bins\n\n== static ==\nbun check\nbun run typecheck'
 if [[ $commands != "$expected" ]]; then
     printf 'Unexpected routine commands:\n%s\n' "$commands" >&2
     exit 1
@@ -467,18 +467,16 @@ fi
 plan=$(bash "$runner" plan "$docs" "$kernel")
 commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $plan)
 for required in \
-    'bun src/trajectory/kernel/build.ts --check' \
     'cargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --lib --tests' \
     'bun test --timeout 10000 ./tests/resolved-march/targets.check.ts ./oracle/rust-core/execution-targets.check.ts' \
-    'bun test --path-ignore-patterns **/*.gpu.test.ts src/trajectory src/path oracle/rust-core tests/driven-policy tests/resolved-march' \
-    'bunx playwright test --workers=1 --grep @shipped-kernel'; do
+    'bun test --path-ignore-patterns **/*.gpu.test.ts src/trajectory src/path oracle/rust-core tests/driven-policy tests/resolved-march'; do
     if ! grep -Fxq "$required" <<< "$commands"; then
-        printf 'Shipped-kernel route omitted: %s\n' "$required" >&2
+        printf 'Resolved-motion route omitted: %s\n' "$required" >&2
         exit 1
     fi
 done
 if grep -Eq 'native-cli|authoring/rust/Cargo|/edit-targets\.check\.ts|bun check|typecheck|== gpu ==' <<< "$commands"; then
-    printf 'Shipped-kernel route ran an unrelated check:\n%s\n' "$commands" >&2
+    printf 'Resolved-motion route ran an unrelated check:\n%s\n' "$commands" >&2
     exit 1
 fi
 for route in "$(bash "$runner" plan "$rename" "$deletion")" \

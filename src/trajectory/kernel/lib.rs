@@ -1,19 +1,10 @@
 //! Trajectory integration and optional resolved-intent evaluation.
 
-#![cfg_attr(all(target_arch = "wasm32", not(feature = "motion")), no_std)]
-
-#[cfg(all(target_arch = "wasm32", not(feature = "motion")))]
-mod wasm;
-
-#[cfg(any(not(target_arch = "wasm32"), feature = "motion"))]
 pub mod spatial;
-#[cfg(all(target_arch = "wasm32", not(feature = "motion")))]
-mod spatial;
 
 #[cfg(feature = "policy-test")]
 mod spatial_oracle;
 
-#[cfg(any(not(target_arch = "wasm32"), feature = "motion"))]
 pub mod placement;
 
 #[cfg(feature = "policy-test")]
@@ -161,7 +152,7 @@ fn apply_rotation_vector(rotation: Quat, r: Vec3) -> Quat {
     [q[0] / norm, q[1] / norm, q[2] / norm, q[3] / norm]
 }
 
-/// `integrator.ts` `step`: exponential map in rotation, exact chord in position.
+/// Exponential map in rotation, exact chord in position at constant speed.
 fn step(state: &State, Input { omega, a }: Input, dt: f64) -> State {
     #[cfg(feature = "policy-test")]
     execution_oracle::STEPS.with(|steps| steps.set(steps.get() + 1));

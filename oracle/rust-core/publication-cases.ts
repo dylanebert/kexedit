@@ -1,5 +1,4 @@
-import type { State } from "../../src/trajectory/integrator";
-import type { Intent } from "../../src/trajectory/policies";
+import type { Intent, State } from "../../src/trajectory/motion-types";
 import type { RideConstants } from "../../src/trajectory/trajectory";
 import { cases as packed } from "./packed-cases";
 

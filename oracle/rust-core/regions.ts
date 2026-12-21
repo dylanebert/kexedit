@@ -1,4 +1,4 @@
-import type { Intent } from "../../src/trajectory/policies";
+import type { Intent } from "../../src/trajectory/motion-types";
 import { check } from "./compare";
 
 export type Resolution = Intent[] | string;

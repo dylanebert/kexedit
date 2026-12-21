@@ -3,7 +3,7 @@ name = "kexedit-trajectory-kernel"
 version = "0.0.0"
 edition = "2021"
 publish = false
-description = "Resolved-input march and shared-memory WASM kernels"
+description = "Trajectory integration, policy, and publication"
 
 [lib]
 crate-type = ["rlib", "cdylib"]

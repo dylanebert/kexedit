@@ -11,7 +11,7 @@ import { createRideEntity, editorWorld, projectRideDocument } from "./testing/sa
 import { EditorScene, liveRideStartup, toggleRiderView } from "./world";
 import { sampledFixture, straightRates } from "./testing/sampled-ride";
 import { TransportSystem } from "./playback";
-import type { Intent } from "./trajectory/policies";
+import type { Intent } from "./trajectory/motion-types";
 
 test("the editor composes the published grid, orbit and integrated path plugins", () => {
     expect(editorWorld().dependencies).toEqual([PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin]);

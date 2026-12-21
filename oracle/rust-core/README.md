@@ -37,8 +37,8 @@ motion cases. This check ends at publication; separate observation, placement an
 The capacity control is separate and on demand:
 `timeout 5s bun test ./oracle/rust-core/motion-execution-capacity.control.ts`.
 Sizing from the solved prefix must reject an append the authored capacity
-permits. To verify the unchanged browser artifact, run
-`bun test ./oracle/rust-core/motion-source.check.ts`.
+permits. The retired shared-memory ABI and byte pin are historical; run
+`bash checks.sh run view-wasm` for the current viewer binding.
 
 ## Native packed policy prefix
 

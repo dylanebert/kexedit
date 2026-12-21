@@ -4,7 +4,7 @@ import { loadHeadlessRideReader } from "./authoring/view-module-headless";
 import { rotate } from "./path/path";
 import { createRideEntity, publicationFrame, readRide } from "./ride";
 import { sampledFixture } from "./testing/sampled-ride";
-import type { Intent } from "./trajectory/policies";
+import type { Intent } from "./trajectory/motion-types";
 import {
     RIDE_CONSTANTS,
     RIDE_INTENTS,

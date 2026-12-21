@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import { join } from "node:path";
 import { laneNames, type PrescriptionLanes } from "../../src/authoring/prescriptions";
-import type { Intent } from "../../src/trajectory/policies";
+import type { Intent } from "../../src/trajectory/motion-types";
 import { regionCases } from "./region-cases";
 import { compareResolution, readExpected, type Resolution } from "./regions";
 

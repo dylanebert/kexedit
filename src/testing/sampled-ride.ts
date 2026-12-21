@@ -1,5 +1,5 @@
 import type { BodyRateDocument, SampledDocument } from "../authoring/saved-input";
-import type { Intent } from "../trajectory/policies";
+import type { Intent } from "../trajectory/motion-types";
 import { RIDE_CONSTANTS, RIDE_START } from "../trajectory/ride.fixture";
 
 const { position, rotation, speed: initialSpeed } = RIDE_START;

@@ -1,6 +1,6 @@
 import { component, f32, type Plugin, type World, u8, u32 } from "@dylanebert/shallot";
-import type { Ride as ExecutionRide } from "./trajectory/execution";
-import type { Refusal } from "./trajectory/policies";
+import type { Path } from "./path/path";
+import type { Refusal } from "./trajectory/motion-types";
 import type { SolvedRide } from "./authoring/view-wasm";
 import type { PrescriptionLanes } from "./authoring/prescriptions";
 import { type DisplayRanges, type LaneSpan, projectLanes } from "./timeline/lanes";
@@ -16,9 +16,11 @@ export const Transport = component("KexEditTransport", {
     playhead: f32, playing: u8, rate: f32, loop: u8,
 }, { defaults: () => ({ playhead: 0, playing: 0, rate: 1, loop: 1 }) });
 
-export type PathSource = Pick<ExecutionRide, "path" | "generation">;
+export interface PathSource {
+    path(): { generation: number; path: Path };
+    generation(): number;
+}
 export type RideFrame = Pick<SolvedRide, "length" | "trajectory" | "refusal" | "lanes"> & {
-    ride?: ExecutionRide;
     pathSource?: PathSource;
     publication?: SolvedRide;
 };
@@ -41,7 +43,7 @@ export interface RideHeaderValue {
 
 export interface RideEntity {
     eid: number; header: RideHeaderValue; transport: TransportValue;
-    ride?: ExecutionRide; pathSource?: PathSource; trajectory: Trajectory;
+    pathSource?: PathSource; trajectory: Trajectory;
     observe?: SolvedRide["observe"]; placeCar?: SolvedRide["placeCar"]; refusal?: Refusal; lanes: LaneSpan[][];
 }
 
@@ -99,9 +101,8 @@ export function readRide(world: World, eid: number): RideEntity {
             endReason, endTick: h.endTick.get(eid), generation: h.generation.get(eid) },
         transport: { playhead: t.playhead.get(eid), playing: t.playing.get(eid) !== 0,
             rate: t.rate.get(eid), loop: t.loop.get(eid) !== 0 },
-        ride: record.ride, pathSource: record.pathSource, observe: record.publication?.observe,
-        placeCar: record.publication?.placeCar,
-        trajectory: record.ride ? record.ride.trajectory() : record.trajectory,
+        pathSource: record.pathSource, observe: record.publication?.observe,
+        placeCar: record.publication?.placeCar, trajectory: record.trajectory,
         refusal: record.refusal, lanes: record.lanes,
     };
 }

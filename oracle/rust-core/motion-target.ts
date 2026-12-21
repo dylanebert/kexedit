@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { resolve } from "node:path";
-import type { RideSource } from "../../src/trajectory/ride";
-import { constants, sources, word } from "./motion-source-cases";
+import { constants, sources, word, type RideSource } from "./motion-source-cases";
 
 export const kernel = resolve(import.meta.dir, "../../src/trajectory/kernel");
 export const refs = new Map<string, string[]>((await Bun.file(`${import.meta.dir}/motion-source-reference.jsonl`).text())

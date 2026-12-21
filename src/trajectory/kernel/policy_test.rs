@@ -3,7 +3,7 @@ use super::policy::Refusal;
 use super::policy::{advance, Constants, Energy, ForceQuantity, Intent, Lane, Shape, Stop};
 use super::prescriptions::{resolve, Lanes, Quantity, Region, Samples, Speed};
 use super::publication::{publish, Error as PublicationError, Row, Verdict, VERSION};
-use super::State;
+use super::{march, Input, State};
 use core::fmt::{self, Write};
 use core::mem::{offset_of, size_of, size_of_val};
 
@@ -12,6 +12,37 @@ fn store_state(row: &mut [f64], state: State) {
     row[3..7].copy_from_slice(&state.rotation);
     row[7] = state.speed;
     row[8] = state.distance;
+}
+
+/// Trace the resolved march before packing: dt, nine initial state fields,
+/// then `len` groups of four input fields. Write `len + 1` full f64 states.
+/// The caller owns aligned, initialized, disjoint buffers of those sizes.
+#[no_mangle]
+pub unsafe extern "C" fn resolvedTrace(
+    source: *const f64,
+    len: u32,
+    trace: *mut f64,
+    _message: *mut u8,
+) -> u32 {
+    let len = len as usize;
+    let source = core::slice::from_raw_parts(source, 10 + 4 * len);
+    let trace = core::slice::from_raw_parts_mut(trace, 9 * (len + 1));
+    let initial = State {
+        position: source[1..4].try_into().unwrap(),
+        rotation: source[4..8].try_into().unwrap(),
+        speed: source[8],
+        distance: source[9],
+    };
+    let inputs: Vec<_> = source[10..]
+        .chunks_exact(4)
+        .map(|row| Input { omega: [row[0], row[1], row[2]], a: row[3] })
+        .collect();
+    let mut count = 0;
+    for (row, state) in trace.chunks_exact_mut(9).zip(march(initial, &inputs, source[0])) {
+        store_state(row, state);
+        count += 1;
+    }
+    count
 }
 
 struct Diagnostic<'a>(&'a mut [u8], usize);

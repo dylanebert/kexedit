@@ -1,5 +1,14 @@
-import type { RideSource } from "../../src/trajectory/ride";
-import type { Intent } from "../../src/trajectory/policies";
+import type { Intent, State } from "../../src/trajectory/motion-types";
+import type { RideConstants } from "../../src/trajectory/trajectory";
+
+export interface RideSource {
+    length: number;
+    intents: readonly Intent[];
+    initial: State;
+    rate: number;
+    constants: RideConstants;
+    spacing?: number;
+}
 
 const hold: Intent = { shape: { kind: "rates", omega: [0, 0, 0] }, energy: { kind: "driven", target: 0, accel: 1 } };
 const force: Intent = { ...hold, shape: { kind: "forces", normal: 1, lateral: 0, roll: 0 } };

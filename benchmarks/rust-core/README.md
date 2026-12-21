@@ -16,7 +16,7 @@ Full solves time in-memory decoding through publication. Incremental cases time 
 
 ## Independent ride jobs
 
-The optional worker probe uses Playwright's installed Chromium. Choose four available physical cores:
+The optional worker probe uses Playwright's installed Chromium and the standalone Rust benchmark WASM. It does not use the viewer or a shared-memory kernel. Choose four available physical cores:
 
 ```bash
 out=$(mktemp -d)

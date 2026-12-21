@@ -1,4 +1,4 @@
-import type { Intent, Refusal } from "../../src/trajectory/policies";
+import type { Intent, Refusal } from "../../src/trajectory/motion-types";
 import { constants, drive, straight, type Case } from "./cases";
 
 const force = (target: number, normal = 1, lateral = 0, roll = 0): Intent => ({

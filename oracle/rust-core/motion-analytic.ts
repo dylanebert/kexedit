@@ -1,11 +1,9 @@
 import { test } from "bun:test";
-import type { RideSource } from "../../src/trajectory/ride";
-import type { Intent } from "../../src/trajectory/policies";
-import type { Path } from "../../src/path/path";
-import { poseAt } from "../../src/path/path";
+import type { Intent, Refusal } from "../../src/trajectory/motion-types";
+import { poseAt, type Path } from "../../src/path/path";
 import { tickAt, type Trajectory } from "../../src/trajectory/trajectory";
-import type { Refusal } from "../../src/trajectory/policies";
 import { check, compare, diagnostic } from "./compare";
+import type { RideSource } from "./motion-source-cases";
 
 export type EvaluateMotion = (source: RideSource) => {
     length: number;

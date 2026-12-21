@@ -3,7 +3,6 @@ import { expect, test, type Page } from "@playwright/test";
 import { PNG } from "pngjs";
 import { requireHostAdapter } from "./headless-device";
 import { openFixture } from "./ride-fixture";
-import { KERNEL_MAX_MEMORY, KERNEL_WASM_BASE64 } from "../src/trajectory/kernel.wasm";
 
 const shell = '[data-region="shell"][data-shell-ready="true"]';
 async function step(page: Page, dt = 0) {
@@ -138,24 +137,6 @@ for (const mode of ["missing adapter", "rejected device"] as const) test(`built 
     if (mode === "rejected device") expect(errors.join("\n")).toContain("controlled device denial");
     await expect(page.locator(shell)).toHaveCount(0);
     expect(await page.evaluate(() => window.kexeditSubject!.app)).toBeUndefined();
-});
-
-test("the shipped reference ABI still runs in Chromium independently of the editor", { tag: "@shipped-kernel" }, async ({ page, browser }) => {
-    const errors = watchErrors(page);
-    await start(page);
-    if (process.env.KEXEDIT_BROWSER_ADAPTER) await checkRenderingDevice(page, browser.version());
-    expect(await page.evaluate(() => crossOriginIsolated)).toBe(true);
-    const boundary = await page.evaluate(({ base64, maximum }) => {
-        const memory = new WebAssembly.Memory({ initial: 128, maximum, shared: true });
-        const module = new WebAssembly.Module(Uint8Array.from(atob(base64), ch => ch.charCodeAt(0)));
-        const instance = new WebAssembly.Instance(module, { env: { memory } });
-        return (instance.exports.boundaryFloats as () => number)();
-    }, { base64: KERNEL_WASM_BASE64, maximum: KERNEL_MAX_MEMORY / 65536 });
-    expect(boundary).toBe(9);
-    expect(await openFixture(page)).toEqual({ version: 5, length: 650, endReason: "complete", endTick: 650 });
-    await step(page);
-    expect(await page.evaluate(() => window.kexeditSubject!.inspectRide().segments)).toBeGreaterThan(0);
-    expect(errors).toEqual([]);
 });
 
 test("built stepped page presents the editor, accepts transport, timeline and orbit input, and remounts cleanly", async ({ page }, testInfo) => {

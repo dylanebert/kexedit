@@ -1,12 +1,11 @@
 import { beforeAll, expect, test } from "bun:test";
-import { rotate } from "../../src/path/path";
-import type { State } from "../../src/trajectory/integrator";
-import type { Intent } from "../../src/trajectory/policies";
+import { frameQuat, rotate } from "../../src/path/path";
+import type { Intent, State } from "../../src/trajectory/motion-types";
 import { cases, constants, rate, verify } from "../../tests/driven-policy/cases";
 import { forceCases } from "../../tests/driven-policy/forces";
 import { freeCases, verifyFree } from "../../tests/driven-policy/free";
 import pinned from "../../tests/driven-policy/free-prefix.json";
-import { check } from "./compare";
+import { check, compare } from "./compare";
 import { loadPolicy, targets, type PolicyTrace } from "./policy-targets";
 
 const ramp = cases[0];
@@ -54,6 +53,24 @@ function verifyLevelLoss(id: string, trace: PolicyTrace, speed: number) {
     check(id, "distance", end.distance, expectedDistance);
 }
 
+const workRate = 100;
+const workConstants = { g: 9.80665, heartToCom: -0.9, mass: 5000, friction: 0.03, drag: 0 };
+const freeRates = (pitch: number, roll = 0): Intent => ({
+    shape: { kind: "rates", omega: [pitch, 0, roll] }, energy: { kind: "free" },
+});
+
+function pitchedStart(speed: number, pitch = 0): State {
+    const sin = Math.sin(pitch), cos = Math.cos(pitch);
+    return { position: [0, 0, 0], rotation: frameQuat([0, sin, -cos], [0, cos, sin]), speed, distance: 0 };
+}
+
+function completedStep(id: string, trace: PolicyTrace): State {
+    check(id, "verdict", trace.verdict, "complete");
+    check(id, "accepted inputs", trace.inputs.length, 1);
+    check(id, "state count", trace.states.length, 2);
+    return trace.states[1];
+}
+
 function verifyCase(id: string, fixture: (typeof cases)[number], trace: PolicyTrace) {
     check(id, "verdict", trace.verdict, fixture.states ? fixture.refusal?.reason ?? "complete" : "evaluation-error");
     verify(id, fixture, trace);
@@ -89,6 +106,38 @@ for (const target of targets) {
             }
         }
     });
+    for (const speed of [15, -15]) {
+        for (const [pitch, roll] of [[1, 0], [-1, 0], [0, 2], [1, 2]]) {
+            const id = `${target}: rail midpoint work at ${speed} m/s, pitch ${pitch}, roll ${roll}`;
+            test(id, () => {
+                const h = -1.2;
+                const c = { ...workConstants, heartToCom: 0, heartToRail: h };
+                const end = completedStep(id, run(id, pitchedStart(speed), [freeRates(pitch, roll)], workRate, c));
+                const work = (speed ** 2 - end.speed ** 2) / 2 - c.g * end.position[1];
+                // Pitch adds signed longitudinal travel; roll adds a transverse component.
+                const length = Math.hypot(end.distance - h * pitch / workRate, h * roll / workRate);
+                const expected = c.friction * Math.abs(c.g + speed * pitch) * length;
+                compare(id, "tick 1 rolling work", work, { kind: "scalar", value: expected, bound: 1e-10 });
+            });
+        }
+    }
+    for (const sign of [1, -1]) {
+        const speed = sign * 0.01;
+        const id = `${target}: falling COM sustains uphill travel from ${speed} m/s`;
+        test(id, () => {
+            const pitch = sign * Math.PI / 6;
+            const angle = -sign / workRate;
+            const c = { ...workConstants, g: 9.81, friction: 0 };
+            const end = completedStep(id, run(id, pitchedStart(speed, pitch), [freeRates(-sign)], workRate, c));
+            // Mean vertical tangent on the heartline arc plus the rotating COM offset.
+            const change = Math.cos(pitch + angle) - Math.cos(pitch);
+            const rise = -end.distance * change / angle + c.heartToCom * change;
+            const work = (end.speed ** 2 - speed ** 2) / 2 + c.g * rise;
+            compare(id, "tick 1 energy balance", work, { kind: "scalar", value: 0, bound: 1e-12 });
+            compare(id, "tick 1 uphill speed", end.speed,
+                { kind: "scalar", value: sign * 0.2718782116518775, bound: 1e-12 });
+        });
+    }
     test(`${target}: accepted-input perturbation preserves verdict but identifies tick and field`, () => {
         const id = `${target} ${ramp.id}`;
         const trace = run(id, ramp.initial, ramp.intents, rate, constants);

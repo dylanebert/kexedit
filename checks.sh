@@ -64,7 +64,7 @@ case "${1:-}" in
         plan=${plan%$'\n'}
         [[ $plan =~ ^[a-z0-9\ -]*$ ]] || invalid_plan
         read -ra tiers <<< "$plan"
-        known=" $all focus browser-smoke $hosts "
+        known=" $all focus $hosts "
         output='|'
         needs_bun=false
         for tier in "${tiers[@]}"; do
@@ -115,11 +115,6 @@ case "${1:-}" in
             fi
             KEXEDIT_BROWSER_PREBUILT=1 bunx playwright test --workers=1 "$@"
         }
-        verify_shipped_kernel() {
-            # Compare to the shipped bytes; do not repair them during verification.
-            bun src/trajectory/kernel/build.ts --check
-            git diff --exit-code HEAD -- src/trajectory/kernel.wasm.ts src/trajectory/kernel/Cargo.lock
-        }
         static_checks() {
             bun check
             bun run typecheck
@@ -135,14 +130,12 @@ case "${1:-}" in
                 selection) bash tests/check-selection.sh ;;
                 release-benchmark) bash benchmarks/rust-core/check-release.sh ;;
                 kernel-local)
-                    verify_shipped_kernel
                     cargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --lib
                     KEXEDIT_BATCH_PUBLICATION=1 bun test --timeout 10000 \
                         ./tests/resolved-march/targets.check.ts \
                         ./oracle/rust-core/policy-targets.check.ts \
                         ./oracle/rust-core/publication-targets.check.ts ;;
                 kernel)
-                    verify_shipped_kernel
                     cargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --lib --tests
                     targets=(./tests/resolved-march/targets.check.ts)
                     for path in ./oracle/rust-core/*.check.ts; do
@@ -185,7 +178,6 @@ case "${1:-}" in
                     KEXEDIT_VIEW_ARTIFACT=src/authoring/rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm \
                         bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts ;;
                 gpu) capture_checks .gpu.test.ts ;;
-                browser-smoke) if [[ $tiers != *' browser '* ]]; then browser_checks --grep @shipped-kernel; fi ;;
                 browser) build_native; browser_checks ;;
                 blender-package) (
                     work=$(mktemp -d)
