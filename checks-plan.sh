@@ -88,13 +88,14 @@ select_checks() {
             src/authoring/rust/src/bin/*) ;;
             src/authoring/rust/src/*|src/authoring/rust/Cargo.*|src/authoring/legacy_keys.rs|\
             src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
-            src/authoring/first-drop.kex|src/authoring/stalled.kex|\
+            src/authoring/first-drop.kex|src/authoring/stalled.kex|src/authoring/*.ride.json|oracle/rust-core/canonical/*.kex|\
             blender/extension/*|blender/build.sh|blender/native.py|blender/check.py|blender/check-native.py|\
-            scripts/package-release.sh) blender_package=blender-package ;;
+            blender/native-expectations.json.gz|scripts/package-release.sh) blender_package=blender-package ;;
         esac
         case "$path" in
-            blender/README.md|blender/check-viewport.py|blender/export.ts|blender/extension/*|blender/build.sh|\
-            blender/native.py|blender/check.py|blender/check-native.py|scripts/package-release.sh) ;;
+            blender/README.md|blender/check-viewport.py|blender/extension/*|blender/build.sh|\
+            blender/native.py|blender/check.py|blender/check-native.py|blender/native-expectations.json.gz|\
+            scripts/package-release.sh) ;;
             src/authoring/rust/src/bin/kexedit/*|src/authoring/rust/tests/live_socket.rs|\
             docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|\
             tests/native-launcher.sh) native_cli=native-cli ;;

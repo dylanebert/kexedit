@@ -290,10 +290,14 @@ view_build_wrapper=$previous
 expect 'authoring-rust view-wasm' "$view_base" "$view_rust"
 
 for input in blender/extension/__init__.py blender/extension/worker.py blender/native.py \
-    blender/build.sh blender/check.py blender/check-native.py scripts/package-release.sh; do
+    blender/build.sh blender/check.py blender/check-native.py blender/native-expectations.json.gz \
+    scripts/package-release.sh; do
     view_input "$input" 'blender-package'
 done
+view_input oracle/rust-core/canonical/first-drop.kex 'kernel authoring-rust focus blender-package'
+view_input src/authoring/stalled.kex 'application gpu browser blender-package'
 view_input blender/check-viewport.py ''
+view_input blender/export.ts "$full"
 for input in scripts/build-native-cli.sh scripts/kexedit-native.sh; do
     host_input "$input" 'native-cli application native-presentation browser' 'native-macos presentation-macos'
 done

@@ -2,10 +2,10 @@
 
 import argparse
 import ctypes
+import gzip
 import json
 import math
 from pathlib import Path
-import subprocess
 from unittest import TestCase
 from unittest.mock import Mock
 
@@ -98,10 +98,9 @@ def analytic(reader):
     print('analytic: straight and cyclically rotated frames, both endpoints and all colors')
 
 
-def compare_export(reader, path):
+def compare_export(reader, path, reference):
     with path.open('rb') as document:
         result = reader.read(document.read())
-    reference = json.loads(subprocess.check_output(['bun', 'blender/export.ts', str(path)], cwd=ROOT))
     for key in ('endReason', 'endTick'):
         assert result[key] == reference[key], (path.name, key, result[key], reference[key])
     lines = {int(rgb): [(x, -z, y) for x, y, z in points]
@@ -115,9 +114,20 @@ def wide(reader):
     analytic(reader)
     paths = sorted(CANONICAL.glob('*.kex')) + sorted(SAVED.glob('*.ride.json'))
     assert {json.loads(path.read_bytes())['version'] for path in paths} == set(range(1, 7))
+    # Original TypeScript exports, in world axes; identical exports share one payload.
+    with gzip.open(Path(__file__).with_name('native-expectations.json.gz'), 'rt') as file:
+        fixture = json.load(file)
+    stalled_path = SAVED / 'stalled.kex'
+    rides = {path.relative_to(ROOT).as_posix() for path in [*paths, stalled_path]}
+    assert rides == fixture['rides'].keys(), (rides, fixture['rides'].keys())
+
+    def check(path):
+        key = fixture['rides'][path.relative_to(ROOT).as_posix()]
+        return compare_export(reader, path, fixture['exports'][key])
+
     for path in paths:
-        compare_export(reader, path)
-    stalled = compare_export(reader, SAVED / 'stalled.kex')
+        check(path)
+    stalled = check(stalled_path)
     assert stalled['endReason'] == 'stalled' and stalled['endTick'] == 12, stalled
     assert stalled['refusal']['tick'] == 12 and len(stalled['lines'][CHORD]) == 2, stalled
     stopped = json.loads((SAVED / 'stalled.kex').read_bytes())

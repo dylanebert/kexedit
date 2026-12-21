@@ -31,6 +31,7 @@ for key, expected in {'id': 'kexedit_path', 'type': 'add-on', 'blender_version_m
         sys.exit(f'Invalid blender_manifest.toml: {key} must be {expected!r}')
 PY
 python3 -B blender/check-native.py
+python3 -B blender/check-native.py "$work/kexedit_path/libkexedit_authoring.so"
 python3 -B blender/check.py "$work/kexedit_path"
 mv -- "$work/kexedit_path.zip" "$output/"
 (cd "$output" && sha256sum kexedit_path.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
