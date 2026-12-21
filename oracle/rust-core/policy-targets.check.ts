@@ -43,6 +43,17 @@ function verifyForceFloor(id: string, trace: PolicyTrace) {
     });
 }
 
+function verifyLevelLoss(id: string, trace: PolicyTrace, speed: number) {
+    const end = trace.states[1];
+    // Unit tick, g=8, µ=1/8. Neither the rail nor the heart turns.
+    const expectedSpeed = speed - Math.sign(speed);
+    const expectedDistance = (speed + expectedSpeed) / 2;
+    check(id, "verdict", trace.verdict, "complete");
+    check(id, "work", (end.speed ** 2 - speed ** 2) / 2, -Math.abs(expectedDistance));
+    check(id, "end speed", end.speed, expectedSpeed);
+    check(id, "distance", end.distance, expectedDistance);
+}
+
 function verifyCase(id: string, fixture: (typeof cases)[number], trace: PolicyTrace) {
     check(id, "verdict", trace.verdict, fixture.states ? fixture.refusal?.reason ?? "complete" : "evaluation-error");
     verify(id, fixture, trace);
@@ -56,6 +67,27 @@ for (const target of targets) {
     test(`${target}: force floor on a free climb`, () => {
         const id = `${target} force floor`;
         verifyForceFloor(id, run(id, climb, climbIntents, climbRate, climbConstants));
+    });
+    test(`${target}: level rolling work and zero-speed root`, () => {
+        const free: Intent = { shape: { kind: "rates", omega: [0, 0, 0] }, energy: { kind: "free" } };
+        for (const heartToRail of [undefined, -1]) {
+            const c = { ...constants, friction: 0.125, heartToRail };
+            for (const speed of [1.25, 2, -2]) {
+                const id = `${target} level loss rail ${heartToRail} speed ${speed}`;
+                const trace = run(id, { ...ramp.initial, speed }, [free], 1, c);
+                verifyLevelLoss(id, trace, speed);
+                // A no-loss update can complete with the right prefix length but cannot balance work.
+                const states = [trace.states[0], { ...trace.states[1], speed }];
+                expect(() => verifyLevelLoss(id, { ...trace, states }, speed)).toThrow(`${id} work:`);
+            }
+            for (const speed of [0.75, 1]) {
+                const id = `${target} level stall rail ${heartToRail} speed ${speed}`;
+                const trace = run(id, { ...ramp.initial, speed }, [free], 1, c);
+                check(id, "verdict", trace.verdict, "stalled");
+                check(id, "accepted inputs", trace.inputs, []);
+                check(id, "refusal", trace.refusal, { lane: "energy", reason: "stalled", tick: 0, need: 0, have: speed - 1 });
+            }
+        }
     });
     test(`${target}: accepted-input perturbation preserves verdict but identifies tick and field`, () => {
         const id = `${target} ${ramp.id}`;

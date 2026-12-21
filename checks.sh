@@ -161,7 +161,8 @@ case "${1:-}" in
                     cargo test --locked --manifest-path "$manifest" --features cli --bin kexedit --test live_socket
                     build_native
                     bash tests/native-launcher.sh
-                    bun tests/cli-contract.ts native -- "$native" ;;
+                    bun tests/cli-contract.ts native -- "$native"
+                    bun test ./tests/native-documents.check.ts ;;
                 native-presentation)
                     build_native
                     bun tests/native-host-view.ts "$binary"

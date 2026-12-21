@@ -11,16 +11,10 @@ caller owns `[start, end)` and may supply an end-only interpolation key.
 private sampler and its helpers directly from that revision. From the repo root:
 
 ```sh
-# Deliberately red: returns the key's value instead of an interior pin's.
-timeout 5s bun oracle/rust-core/capture-legacy-keys.ts --wrong-pin
-# Regenerate the reference to stdout (do not capture from Rust).
-timeout 5s bun oracle/rust-core/capture-legacy-keys.ts
-# Compare native values and diagnostics with the reference and closed forms.
 timeout 15s cargo test --locked --release --manifest-path src/authoring/rust/Cargo.toml \
   --test legacy_keys
 ```
 
-The negative control must fail with `pins tick 6: expected -0, got 0`.
 For the cursor handoff control, delete `self.pin = 0` when advancing keys in
 `src/authoring/legacy_keys.rs` and run the same native test without `--release`
 under `timeout 5s`. It must fail at `consecutive pinned keys tick 6`:

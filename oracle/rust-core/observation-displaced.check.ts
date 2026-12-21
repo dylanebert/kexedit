@@ -22,7 +22,7 @@ const roll = (angle: number): Reading => ({ ...level(1), bank: angle, rollRadPer
 const pitch = (speed: number, acceleration: number): Reading => ({ ...level(speed),
     normal: Math.cos(0.25) + speed ** 2 / (3 * 8), longitudinal: acceleration / 8 + Math.sin(0.25) });
 
-// Closed forms from motion.test.ts: on the unit-speed seam, angle equals
+// On the unit-speed seam, angle equals
 // elapsed time into the second interval. For accelerating pitch, t=1/4 s
 // gives s=2t+2t²=5/8 m, v=3 m/s and angle=1/4 rad. Curvature is 1/3 rad/m,
 // so normal acceleration at the requested tick is its current v²/3.

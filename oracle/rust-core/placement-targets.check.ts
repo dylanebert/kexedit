@@ -8,7 +8,7 @@ import { loadPolicyTransfers, targets } from "./policy-targets";
 const mutant = process.env.KEXEDIT_PLACEMENT_MUTANT;
 const pins = loadPlacementPins();
 
-for (const target of mutant ? ["wasm"] as const : targets) {
+for (const target of targets) {
     let producer: ReturnType<typeof loadPolicyTransfers<"placementQuery">> | undefined;
     for (const c of placementCases) {
         if (mutant && c.id !== "straight") continue;

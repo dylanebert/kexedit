@@ -36,6 +36,6 @@ time timeout 10s bash -euo pipefail -c '
     for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
     exit "$failed"
 '
-unset KEXEDIT_PUBLICATION_MUTANT KEX_ORACLE_ADAPTER
+unset KEXEDIT_PUBLICATION_MUTANT
 
-time timeout 60s bun test ./oracle/rust-core/publication-targets.check.ts ./oracle/rust-core/execution.test.ts
+time timeout 60s bun test ./oracle/rust-core/publication-targets.check.ts

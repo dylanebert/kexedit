@@ -5,11 +5,9 @@ import { join, resolve } from "node:path";
 import { createSavedRideReader, type SolvedRide } from "../../src/authoring/view-wasm";
 import { TICK_FLOATS, TICK_LANES, laneOf } from "../../src/trajectory/trajectory";
 import { POSE_FLOATS } from "../../src/path/path";
-import { openSavedRide, readPrescriptions } from "../../src/authoring/document";
 import { projectLanes } from "../../src/timeline/lanes";
 import { observationSeries } from "../../src/timeline/observations";
 import { bendDistance, bendDocument, bendObservation } from "../../src/trajectory/observation.fixture";
-import { observeTrajectory } from "../../src/trajectory/observe";
 
 const root = resolve(import.meta.dir, "../..");
 const authoring = "src/authoring/rust";
@@ -22,6 +20,8 @@ interface MotionPin {
     name: string;
     text: string;
     length: number;
+    lanes?: SolvedRide["lanes"];
+    samples?: [string, number?, number?][][];
     header: SolvedRide["trajectory"]["header"];
     rows: number[];
     refusal: SolvedRide["refusal"] | null;
@@ -29,7 +29,14 @@ interface MotionPin {
     openError?: string;
     resolutionError?: string;
 }
-interface ReleasePin { version: number; name: string; execution: Patch | null; policy: Patch; path: Patch }
+interface ReleasePin {
+    version: number;
+    name: string;
+    execution: Patch | null;
+    policy: Patch;
+    path: Patch;
+    observations: { tick: number; value: Record<string, number> | null }[];
+}
 function pins<T>(name: string): T[] {
     return readFileSync(join(import.meta.dir, `${name}-reference.jsonl`), "utf8").trimEnd()
         .split("\n").map(line => JSON.parse(line));
@@ -170,6 +177,13 @@ function focused(read: ReturnType<typeof createSavedRideReader>) {
     expect(preview[3][1]).toMatchObject({ accelerationLimit: [2, 3, 4] });
     expect(preview[0][1]).toMatchObject({ curve: [{ tick: 2.5, y: 1 }, { tick: 3.5, y: 0 }] });
 
+    const handoff = read(pick(legacy, "v4-handoffs").text);
+    expect(handoff.lanes.pitch).toEqual([
+        { start: 0, end: 7, quantity: "normalG", value: 2.5 },
+        { start: 7, end: 12, quantity: "pitchRadPerMeter", value: -0 },
+        { start: 12, end: 19, quantity: "normalG", value: -1 },
+    ]);
+
     const short = read(pick(shaped, "refused").text);
     expect(short.trajectory.header.endTick).toBe(2);
     expect(short.lanes.pitch).toEqual([
@@ -196,57 +210,119 @@ function focused(read: ReturnType<typeof createSavedRideReader>) {
     const station = launch.trajectory.ticks[TICK_FLOATS + TICK_LANES.distance];
     expect(launch.observe(station)(0)?.speedMps).toBe(0);
     expect(launch.observe(-station)(1)).toBeNull();
-    for (const ride of [seams, short, stalled, reverse, bent, launch]) ride.dispose();
+    for (const ride of [seams, handoff, short, stalled, reverse, bent, launch]) ride.dispose();
 }
 
 if (stage2 === "narrow" || stage2 === "control") test("release lanes and retained stations at seams and refusals", () => scratch(dir => {
     focused(createSavedRideReader(build(root, join(dir, "target"), 25_000)));
     if (stage2 === "control") {
         const source = copySource(dir);
-        replaceOnce(join(source, authoring, "src/bin/kexedit_view.rs"),
-            "o.roll_rad_per_second,", "o.roll_rad_per_second + 1.0,");
-        const wrong = createSavedRideReader(build(source, join(dir, "wrong"), 13_000));
+        const binding = join(source, authoring, "src/bin/kexedit_view.rs");
+        const original = readFileSync(binding, "utf8");
+        const target = join(dir, "wrong");
+        replaceOnce(binding, "o.roll_rad_per_second,", "o.roll_rad_per_second + 1.0,");
+        const wrong = createSavedRideReader(build(source, target, 13_000));
         const mutated = wrong(bend);
         rejects(() => analyticOffset(mutated), "analytic station 0.255, tick 10: incorrect rollRadPerSecond");
         mutated.dispose();
+
+        // Change only the viewer's response for a small overrun. The standalone
+        // observation oracle still uses the unmodified kernel.
+        writeFileSync(binding, original);
+        replaceOnce(binding, ".read(tick as f64)\n                .map_or", `.read(tick as f64)
+                .or_else(|| {
+                    let last = rows.len() - 1;
+                    let excess = f64::from(rows[tick].distance) + offset - f64::from(rows[last].distance);
+                    if excess <= 0.0 || excess >= 0.1 { return None; }
+                    StationReader::new(rows, &t.verdict, t.constants.g, t.rate, 0.0).ok()?.read(last as f64)
+                })
+                .map_or`);
+        const pin = pick(legacy, "endpoint");
+        const clamped = createSavedRideReader(build(source, target, 13_000))(pin.text);
+        rejects(() => compareDisplaced(clamped, pin),
+            `v1 endpoint offset 0.05 tick ${pin.header.endTick}: expected unavailable, got realized`);
+        clamped.dispose();
     }
-}), 30_000);
+}), 45_000);
 
 function compareLanes(ride: SolvedRide, pin: MotionPin) {
-    const expected = readPrescriptions(openSavedRide(pin.text)).lanes;
-    for (const key of ["pitch", "yaw", "roll", "speed"] as const) {
+    const document = JSON.parse(pin.text);
+    const expected: SolvedRide["lanes"] | undefined = pin.lanes ?? (ride.version === 6 ? document.lanes : undefined);
+    for (const [lane, key] of (["pitch", "yaw", "roll", "speed"] as const).entries()) {
         const label = `${pin.name} ${key}`;
-        expect(ride.lanes[key], label).toHaveLength(expected[key].length);
-        for (const [i, region] of expected[key].entries()) {
-            const nearly = (value: number) => value === 0 ? value : expect.closeTo(value, 12);
-            const actual = ride.lanes[key][i];
-            // Bounds are integer indices. Their zero is canonical; values retain their sign.
-            expect(actual, `${label} region ${i}`).toEqual({ ...region, start: region.start || 0,
-                ...("values" in region ? { values: region.values.map(nearly) } : {}),
-                ...("value" in region ? { value: nearly(region.value) } : {}),
-                ...("accelerationLimit" in region && typeof region.accelerationLimit !== "number"
-                    ? { accelerationLimit: region.accelerationLimit.map(nearly) } : {}),
-            });
+        const regions = ride.lanes[key];
+        if (expected) {
+            expect(regions, label).toHaveLength(expected[key].length);
+            for (const [i, region] of expected[key].entries()) {
+                // v5 pins captured rounded JS evaluation; v6 carries the raw authored samples.
+                expect(regions[i], `${label} region ${i}`).toEqual({ ...region,
+                    ...(ride.version === 5 && "values" in region ? { values: region.values.map(v => expect.closeTo(v, 12)) } : {}),
+                });
+            }
+        } else {
+            // Legacy pins capture tick-center samples, independent of the region representation.
+            const samples = regions.flatMap(region => Array.from({ length: region.end - region.start }, (_, i) => {
+                const tick = region.start + i;
+                if (region.quantity === "free") return { tick, tuple: [region.quantity] };
+                const value = "values" in region ? region.values[i] : region.value;
+                const tuple = [region.quantity, value === 0 ? 0 : value];
+                if ("accelerationLimit" in region) {
+                    const limit = region.accelerationLimit;
+                    tuple.push(typeof limit === "number" ? limit : limit[i]);
+                }
+                return { tick, tuple };
+            }));
+            expect(samples, label).toEqual(pin.samples!.map((row, tick) => ({ tick,
+                tuple: row[lane].map(value => typeof value === "number" ? expect.closeTo(value, 12) : value),
+            })));
         }
     }
 }
 
-function compareObservations(ride: SolvedRide, label: string) {
-    for (const offset of [0, 0.05, -0.08]) {
-        let expected;
-        try { expected = observeTrajectory(ride.trajectory, offset); } catch (error) {
-            rejects(() => ride.observe(offset), (error as Error).message, `${label} offset ${offset}`);
+function compareObservations(ride: SolvedRide, pin: MotionPin) {
+    const { observations } = release.find(p => p.version === ride.version && p.name === pin.name)!;
+    const read = ride.observe();
+    const series = observationSeries(read);
+    for (const { tick, value } of observations) {
+        const actual = read(tick);
+        const where = `v${ride.version} ${pin.name} observation tick ${tick}`;
+        if (value === null) expect(actual, where).toBeNull();
+        else expect(actual, where).toEqual(Object.fromEntries(Object.entries(value).map(([key, value]) =>
+            [key, value === 0 ? value : expect.closeTo(value, 10)])));
+        expect(series.roll.valueAt(tick), where).toBe(actual?.rollRadPerSecond ?? null);
+    }
+}
+
+function compareDisplaced(ride: SolvedRide, pin: MotionPin) {
+    // Locate each query on the captured prefix, independently of the viewer.
+    // The analytic bend checks the displaced loads and rates.
+    const { count } = pin.header;
+    const lane = (tick: number, lane: number) => pin.rows[tick * TICK_FLOATS + lane];
+    const distances = Array.from({ length: count }, (_, tick) => lane(tick, TICK_LANES.distance));
+    const speeds = Array.from({ length: count }, (_, tick) => lane(tick, TICK_LANES.speed));
+    const forward = speeds.every((speed, tick) => speed >= 0 && (tick === 0 || distances[tick] > distances[tick - 1]));
+    const stops = new Set(distances.filter((_, tick) => speeds[tick] === 0));
+    for (const offset of [0.05, -0.08]) {
+        const label = `v${ride.version} ${pin.name} offset ${offset}`;
+        if (count > 1 && !forward) {
+            rejects(() => ride.observe(offset),
+                "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)", label);
             continue;
         }
         const read = ride.observe(offset);
         const series = observationSeries(read);
-        for (let tick = 0; tick <= ride.trajectory.header.endTick + 1; tick++) {
-            const sample = expected(tick), actual = read(tick);
-            const where = `${label} offset ${offset} tick ${tick}`;
-            if (sample === null) expect(actual, where).toBeNull();
-            else expect(actual, where).toEqual(Object.fromEntries(Object.entries(sample).map(([key, value]) =>
-                [key, value === 0 ? value : expect.closeTo(value, 10)])));
-            expect(series.roll.valueAt(tick), where).toBe(actual?.rollRadPerSecond ?? null);
+        for (let tick = -1; tick <= count; tick++) {
+            const station = distances[tick] + offset;
+            const covered = count > 1 && station >= distances[0] && station <= distances[count - 1] && !stops.has(station);
+            const actual = read(tick);
+            if (covered !== (actual !== null)) {
+                throw new Error(`${label} tick ${tick}: expected ${covered ? "realized, got unavailable" : "unavailable, got realized"}`);
+            }
+            if (actual) {
+                expect(actual.speedMps, `${label} tick ${tick} current speed`).toBe(speeds[tick]);
+                expect(Object.values(actual).every(Number.isFinite), `${label} tick ${tick} finite reading`).toBe(true);
+            }
+            expect(series.roll.valueAt(tick), `${label} tick ${tick} roll series`).toBe(actual?.rollRadPerSecond ?? null);
         }
     }
 }
@@ -268,7 +344,8 @@ if (!controls && !stage2) test("release reader: v1–v6 exact streams, lanes, ob
             const ride = read(pin.text);
             verify(ride, pin);
             compareLanes(ride, pin);
-            compareObservations(ride, pin.name);
+            compareObservations(ride, pin);
+            compareDisplaced(ride, pin);
             ride.dispose();
         }
     }
@@ -304,7 +381,7 @@ if (!controls && !stage2) test("release reader: v1–v6 exact streams, lanes, ob
     expect(() => retained.observe()).toThrow("saved-ride publication is disposed");
     expect(prepared(1)).toEqual(expected);
     compareLanes(retained, complete);
-    compareObservations(separate, "isolated");
-    compareObservations(last, "replacement");
+    compareObservations(separate, seams);
+    compareObservations(last, seams);
     for (const ride of [separate, last, recovered]) ride.dispose();
 }), 60_000);

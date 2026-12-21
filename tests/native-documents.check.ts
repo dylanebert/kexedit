@@ -2,19 +2,20 @@ import { test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adapter } from "./adapter";
-import { check, compare, diagnostic, hex } from "./compare";
+import { cli } from "./native-cli";
+import { check } from "../oracle/rust-core/compare";
 
-const root = join(import.meta.dir, "../..");
+const root = join(import.meta.dir, "..");
 const authoring = join(root, "src/authoring");
 const legacy = (name: string) => join(authoring, `${name}.ride.json`);
-const canonical = (name: string) => join(import.meta.dir, "canonical", `${name}.kex`);
+const canonical = (name: string) => join(root, "oracle/rust-core/canonical", `${name}.kex`);
 const text = (file: string) => readFileSync(file, "utf8");
-const { command: run, openSavedRide } = adapter;
-const utf8 = (value: string) => new TextEncoder().encode(value);
-function bytes(id: string, field: string, actual: string, expected: string) {
-    compare(id, field, utf8(actual), { kind: "bytes", hex: hex(utf8(expected)) });
+function run(...args: string[]) {
+    const result = Bun.spawnSync([process.env.KEXEDIT_NATIVE_BINARY ?? cli, ...args]);
+    return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
+const reply = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+const refusal = (stderr: string, code = 1) => ({ code, stdout: "", stderr: `${stderr}\n` });
 function temporary(block: (file: string) => void) {
     const dir = mkdtempSync(join(tmpdir(), "kex-oracle-"));
     try { block(join(dir, "ride.kex")); } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -24,26 +25,27 @@ for (const name of ["straight", "retime", "body-rates", "geometric-handoff", "fi
     test(`canonical bytes: ${name} legacy and native reopen`, () => {
         const expected = text(canonical(name));
         for (const file of [legacy(name), canonical(name)]) {
-            const { code, stderr, stdout } = run("get", file);
-            check(name, "get.status", { code, stderr }, { code: 0, stderr: "" });
-            bytes(name, "get.stdout", stdout, expected);
+            check(name, file, run("get", file), reply(expected));
         }
     }, 2_000);
 }
 
-test("safe tick limit and malformed documents are distinguished from evaluation failure", () => {
+test("safe tick limit and malformed documents are distinguished from evaluation failure", () => temporary(file => {
     const base = text(canonical("first-drop"));
     const limit = 9007199254740991;
     const input = (length: number) => base.replace('"length": 650', `"length": ${length}`);
-    const result = openSavedRide(input(limit));
-    check("safe-tick", "length", result.version === 5 && result.length, limit);
+    writeFileSync(file, input(limit));
+    check("safe-tick", "get", run("get", file), reply(input(limit)));
     for (const [id, raw, expected] of [
         ["unsafe-tick", input(limit + 1), "ride document length: expected a nonnegative safe integer tick"],
         ["duplicate-member", base.replace('"kex": 1', '"kex": 1, "k\\u0065x": 1'), "ride document root.kex: duplicate JSON member"],
         ["packed-initial", base.replace('"speed": 6.7', '"speed": 1e40'), "ride document initial.speed: expected a finite Float32 value"],
         ["overflow-number", base.replace('"speed": 6.7', '"speed": 1e999'), "ride document initial.speed: expected a finite number"],
-    ]) check(id, "parse diagnostic", diagnostic(() => openSavedRide(raw)), expected);
-});
+    ]) {
+        writeFileSync(file, raw);
+        check(id, "get", run("get", file), refusal(expected));
+    }
+}));
 
 test("atomic edit, signed-zero inverse and canonical undo", () => temporary(file => {
     const id = "atomic-edit";
@@ -51,24 +53,31 @@ test("atomic edit, signed-zero inverse and canonical undo", () => temporary(file
     writeFileSync(file, base);
     const speed = '{"p":["initial","speed"],"od":6.7,"oi":-0}';
     const stale = run("apply", file, `[${speed},{"p":["length"],"od":651,"oi":652}]`);
-    check(id, "failed result", stale, { code: 1, stdout: "", stderr: 'op 1: stale old value at ["length"]\n' });
-    bytes(id, "failed file", text(file), base);
+    const unchanged = "No changes written. Read the ride again and review the edit before retrying.";
+    check(id, "failed result", stale, refusal(`Edit refused at length (op 1): expected 651, found 650.\n${unchanged}`));
+    check(id, "failed file", text(file), base);
     const edit = run("apply", file, `[${speed}]`);
     check(id, "apply status", [edit.code, edit.stderr], [0, ""]);
     // Compare the inverse as bytes, including the sign on the old value.
-    bytes(id, "inverse", edit.stdout, '[{"p":["initial","speed"],"od":-0,"oi":6.7}]\n');
-    bytes(id, "edited file", text(file), base.replace('"speed": 6.7', '"speed": -0'));
+    check(id, "inverse", edit.stdout,
+        '[{"p":["initial","speed"],"od":-0,"oi":6.7}]\n');
+    check(id, "edited file", text(file), base.replace('"speed": 6.7', '"speed": -0'));
+    const wrongUndo = run("undo", file, edit.stdout.replace("-0", "0"));
+    check(id, "unsigned inverse refusal", wrongUndo, refusal(`Edit refused at initial.speed (op 0): expected 0, found -0.\n${unchanged}`));
+    check(id, "refused undo file", text(file), base.replace('"speed": 6.7', '"speed": -0'));
     const undone = run("undo", file, edit.stdout);
     check(id, "undo status", [undone.code, undone.stderr], [0, ""]);
-    bytes(id, "undo.stdout", undone.stdout, base);
-    bytes(id, "restored file", text(file), base);
+    check(id, "undo.stdout", undone.stdout, base);
+    check(id, "restored file", text(file), base);
 }), 2_000);
 
-const driven = (value: number, accelerationLimit: number) => ({ quantity: "speedMps", value, accelerationLimit });
-const sample = (pitch: string, p: number, yaw: string, y: number, r: number, speed: object, roll = "rollRadPerSecond") => ({
-    pitch: { quantity: pitch, value: p }, yaw: { quantity: yaw, value: y }, roll: { quantity: roll, value: r }, speed,
-});
-const legacyForce = (p: number, r: number, speed: object) => sample("normalG", p, "lateralG", 0, r, speed);
+const driven = (value: number, limit: number) => `speedMps ${value} m/s; accel limit ${limit} m/s²`;
+const angular = (quantity: string, value: number) =>
+    `${quantity} ${Object.is(value, -0) ? "-0" : value} ${quantity.endsWith("G") ? "g" : quantity.endsWith("Meter") ? "rad/m" : "rad/s"}`;
+const sample = (pitch: string, p: number, yaw: string, y: number, r: number, speed: string, roll = "rollRadPerSecond") =>
+    `Pitch: ${angular(pitch, p)}\nYaw: ${angular(yaw, y)}\nRoll: ${angular(roll, r)}\nSpeed: ${speed}\n`;
+const at = (tick: number, lanes: string) => reply(`Input step: ${tick} (starts at tick ${tick})\n${lanes}`);
+const legacyForce = (p: number, r: number, speed: string) => sample("normalG", p, "lateralG", 0, r, speed);
 
 test("sample matrix probes before, at and after the seam and both out-of-range ends", () => temporary(file => {
     const v1 = JSON.parse(text(legacy("straight")));
@@ -80,17 +89,15 @@ test("sample matrix probes before, at and after the seam and both out-of-range e
         ({ lane: "pitch", quantity: "normalG", start, end, to, shape: { id: "linear", params: null } }));
     writeFileSync(file, JSON.stringify(v1));
     const manual = JSON.parse(text(legacy("manual")));
-    const probe = (id: string, path: string, length: number, start: number, expected: object[]) => {
+    const probe = (id: string, path: string, length: number, start: number, expected: string[]) => {
         for (const tick of [-1, length]) check(id, `sample.${tick}.error`, run("sample", path, String(tick)),
-            { code: 1, stdout: "", stderr: `sample tick: expected an integer in [0, ${length})\n` });
+            refusal(tick < 0 ? "sample step: expected a nonnegative integer" : `sample step: expected an integer in [0, ${length})`));
         for (const [i, value] of expected.entries()) {
             const tick = start + i;
-            const result = run("sample", path, String(tick));
-            check(id, `sample.${tick}.status`, [result.code, result.stderr], [0, ""]);
-            check(id, `sample.${tick}`, JSON.parse(result.stdout), value);
+            check(id, `sample.${tick}`, run("sample", path, String(tick)), at(tick, value));
         }
     };
-    const speed6 = driven(6, 1), free = { quantity: "free" };
+    const speed6 = driven(6, 1), free = "free";
     probe("v1-hold", file, 100, 49, [1, 1.5, 1.5].map(p => legacyForce(p, 0, speed6)));
     probe("v2-span", legacy("retime"), 140, 99, [legacyForce(0.8, 0, driven(8.5, 1.5)),
         legacyForce(1, 0, driven(8, 1)), legacyForce(1, 0, driven(8, 1))]);
@@ -124,20 +131,22 @@ test("solve reports the first tied noninitial extremum and exact evaluation diag
     for (const lane of ["pitch", "yaw", "roll"]) doc.lanes[lane][0].values = [0, 0, 0];
     doc.lanes.speed = [{ start: 0, end: 3, quantity: "speedMps", values: [1, 2, 2], accelerationLimit: 100 }];
     writeFileSync(file, JSON.stringify(doc));
-    const result = run("solve", file);
-    check(id, "status", [result.code, result.stderr], [0, ""]);
-    const range = (value: number) => ({ min: { value, tick: 0 }, max: { value, tick: 0 } });
-    check(id, "solve", JSON.parse(result.stdout), {
-        length: 3, endReason: "complete", endTick: 3, refusal: null,
-        endpoint: { position: [0, 0, -Math.fround(0.045)], rotation: [0, 0, 0, 1], speed: 2,
-            distance: Math.fround(0.045), omega: [0, 0, 0], a: 0 },
-        extremes: { speed: { min: { value: 1, tick: 0 }, max: { value: 2, tick: 2 } },
-            height: range(0), normal: range(1), lateral: range(0) },
-    });
-    const sampleResult = run("sample", file, "2");
-    check(id, "scalar-limit.status", [sampleResult.code, sampleResult.stderr], [0, ""]);
-    check(id, "scalar-limit.sample", JSON.parse(sampleResult.stdout),
-        sample("pitchRadPerSecond", 0, "yawRadPerSecond", 0, 0, driven(2, 100)));
+    const distance = Math.fround(0.045); // Trapezoids at 100 Hz: .01 + .015 + .02.
+    check(id, "solve", run("solve", file), reply(`Verdict: complete
+Ticks: 3 of 3
+Signed distance [m]: ${distance}
+Height [m]: min 0 @0 max 0 @0
+Speed [m/s]: min 1 @0 max 2 @2
+Normal [g]: min 1 @0 max 1 @0
+Lateral [g]: min 0 @0 max 0 @0
+Position [m]: 0 0 ${-distance}
+Rotation [xyzw]: 0 0 0 1
+Omega [rad/s]: 0 0 0
+End speed [m/s]: 2
+End acceleration [m/s²]: 0
+`));
+    check(id, "scalar-limit.sample", run("sample", file, "2"),
+        at(2, sample("pitchRadPerSecond", 0, "yawRadPerSecond", 0, 0, driven(2, 100))));
     const bad = JSON.parse(text(legacy("straight")));
     bad.spans[0].normal.push({ tick: 25, value: -1e308, ease: "hold" });
     writeFileSync(file, JSON.stringify(bad));
@@ -153,15 +162,24 @@ test("saved force rides serialize finite refusal but reject a nonfinite lateral 
     // D = 64 - 32(n-1). At n=4, refusal is finite and no row is accepted.
     doc.spans[0].normal[0].value = 4;
     writeFileSync(file, JSON.stringify(doc));
-    const result = run("solve", file);
-    check("finite-refusal", "solve.status", [result.code, result.stderr], [0, ""]);
-    const range = (value: number) => ({ min: { value, tick: 0 }, max: { value, tick: 0 } });
-    check("finite-refusal", "solve.stdout", JSON.parse(result.stdout), {
-        length: 100, endReason: "unsatisfiable", endTick: 0,
-        refusal: { reason: "unsatisfiable", lane: "forces", tick: 0, quantity: "normal discriminant", need: 0, have: -32 },
-        endpoint: { position: [0, 0, 0], rotation: [0, 0, 0, 1], speed: 8, distance: 0, omega: [0, 0, 0], a: 0 },
-        extremes: { height: range(0), speed: range(8), normal: range(1), lateral: range(0) },
-    });
+    check("finite-refusal", "solve", run("solve", file), reply(`Verdict: unsatisfiable
+Ticks: 0 of 100
+Refusal tick: 0
+Refusal lane: forces
+Refusal quantity: normal discriminant
+Need [m²/s²]: >= 0
+Have [m²/s²]: -32
+Signed distance [m]: 0
+Height [m]: min 0 @0 max 0 @0
+Speed [m/s]: min 8 @0 max 8 @0
+Normal [g]: min 1 @0 max 1 @0
+Lateral [g]: min 0 @0 max 0 @0
+Position [m]: 0 0 0
+Rotation [xyzw]: 0 0 0 1
+Omega [rad/s]: 0 0 0
+End speed [m/s]: 8
+End acceleration [m/s²]: 0
+`));
     // Infinite discriminant and numerator yield NaN pitch, not a normal verdict.
     doc.constants.heartToCom = 1e308;
     doc.spans[0].normal[0].value = -2e307;
@@ -174,15 +192,17 @@ test("observe distinguishes a query refusal, an evaluation failure and uncovered
     const id = "observe-streams";
     const straight = JSON.parse(text(legacy("straight")));
     writeFileSync(file, JSON.stringify(straight));
-    const gap = run("observe", file, "0", "--offset", "100");
-    check(id, "uncovered.status", [gap.code, gap.stderr], [0, ""]);
-    check(id, "uncovered.body", JSON.parse(gap.stdout), { length: 100, endTick: 100, endReason: "complete",
-        refusal: null, tick: 0, offsetMeters: 100, observation: null });
+    check(id, "uncovered", run("observe", file, "0", "--offset", "100"), reply(`Verdict: complete
+Ticks: 100 of 100
+Observation: unavailable
+Observation tick: 0
+Offset [m]: 100
+`));
     straight.initial.speed = -6;
     straight.spans[0].target[0].value = -6;
     writeFileSync(file, JSON.stringify(straight));
-    check(id, "query refusal", run("observe", file, "0", "--offset", "1"), { code: 1, stdout: "",
-        stderr: "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)\n" });
+    check(id, "query refusal", run("observe", file, "0", "--offset", "1"), refusal(
+        "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)"));
     straight.spans[0].normal[0].value = -1e308;
     writeFileSync(file, JSON.stringify(straight));
     check(id, "evaluation failure", run("observe", file, "0"), { code: 2, stdout: "",

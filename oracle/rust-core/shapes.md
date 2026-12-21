@@ -1,6 +1,6 @@
 # Stage 1: built-in shapes
 
-`shape-reference.tsv` was captured with `bun oracle/rust-core/capture-shapes.ts /absolute/path/to/pinned/src/authoring/shape-definitions.ts` at inventory pin `bcadf86277e53c6a4e93072bcd96c33810129f5c`. The capture uses that pin's endpoint predicates without the lane/interval diagnostic wrapper. It addresses the shape boundary, not region ownership or decoded-document validation. The infinity endpoint is a synthetic guard probe; v5 validation does not admit it.
+`shape-reference.tsv` was captured at inventory pin `bcadf86277e53c6a4e93072bcd96c33810129f5c`. The capture uses that pin's endpoint predicates without the lane/interval diagnostic wrapper. It addresses the shape boundary, not region ownership or decoded-document validation. The infinity endpoint is a synthetic guard probe; v5 validation does not admit it.
 
 ## Bounds fixed before comparison
 

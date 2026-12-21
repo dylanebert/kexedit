@@ -13,19 +13,10 @@ port from inventory pin `bcadf86277e53c6a4e93072bcd96c33810129f5c`. The release
 stage added the overflow diagnostic from the same pin. From the repository root:
 
 ```sh
-pin=$(mktemp -d)
-git archive bcadf86277e53c6a4e93072bcd96c33810129f5c | tar -x -C "$pin"
-ln -s "$PWD/node_modules" "$pin/node_modules"
-# Deliberately red: target still holds at 12, but the first speed region ends too late.
-timeout 5s bun oracle/rust-core/capture-legacy-regions.ts "$pin" --no-speed-split
-# Verify the unmodified pin against the checked-in reference.
-timeout 5s bun oracle/rust-core/capture-legacy-regions.ts "$pin" | diff - oracle/rust-core/legacy-region-reference.tsv
-# Compare the native candidate, not a new capture.
 timeout 20s bash oracle/rust-core/check-legacy-regions.sh
 ```
 
-The control must report `v1-spans speed region at tick 0: expected first
-boundary 3, got 6`. Target samples alone cannot reveal that omission. The v1
+Region boundaries are checked separately from target samples. The v1
 split at tick 8 is required even though both the limit values and target slope
 are unchanged there. A key at the exclusive span end supplies an interpolation
 endpoint but not a tick; the next span owns the seam.
@@ -44,21 +35,9 @@ without restarting its interpolation.
 
 ## V3 body rates and V4 handoffs
 
-`legacy-span-reference.tsv` was captured from the same pin before mapping
-v3/v4 in Rust. Using the unpacked `pin` from above:
-
-```sh
-# Deliberately red: no values change, but the geometry unit tags do.
-timeout 5s bun oracle/rust-core/capture-legacy-spans.ts "$pin" --swap-units
-# Compare the unmodified pin, then the native candidate, to the frozen reference.
-set -o pipefail
-timeout 5s bun oracle/rust-core/capture-legacy-spans.ts "$pin" | diff - oracle/rust-core/legacy-span-reference.tsv
-timeout 15s bash oracle/rust-core/check-legacy-regions.sh
-```
-
-The unit control must report `v4-both-seams pitch tick 2: expected
-pitchRadPerMeter, got pitchRadPerSecond`. The same swap in the Rust geometry
-mapping must fail on the pitch region `[2,5)` before policy runs.
+The same command checks `legacy-span-reference.tsv`, captured from the same pin.
+Changing the Rust geometry mapping from `pitchRadPerMeter` to
+`pitchRadPerSecond` must fail on the pitch region `[2,5)` before policy runs.
 
 The comparison requires exact quantities, half-open bounds, scalar samples
 (including signed zero), and one ride-wide speed region with the authored
@@ -83,14 +62,7 @@ fallback.
 The release checks compare every region and intent exactly, including signed
 zero, and require the exact v2 sampling-overflow and v4 free-geometry policy
 diagnostics. The pinned motion rows include every accepted input and state,
-plus verdict and structured refusal. Capture from the unpacked pin:
-
-```sh
-{
-  bun oracle/rust-core/capture-legacy-regions.ts "$pin" --motion &&
-  bun oracle/rust-core/capture-legacy-spans.ts "$pin" --motion
-} | diff - oracle/rust-core/legacy-motion-reference.jsonl
-```
+plus verdict and structured refusal.
 
 The fixed motion parity bounds allow binary64 rounding and different trig
 implementations over at most 26 ticks: `2^-36` absolute for scalar components
@@ -106,8 +78,7 @@ transition destination changes the interior tick-3 sample and intent from
 timeout 10s bun test ./oracle/rust-core/legacy-targets.check.ts -t 'interior perturbation'
 timeout 60s bash -c 'bash oracle/rust-core/check-legacy-regions.sh &&
   bun test ./oracle/rust-core/legacy-targets.check.ts ./oracle/rust-core/shaped-targets.check.ts \
-    ./oracle/rust-core/regions-targets.check.ts ./oracle/rust-core/policy-targets.check.ts \
-    ./oracle/rust-core/execution.test.ts'
+    ./oracle/rust-core/regions-targets.check.ts ./oracle/rust-core/policy-targets.check.ts'
 ```
 
 This qualifies the oracle release targets, not legacy dispatch in production.

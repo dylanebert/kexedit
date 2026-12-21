@@ -111,11 +111,9 @@ expect 'kernel view-wasm focus browser-smoke' "$workloads" "$rename"
 git rm -q src/authoring/rust/src/lib.rs
 deletion=$(commit)
 expect 'authoring-rust native-cli view-wasm blender-package' "$rename" "$deletion"
-put oracle/rust-core/capture-v6-motion.ts
 put oracle/rust-core/v6-motion-reference.jsonl
 sampled=$(commit)
 expect 'authoring-rust view-wasm' "$deletion" "$sampled"
-put oracle/rust-core/capture-legacy-ride.ts
 put oracle/rust-core/v1-v4-motion-reference.jsonl
 saved=$(commit)
 expect 'authoring-rust view-wasm' "$sampled" "$saved"
@@ -133,9 +131,13 @@ expect 'focus' "$oracle_execution" "$test"
 put oracle/rust-core/edit-targets.check.ts
 oracle=$(commit)
 expect 'kernel authoring-rust focus' "$test" "$oracle"
+put tests/native-documents.check.ts
+native_documents=$(commit)
+expect 'native-cli' "$oracle" "$native_documents"
+expect 'native-cli native-macos native-windows' --hosted "$oracle" "$native_documents"
 put tests/preload.ts
 preload=$(commit)
-expect 'kernel authoring-rust view-wasm application gpu' "$oracle" "$preload"
+expect 'kernel authoring-rust view-wasm application gpu' "$native_documents" "$preload"
 put src/authoring/first-drop.kex
 fixture=$(commit)
 expect 'release-benchmark native-cli view-wasm application gpu browser blender-package' "$preload" "$fixture"
@@ -360,7 +362,7 @@ for input in blender/extension/__init__.py blender/extension/worker.py blender/n
     scripts/package-release.sh; do
     view_input "$input" 'blender-package'
 done
-view_input oracle/rust-core/canonical/first-drop.kex 'kernel authoring-rust focus blender-package'
+view_input oracle/rust-core/canonical/first-drop.kex 'kernel authoring-rust native-cli focus blender-package'
 view_input src/authoring/stalled.kex 'application gpu browser blender-package'
 view_input blender/check-viewport.py ''
 view_input blender/export.ts "$full"
@@ -368,7 +370,8 @@ for input in scripts/build-native-cli.sh scripts/kexedit-native.sh; do
     host_input "$input" 'native-cli application native-presentation browser' 'native-macos presentation-macos'
 done
 host_input scripts/native-inspection.ts 'native-cli application native-presentation browser' 'native-macos native-windows presentation-macos'
-view_input tests/native-cli.ts 'application gpu browser'
+view_input tests/native-cli.ts 'native-cli application gpu browser'
+view_input oracle/rust-core/compare.ts 'kernel authoring-rust native-cli focus'
 # File edits own the committed capture input and the staging name for its output.
 view_input src/authoring/rust/src/bin/kexedit/file_edit.rs 'native-cli native-presentation'
 file_edit_presentation=$previous

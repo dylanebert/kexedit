@@ -1,16 +1,8 @@
 # Rust core qualification
 
-Reference: `bcadf86277e53c6a4e93072bcd96c33810129f5c`. The pinned corpus below does not require the Rust toolchain or exercise a browser or GPU. Run the separate release policy checks to qualify the Rust port.
+Run the release suites explicitly with `bash checks.sh run kernel authoring-rust native-cli view-wasm`. Ordinary Bun discovery omits `.check.ts` files. Run `bun test oracle/rust-core/perturb.test.ts` for the comparison rules alone.
 
-From the repository root, run in this order. To reproduce the original reference-only result, run from the pinned revision.
-
-```sh
-timeout 10s bun test oracle/rust-core/perturb.test.ts
-timeout 60s bun test oracle/rust-core src/authoring src/trajectory src/path \
-  src/presentation.test.ts --path-ignore-patterns '**/*.gpu.test.ts'
-```
-
-The first test run proves the comparisons reject a wrong refusal tick, lost signed zero, changed canonical or packed byte, out-of-bound scalar, lost roll, and a change in quaternion magnitude that normalization alone would hide. Each perturbation must identify the case and field; a sign flip alone must pass the geometric comparison. The wider run adds real producers, authored inputs, both marches, publication and queries. The adapter corpus checks both RK4 convergence and [absolute endpoint bounds](convergence.md) on unpacked resolved-march boundaries. Pinned source-side smoke thresholds do not become cross-target tolerances.
+The original reference is `bcadf86277e53c6a4e93072bcd96c33810129f5c` unless a different pin is cited. The [inventory](../../docs/rust-core-inventory.md) records provenance and exceptions. Historical capture tools are archived at `979930d68a6e3338ca7a2ffe480b04a3e3d4df0f` under `oracle/rust-core/`; surviving checks read committed pins, not the capture tools. Do not regenerate expectations from a candidate.
 
 ## Motion source precision
 
@@ -28,12 +20,13 @@ mismatch at `input[0].omega[0]`. Routine kernel checks do not build the mutant.
 ## Release motion evaluation
 
 ```sh
-timeout 10s bun test ./oracle/rust-core/motion-execution-stream.control.ts
-timeout 60s bun test ./oracle/rust-core/motion-execution.check.ts ./oracle/rust-core/motion.test.ts
+timeout 30s bun test ./oracle/rust-core/motion-execution-stream.control.ts
+timeout 60s bun test ./oracle/rust-core/motion-execution.check.ts
 ```
 
-The on-demand mutation changes only a reserved word in the WASM execution
-stream; the comparison must name WASM, the execution stream, and tick 1. The
+The on-demand mutation changes the reserved word at tick 1 in each execution
+stream. Each comparison must report the target, stream and first differing word.
+The raw policy pin supplies those words only when it matches the execution digest. The
 release suite calls `motion::evaluate` in native and import-free WASM builds.
 It checks both packed streams, accepted inputs, refusal, diagnostics, handle
 presence and published paths against the [pins](../../docs/rust-core-inventory.md#motion-and-publication).
@@ -51,9 +44,7 @@ permits. To verify the unchanged browser artifact, run
 
 `packed-reference.jsonl` records the header and every Float32 bit pattern from
 `policies.run` at the pin, or the exact error for empty intents and Float32
-packing overflow. To recapture, copy `capture-packed.ts` and
-`packed-cases.ts` into `oracle/rust-core/` in a checkout of the pin with its
-locked dependencies, then run `bun oracle/rust-core/capture-packed.ts` there.
+packing overflow.
 
 Run `bash oracle/rust-core/check-packed.sh` from the repository root. The first
 release build shifts attribution without changing the states and must report
@@ -67,9 +58,7 @@ publication or browser execution capacity.
 ## Publication validation
 
 `publication-validation-reference.jsonl` records exact `readTrajectory`
-outcomes at the inventory pin. Copy `capture-publication-validation.ts` and
-`packed-cases.ts` into the pinned checkout and run
-`bun oracle/rust-core/capture-publication-validation.ts` to recapture. The
+outcomes at the inventory pin. The
 transport preserves raw Float32 words; unknown verdicts, negative/fractional
 counts and values other than a Float32 stream are not Rust inputs.
 
@@ -94,14 +83,6 @@ UTF-16 units. The value comparison sorts object members; duplicate cases check
 which member wins in source order, and a separate Rust assertion checks stored
 entry order.
 
-To recapture, extract `src/authoring/json-members.ts` from the pin into a
-temporary file and pass its path to `bun oracle/rust-core/capture-json-envelope.ts`.
-For the precedence control, move the `let value` declaration and entire
-`JSON.parse` try/catch block in a temporary copy of that file to just before
-`return value`. Within 5 seconds, capture only `syntax-before-duplicate` by
-passing it after the mutated file path. Comparing that line to the fixture must
-fail: the mutation reports duplicate `root.x` instead of malformed JSON.
-
 ```sh
 timeout 20s cargo test --locked --manifest-path src/authoring/rust/Cargo.toml --test json_envelope
 ```
@@ -117,14 +98,6 @@ cases. The capture executes the pin's envelope and version switch with schema
 readers replaced by field recorders. It compares the exact diagnostic or the
 revision, selected motion version and all remaining decoded fields (using the
 same number and string encoding as the unique JSON reader).
-
-```sh
-pin=$(mktemp -d)
-git archive bcadf86277e53c6a4e93072bcd96c33810129f5c src/authoring | tar -x -C "$pin"
-bun oracle/rust-core/capture-file-envelope.ts "$pin" > "$pin/file-envelope-reference.jsonl"
-diff -u oracle/rust-core/file-envelope-reference.jsonl "$pin/file-envelope-reference.jsonl"
-rm -rf "$pin"
-```
 
 For the negative control, move the `track` rejection in
 `src/authoring/rust/src/envelope.rs` after the file revision check. The first
@@ -185,15 +158,9 @@ neither parses the ride nor formats either output. Both writers' bytes follow
 the reply header unchanged. The oracle does not exercise production callers,
 other schemas, editing, or solving.
 
-To recapture `v5-save-reference.jsonl`, run
-`bun oracle/rust-core/capture-v5-save.ts /absolute/pin` with the reference
-revision above and its dependencies installed. Do not capture from the candidate.
-
 ## Native sampled v6 documents
 
-Capture `sampled-document-reference.jsonl` with
-`bun oracle/rust-core/capture-sampled-document.ts /absolute/pin` from the
-inventory revision above with its dependencies installed. The corpus compares
+The `sampled-document-reference.jsonl` corpus compares
 validated fields by binary64 bits and first diagnostics by UTF-16 units. It
 includes independently segmented lanes, scalar and vector acceleration limits,
 competing errors, and declared sample counts above the WASM index limit.
@@ -210,10 +177,8 @@ timeout 5s cargo test --locked --manifest-path src/authoring/rust/Cargo.toml \
 timeout 20s cargo test --locked --manifest-path src/authoring/rust/Cargo.toml
 ```
 
-For canonical saving, capture `sampled-save-reference.jsonl` before changing
-Rust with `bun oracle/rust-core/capture-sampled-save.ts /absolute/pin`. It records
-both outputs for every accepted sampled case and checks pinned reopens against
-the recorded fields.
+`sampled-save-reference.jsonl` records both canonical outputs for every accepted
+sampled case and the fields obtained by reopening them at the pin.
 
 For the writer negative control, temporarily emit the first number as a scalar
 when a multi-entry `PerTick` limit has identical bits throughout. The narrow
@@ -258,25 +223,7 @@ do not exercise motion resolution or production callers.
 
 `region-cases.ts` supplies normalized lanes directly, without document parsing or
 motion. `region-reference.json` records every intent or the exact diagnostic
-from the pin above; the string `"-0"` encodes negative zero. To reproduce the
-capture, run `bun oracle/rust-core/capture-regions.ts /absolute/pin/src/authoring/prescriptions.ts`
-from this tree. Do not capture from the candidate.
-
-For the negative control, in the reference worktree change `valueAt` to read
-`region.values[tick]` instead of `region.values[tick - region.start]`. Run:
-
-```sh
-KEX_REGION_REFERENCE=/absolute/pin/src/authoring/prescriptions.ts \
-  timeout 5s bun test ./oracle/rust-core/regions-reference.test.ts -t 'staggered seams'
-```
-
-It must fail at `tick 1.shape.normal: expected -0, got 2`. Restore the pin before
-running the comparison:
-
-```sh
-KEX_REGION_REFERENCE=/absolute/pin/src/authoring/prescriptions.ts \
-  timeout 15s bun test ./oracle/rust-core/regions-native.check.ts ./oracle/rust-core/regions-reference.test.ts
-```
+from the pin above; the string `"-0"` encodes negative zero.
 
 To test acceleration-limit signed zero, temporarily add `+ 0.0` only to
 `accel.at(offset)` in the Rust resolver's driven intent. Run:
@@ -290,10 +237,8 @@ The failures must name `tick 3.energy.accel` and `tick 8.energy.accel`,
 respectively, with `expected -0, got 0`. Restore the resolver afterward.
 
 The native driver compares every intent field, including signed zero, and checks
-which error wins when several lanes are invalid. The reference prefix check
-confirms that motion would refuse at tick zero, while resolution still reports
-the missing speed prescription at tick two. This check does not run WASM or
-compose the Rust resolver with the policy march.
+which error wins when several lanes are invalid. The release composition check
+below covers the difference between a refusal and a resolution error.
 
 ## Release prescription regions and policy composition
 
@@ -302,7 +247,7 @@ With Rust and the `wasm32-unknown-unknown` target installed, run in order:
 ```sh
 timeout 10s bun test ./oracle/rust-core/regions-targets.check.ts -t 'intent perturbation'
 timeout 60s bun test ./oracle/rust-core/regions-targets.check.ts \
-  ./oracle/rust-core/policy-targets.check.ts ./oracle/rust-core/execution.test.ts
+  ./oracle/rust-core/policy-targets.check.ts
 ```
 
 Both release targets resolve the same normalized lanes against the pinned
@@ -314,10 +259,8 @@ still refuses at tick 0, but the intent comparison must name the target, tick
 and `energy.accel`. The invalid suffix case reports a missing speed prescription
 at tick 2 even though its valid prefix refuses at tick 0.
 
-Composition checks compare traces to independent motion fixtures. The 256 MiB
-capacity check separately exercises the shipped browser module, not the oracle
-module. Neither check qualifies document parsing, browser rendering, or packed
-publication of the composed Rust trace.
+Composition checks compare traces to independent motion fixtures, not document
+parsing, browser rendering or packed publication.
 
 ## Native legacy v1 document reader
 
@@ -326,10 +269,6 @@ The reference records authored double bits, list order, optional field presence,
 and exact UTF-16 diagnostics. Cases include competing failures and a span seam
 with different values on either side. The key at a span's end owns no tick, but
 it can shape the preceding interval and must be preserved.
-
-To recapture, extract `src` from `bcadf86277e53c6a4e93072bcd96c33810129f5c` and
-make the repository's `node_modules` available to that tree. Run
-`bun oracle/rust-core/capture-legacy-v1.ts /absolute/pin`.
 
 Run the focused check first. For the negative control, change `time > end` to
 `time >= end` in `src/authoring/rust/src/legacy_document.rs`: the focused check
@@ -348,8 +287,7 @@ This check does not exercise sampling, saving, or WASM.
 
 `legacy-v2-cases.jsonl` feeds original text through the envelope and v2 reader.
 The test compares both transition lists, authored double bits, member presence,
-and exact UTF-16 diagnostics, including key and interpolation conflicts. Recapture
-against the same pin with `bun oracle/rust-core/capture-legacy-v2.ts /absolute/pin`.
+and exact UTF-16 diagnostics, including key and interpolation conflicts.
 
 For the negative control, change `start <= previous_end` to `start < previous_end`
 in a separate source tree and use a separate `CARGO_TARGET_DIR`. The focused
@@ -371,7 +309,6 @@ fields by binary64 bits and rejections by exact UTF-16 diagnostics. It covers
 body rates, force–geometry–force handoffs, ride-wide free and driven energy,
 and competing schema errors. A geometry span with free energy is accepted by
 the reader; geometry's driven-cruise restriction belongs to motion evaluation.
-Recapture with `bun oracle/rust-core/capture-legacy-v3-v4.ts /absolute/pin`.
 
 In a separate source tree and with a separate `CARGO_TARGET_DIR`, return
 `HandoffParameters::Forces` from the geometry branch while retaining the same
@@ -389,10 +326,8 @@ These checks validate documents only; they do not exercise motion, saving, or WA
 
 ## Native legacy v1–v4 saving
 
-Capture `legacy-save-reference.jsonl` from the inventory pin before changing
-Rust: `bun oracle/rust-core/capture-legacy-save.ts /absolute/pin`. It records
-stamped and unmarked bytes for every accepted legacy document case and checks
-both pinned reopens against the captured field bits and optional members.
+`legacy-save-reference.jsonl` records stamped and unmarked bytes for every
+accepted legacy document case, plus the fields obtained by reopening them at the pin.
 
 For the negative control, in a separate source tree and `CARGO_TARGET_DIR`,
 write `rollTransitions: []` when the v2 document has no roll list. The focused
@@ -447,9 +382,7 @@ Both targets decode raw ride and op text, apply in memory, and return canonical
 `.kex` text and the serialized inverse. The driver sends each target its own
 edited text and inverse for undo. Refusals after opening a v5 ride must return
 its unchanged canonical text, with neither edited text nor an inverse. The
-batch pins come from `capture-edit-batches.ts`; `capture-edit-raw.ts` pins the
-raw-input cases through the reference verb. Both capture against the inventory
-pin, not the working tree.
+batch and raw-op pins both come from the inventory revision.
 
 The focused case changes only the inverse's signed zero and requires the
 target and `inverse.0.oi.0` in the failure. A target-side control can disable
@@ -486,13 +419,12 @@ From the repository root, with Rust and the `wasm32-unknown-unknown` target inst
 
 ```sh
 timeout 10s bun test ./oracle/rust-core/policy-targets.check.ts -t 'accepted-input perturbation'
-timeout 60s bun test ./oracle/rust-core/policy-targets.check.ts \
-  ./tests/driven-policy/reference.test.ts ./oracle/rust-core/execution.test.ts
+timeout 60s bun test ./oracle/rust-core/policy-targets.check.ts
 ```
 
 Both release producers call the same Rust default policy. Bun calls the native shared library via FFI and instantiates the standalone test WASM module. Build, load and execution failures fail the oracle; neither target can fall back to TypeScript. The oracle compares the unpacked accepted inputs and states, verdict, refusal and diagnostic against the analytic and pinned [motion policy fixtures](../../tests/driven-policy/README.md), including the adjacent binary64 cases below, at and above the Coulomb threshold. The perturbation changes one accepted acceleration, not the verdict, and must report the target, tick and field.
 
-The capacity check exercises the shipped browser module's shared-memory allocation in Bun: exact fit at 256 MiB and refusal of one additional pose slot. The policy test feature is not enabled in that module. These checks do not qualify browser rendering, document parsing or packed publication from the Rust policy.
+These checks do not qualify browser rendering, document parsing or packed publication.
 
 ## Release packed policy publication
 
@@ -509,21 +441,13 @@ compares the complete header, refusal payload, TypeGPU layout and every lane
 word against `publication-targets-reference.jsonl`. Independent driven-straight
 and quarter-roll checks use closed forms. Entry, evaluation and publication
 errors must leave row storage untouched, including overflow on an otherwise
-publishable refusal. To recapture, copy `capture-publication-targets.ts`,
-`publication-cases.ts` and `packed-cases.ts` to `oracle/rust-core/` at the inventory
-pin and run `bun oracle/rust-core/capture-publication-targets.ts` there.
-
-The corpus also runs the existing 256 MiB exact-fit and one-slot-over capacity
-check on the shipped shared-memory browser module in Bun. It does not change
-that module or qualify browser rendering, document-to-policy integration, or path
-publication from the Rust policy.
+publishable refusal. The corpus does not qualify browser rendering,
+document-to-policy integration or path publication.
 
 ## Resolved-input edits and restart
 
 `restart-edit-reference.tsv` records the pinned `createRide` edit sequence.
-Recapture with `bun oracle/rust-core/capture-restart-edits.ts /absolute/pin`
-using a checkout of the inventory pin with dependencies installed. The
-`march` cases record restart, initial speed, and the active input accelerations
+The `march` cases record restart, initial speed, and the active input accelerations
 read from packed ticks. The native test marches each recorded prefix.
 
 ```sh
@@ -581,11 +505,9 @@ release targets match the pin's immediate raw tick view: no ticks after failed
 replacement, the full view after direct capacity refusal, and the old prefix
 at the new count after valid shrink. Checkpoints and the published path are
 untouched before march. An empty march clears checkpoints and a valid
-replacement recovers. Reproduce the header and float-count capture with
-`bun oracle/rust-core/capture-execution-views.ts /path/to/bcadf862`. Add
-`lifecycle` to capture every visible word and the pending restart through first
+replacement recovers. The release check compares raw words exactly through first
 set, exact-fit append, shrink/march/regrow, refusal, late restart and recovery.
-The release check compares raw words exactly and repairs only the captured
+It repairs only the captured
 stale append endpoint when comparing Rust metadata.
 
 The overflow probe passes a finite `1e40` speed through direct path execution
@@ -600,21 +522,19 @@ physical browser memory use. None of these checks measures wall-clock speedup.
 
 `path-pass-reference.tsv` captures `createRide` at the inventory pin, including
 unpublished reads, missing initial state and rows, exact fit, one pose over,
-retained publication, recovery and a stationary path. Recapture with
-`bun oracle/rust-core/capture-path-pass.ts /absolute/pin`. The native test reads
+retained publication, recovery and a stationary path. The native test reads
 this same sequence and compares diagnostics, generation, headers and packed
 pose bytes. The overflow fixture also checks that the march reached the edited
 endpoint even though publication was rejected.
 
 ```bash
 bash oracle/rust-core/check-path-pass-retention.sh # isolated mutant, 5 s
-timeout 20s bash -ec 'cargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test && bun test ./oracle/rust-core/execution.test.ts'
+timeout 20s cargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --test path_pass
 ```
 
 `path-dirty-reference.tsv` captures first publication, edits on either side of
 chunk 1's tick boundary, a repeated pass, shrink and regrowth, a separate march,
-and failure and recovery. Recapture with
-`bun oracle/rust-core/capture-path-dirty.ts /absolute/pin`. The native test
+and failure and recovery. The native test
 compares ranges and packed bytes with the capture, checks successful paths
 against a fresh native solve, and compares successive publications pose by pose
 (including removed poses). Run `bash oracle/rust-core/check-path-dirty.sh` first:
@@ -645,8 +565,7 @@ bash oracle/rust-core/check-path-release.sh # isolated retained-byte mutant, 10 
 timeout 60s bun test ./oracle/rust-core/path-targets.check.ts
 ```
 
-The `read` cases replay `path-read-reference.tsv`, captured with
-`bun oracle/rust-core/capture-path-read.ts /path/to/bcadf862`. The stationary
+The `read` cases replay `path-read-reference.tsv`. The stationary
 zero frame must publish before the validated read refuses; the raw read still
 returns the same generation. The edge frames have packed norms that round to
 `1 ± 1e-4`; their neighbors change just one binary32 component. A late yaw
@@ -662,17 +581,8 @@ integrated editing and rendering.
 ## Asset placement
 
 `placement-reference.jsonl` records `stationsAtTicks` and `pathOffsetPose` at
-`bcadf862`. With dependencies installed, replay the capture and compare bytes:
-
-```bash
-(set -o pipefail; bash oracle/rust-core/capture-placement.sh | cmp - oracle/rust-core/placement-reference.jsonl)
-timeout 20s bun test ./oracle/rust-core/placement-native.check.ts
-```
-
-The capture script runs the fixture inputs in a disposable archive of the pin.
-It adds only an export to the archived `stationsAtTicks`; neither function is
-loaded from the candidate. The native example check compares the pin and
-independent geometry.
+`bcadf862`. Run `bun test ./oracle/rust-core/placement-native.check.ts` to compare
+the native example with the pin and independent geometry.
 
 For the backing-direction negative control, build `place_assets` in a disposable kernel copy with
 `(0, s * directions[0])` changed to `(0, s)` in `sample_station`. Run the
@@ -697,7 +607,7 @@ For a frame-only negative control, copy the kernel sources to a disposable
 directory. In `placement.rs:place_asset`, replace only the returned `q` with
 `[0.0, 0.0, core::f64::consts::FRAC_1_SQRT_2, core::f64::consts::FRAC_1_SQRT_2]`,
 leaving the position and offset calculation intact. The isolated run must fail
-at `wasm straight/short-final station 2.125 m analytic.up.x`: a quarter-roll
+on both targets at `straight/short-final station 2.125 m analytic.up.x`: a quarter-roll
 leaves the forward axis unchanged. Then run the full corpus on both clean targets:
 
 ```bash
@@ -721,7 +631,7 @@ integration, CLI exit codes or the shipped editor WASM.
 For the negative control, copy the kernel to a disposable directory and set
 `current.speed = station_speed;` just before computing `ratio` in
 `StationReader::read`. The first failure must name
-`wasm accelerating-pitch tick 0 offset 0.625.normal analytic`.
+`accelerating-pitch tick 0 offset 0.625.normal analytic` on both targets.
 
 ```bash
 KEXEDIT_OBSERVATION_MUTANT=/absolute/path/to/copied/kernel \
@@ -729,32 +639,11 @@ KEXEDIT_OBSERVATION_MUTANT=/absolute/path/to/copied/kernel \
 timeout 60s bun test ./oracle/rust-core/observation-native.check.ts ./oracle/rust-core/observation-displaced.check.ts
 ```
 
-## Reusing the cases
+## Native CLI documents
 
-`adapter.ts` defaults to `reference.ts`. Set `KEX_ORACLE_ADAPTER` to the absolute path of a Bun-loadable shim and run `bun test oracle/rust-core` to use the same cases and expectations against another target. The shim supplies the calls exported by `reference.ts`; the cases own the inputs, comparison rules and bounds. The CLI callback returns stdout, stderr and exit code. Scene-free calls expose logical packed streams and publication metadata, not native addresses. Exact incremental bytes are compared against a fresh solve **on the same target**, not against the reference's scratch memory. The adapter interface does not make every assertion portable: the pinned byte-capacity layout and stale append metadata characterize the reference, and no Rust adapter runs the CLI assertions. The wider source suites still exercise the TypeScript route even when the adapter is overridden.
-
-`canonical/` contains the pinned CLI's `get` output on the six legacy inputs in `src/authoring`. Both the legacy input and the canonical reopen must produce those bytes. Do not regenerate the goldens from a candidate. Numeric physics expectations are analytic and fixture-specific. Exact comparisons distinguish absent fields, signed zero, diagnostic text, counts, reason and tick. Bounded scalar and quaternion rules reject nonfinite values and have no default tolerance.
-
-## Coverage and limits
-
-| Inventory area | Adapter corpus | Additional pinned evidence in the wider run |
-|---|---|---|
-| Documents and verbs | Canonical versions 1–6, decoded duplicates, safe-integer limit, f32 validation, file edit/undo bytes and stale batch atomicity | Other malformed shapes and lane coverage, list/root ops, file/host agreement and failed writes |
-| Sampling and verdicts | Seam matrix, both range ends, signed zero, free and driven, scalar and vector limits, exact endpoint and earliest tied extrema, finite physical refusal and nonfinite discriminant/lateral failure streams through saved rides | Other shapes, edits, extrema and legacy CLI solve dispatch |
-| Policies and motion | Force floor/discriminant boundaries, lateral overflow branch, geometry cruise guard, stalled/unsatisfiable prefixes, both marches on a driven ramp, free-work balance, analytic circle, helix, quarter-roll, independent RK4 convergence | Loss and COM variants, long prefixes |
-| Packed publication and edits | Exact fit/one-over ticks and poses, accepted append with readable metadata on alternate targets, pinned memory ceiling, initial-only vs zero-travel publication, failed pass retains front, shrinking dirty range, fresh byte equality | Other reader errors, reserved lanes, restart on long multi-chunk input and exact chunk boundary |
-| Spatial queries | Stationary end ownership, reversing resampling, quarter-roll and helix knots/frames, helix chord allowance, final short placement interval, singleton wheelbase, truncated observation knot, changing-speed displaced observation, and stream classes | Interior cusp, quaternion sign flips, backing placement |
-
-The right column is executable reference evidence, not a set of adapter cases. A future slice that depends on one of those contracts must route that assertion through its adapter before claiming portable coverage.
+Build with `bash scripts/build-native-cli.sh`, then run `bun test ./tests/native-documents.check.ts`. `canonical/` contains the pinned `get` bytes for six legacy inputs and their canonical reopens. The same suite checks exact edit and undo bytes (including `-0`), both sample range ends, seams and signed zero, first ties, finite refusal, and exit status, stdout and stderr for malformed documents, nonfinite evaluations and refused queries. `checks.sh run native-cli` also runs the public file and session contract.
 
 ### Reference discrepancies
 
-- Direct `editInputs` at the pin appends to an exact fit without advancing `endTick`. The pinned reader rejects the resulting `count: 8, endTick: 6` header. Alternate targets must publish `count: 8, endTick: 7` and pass `readTrajectory`, which requires `endTick === count - 1`. To reproduce the negative control, explicitly select the stale reference as an alternate adapter:
-
-  ```sh
-  KEX_ORACLE_ADAPTER="$PWD/oracle/rust-core/reference.ts" \
-    timeout 5s bun test oracle/rust-core/execution.test.ts -t 'direct edit append fits exactly'
-  ```
-
-  This must fail with `exact-append trajectory.header.endTick: expected 7, got 6`.
+- Direct `editInputs` at the pin appends to an exact fit without advancing `endTick`. The pinned reader rejects `count: 8, endTick: 6`. `execution-targets` instead requires `count: 8, endTick: 7` and a readable trajectory on each release target.
 - The lateral denominator cannot vanish in finite exact arithmetic after a nonzero speed passes the force floor and the discriminant is nonnegative: `v * across = |v| * (|v| + sqrt(D)) / 2`. The isolated reachable case uses finite inputs that overflow intermediates, producing a NaN `have` at the motion boundary. That is not a finite refusal payload and must not be serialized as a normal CLI verdict.

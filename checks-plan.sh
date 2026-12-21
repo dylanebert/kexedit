@@ -49,7 +49,9 @@ select_checks() {
                     mac_presentation=presentation-macos ;;
             esac
             case "$path" in
-                docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|scripts/native-inspection.ts|\
+                docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|tests/native-documents.check.ts|\
+                oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|src/authoring/*.ride.json|\
+                tests/native-cli.ts|scripts/native-inspection.ts|\
                 src/authoring/first-drop.kex|src/authoring/shape-definitions.ts|\
                 src/authoring/rust/Cargo.*|src/trajectory/kernel/Cargo.*|scripts/test-named.sh|\
                 src/authoring/rust/src/edit.rs|src/authoring/rust/src/save.rs|\
@@ -105,7 +107,9 @@ select_checks() {
             src/authoring/rust/src/bin/kexedit_view.rs) ;;
             src/authoring/rust/src/*|src/authoring/rust/Cargo.*|src/authoring/legacy_keys.rs|\
             src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
-            src/authoring/first-drop.kex|src/authoring/shape-definitions.ts) native_cli=native-cli ;;
+            src/authoring/first-drop.kex|src/authoring/shape-definitions.ts|\
+            oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|src/authoring/*.ride.json|\
+            tests/native-cli.ts) native_cli=native-cli ;;
         esac
         case "$path" in
             src/authoring/rust/src/bin/*) ;;
@@ -121,7 +125,7 @@ select_checks() {
             scripts/package-release.sh) ;;
             src/authoring/rust/src/bin/kexedit/*|src/authoring/rust/tests/live_socket.rs|\
             docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|\
-            tests/native-launcher.sh) native_cli=native-cli ;;
+            tests/native-documents.check.ts|tests/native-launcher.sh) native_cli=native-cli ;;
             scripts/build-native-cli.sh|scripts/kexedit-native.sh|scripts/native-inspection.ts)
                 native_cli=native-cli; application=application; browser=browser ;;
             tests/native-host-view.ts|src/authoring/presentation-companion.ts|\
@@ -140,8 +144,7 @@ select_checks() {
             src/authoring/*.gpu.test.ts) application=application; gpu=gpu ;;
             tests/preload.ts) kernel=kernel; authoring=authoring-rust; application=application; gpu=gpu ;;
             src/authoring/preload.ts) printf '%s\n' "$all"; return ;;
-            src/authoring/rust/*|oracle/rust-core/capture-v[56]-motion.ts|oracle/rust-core/saved-ride.check.ts|\
-            oracle/rust-core/capture-legacy-ride.ts|oracle/rust-core/v1-v4-motion-reference.jsonl|\
+            src/authoring/rust/*|oracle/rust-core/saved-ride.check.ts|oracle/rust-core/v1-v4-motion-reference.jsonl|\
             oracle/rust-core/v[56]-motion-reference.jsonl|oracle/rust-core/legacy-key-*.tsv) authoring=authoring-rust ;;
             src/authoring/legacy_keys.rs|src/authoring/legacy_regions.rs)
                 kernel=kernel; authoring=authoring-rust; focus=focus ;;

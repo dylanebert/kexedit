@@ -135,6 +135,7 @@ jobs:
         run: |
           bash tests/native-launcher.sh
           bun --no-install tests/cli-contract.ts native -- "$PWD/scripts/kexedit-native.sh"
+          bun test ./tests/native-documents.check.ts
       - name: Directory sync, permissions, aliases and shutdown
         if: contains(env.PLAN, '|native-macos|')
         run: |
@@ -198,6 +199,9 @@ jobs:
         run: |
           $binary = (Resolve-Path src/authoring/rust/target/release/kexedit.exe).Path
           bun --no-install tests/cli-contract.ts native --files -- $binary
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $env:KEXEDIT_NATIVE_BINARY = $binary
+          bun test ./tests/native-documents.check.ts
       - name: Build editor and install Chromium
         if: contains(env.PLAN, '|presentation-windows|')
         shell: bash

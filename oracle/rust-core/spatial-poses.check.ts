@@ -1,13 +1,21 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import { PATH_VERSION, POSE_FLOATS, POSE_LANES, poseAt, readPath, rotate, type PathHeader } from "../../src/path/path";
-import { helixPosition, layout } from "./capture-spatial-poses";
+import { TICK_FLOATS, TICK_LANES } from "../../src/trajectory/trajectory";
 import { loadPolicyTransfers, targets } from "./policy-targets";
 const reference = await Bun.file(new URL("./spatial-poses-reference.jsonl", import.meta.url)).text();
 const floats = (words: number[]) => new Float32Array(Uint32Array.from(words).buffer);
 const gap = (a: readonly number[], b: readonly number[]) => Math.hypot(...a.map((v, i) => v - b[i]));
 const normalize = (q: readonly number[]) => q.map(v => v / Math.hypot(...q));
 const roundoff = 2 ** -40;
+const layout = {
+    tick: [TICK_FLOATS, TICK_LANES.position, TICK_LANES.rotation, TICK_LANES.distance],
+    pose: [POSE_FLOATS, POSE_LANES.position, POSE_LANES.w, POSE_LANES.rotation],
+};
+function helixPosition(s: number) {
+    const angle = s / Math.sqrt(5);
+    return [2 * Math.cos(angle), angle, -2 * Math.sin(angle)];
+}
 
 function near(actual: number, expected: number, bound: number, where: string) {
     assert.ok(Math.abs(actual - expected) <= bound, `${where}: ${actual} vs ${expected} (bound ${bound})`);

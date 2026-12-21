@@ -75,6 +75,7 @@ Run `bun run kexedit capture "$ride" --output "$dir/drop.png"`, or replace `"$ri
 ## Tests
 
 - `bun run test` builds the native CLI and viewer WASM, then runs cheap and GPU checks. Raw `bun test` does not build either artifact. Use `bash checks.sh run gpu` to build and run just the GPU tier
+- `bash checks.sh run native-cli` checks the executable file and session contract, including pinned canonical documents, edit and undo bytes, samples and refusal streams
 - `bash checks.sh run native-presentation` checks the native host’s HTTP guards, GPU capture and browser follow. When `gpu` or `browser` runs in the same invocation, that tier covers the corresponding presentation check
 - Run cheap checks alone with `bun run test --path-ignore-patterns '**/*.gpu.test.ts'`, or Dawn checks with `bun test src/view.gpu.test.ts src/authoring/capture.gpu.test.ts`; missing adapters fail rather than skip
 - After `bunx playwright install chromium`, `bunx playwright test --workers=1` builds the native CLI and editor, then checks stepped presentation, interaction and lifecycle

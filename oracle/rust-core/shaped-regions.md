@@ -1,10 +1,6 @@
 # V5 shaped region qualification
 
-`shaped-region-reference.txt` was captured before the Rust port from inventory pin `bcadf86277e53c6a4e93072bcd96c33810129f5c`:
-
-```sh
-bun oracle/rust-core/capture-shaped-regions.ts /absolute/pin/src/authoring/document.ts
-```
+`shaped-region-reference.txt` was captured before the Rust port from inventory pin `bcadf86277e53c6a4e93072bcd96c33810129f5c`.
 
 The fixture's first-drop file is byte-identical to the pin's `src/authoring/first-drop.kex`. The native driver takes decoded seeds, spans, built-in parameters and ride-wide energy, not region samples. The decoder contract supplies finite values, valid bounds and matching transition quantities; the stage checks overlap precedence and the v5 joint lane restriction, not JSON or other decoder errors.
 
@@ -25,7 +21,7 @@ The shaped check compares every region and intent, including all 650 first-drop 
 
 Bun loads the release native cdylib via FFI and instantiates the release `wasm32-unknown-unknown` oracle module. The host supplies decoded v5 seeds, transitions (not samples), energy, and initial motion fields. Each target builds the regions, resolves the full set of intents, then marches that same set with the Rust policy. There is no TypeScript sampler or motion fallback on this path.
 
-`shaped-motion-reference.json` records the same pin's unpacked policy verdict, accepted tick count and structured refusal or resolution diagnostic. Capture with `bun oracle/rust-core/capture-shaped-motion.ts /absolute/pin/src`. The additional region rows come from the original region capture command. The two sine samples and the corresponding pitch intents use the stage 1 `2^-44` bound: they have the same endpoints and quarter-tick fractions as the [shape fixtures](shapes.md). All other region and intent fields remain exact.
+`shaped-motion-reference.json` records the same pin's unpacked policy verdict, accepted tick count and structured refusal or resolution diagnostic. Its companion region rows come from the same pin. The two sine samples and the corresponding pitch intents use the stage 1 `2^-44` bound: they have the same endpoints and quarter-tick fractions as the [shape fixtures](shapes.md). All other region and intent fields remain exact.
 
 The composed checks compare pin outcomes on all cases, not all state rows. Two analytic controls check composition independently: a one-tick force sample gives pitch rate `2g/6.7` (a `2^-44` allowance covers the small number of rounded operations), and a straight braked tick travels `(5 + 4.75)/200` m (`2^-53` covers the rounded timestep and arithmetic). In the latter case the march refuses at tick 1; the shaped pitch sample at tick 3 and the hold at ticks 4–7 must still resolve. Changing that transition from quad-in to linear changes the suffix sample and intent from `2` to `3`, without changing the motion trace.
 

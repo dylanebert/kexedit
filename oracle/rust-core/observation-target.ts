@@ -1,6 +1,8 @@
 import { TICK_FLOATS } from "../../src/trajectory/trajectory";
 import { check } from "./compare";
-import { loadPolicyTransfers, targets } from "./policy-targets";
+import { loadPolicyTransfers, targets as observationTargets } from "./policy-targets";
+
+export { observationTargets };
 
 type Word = number | string;
 type Prefix = {
@@ -9,10 +11,9 @@ type Prefix = {
 };
 export type ResultRow = number[] | string;
 export const mutant = process.env.KEXEDIT_OBSERVATION_MUTANT;
-export const observationTargets = mutant ? ["wasm"] as const : targets;
-const producers = new Map<typeof targets[number], ReturnType<typeof loadPolicyTransfers<"observationQuery">>>();
+const producers = new Map<typeof observationTargets[number], ReturnType<typeof loadPolicyTransfers<"observationQuery">>>();
 
-export async function queryRelease(target: typeof targets[number], id: string, pin: Prefix,
+export async function queryRelease(target: typeof observationTargets[number], id: string, pin: Prefix,
     queries: Word[][], displaced: boolean): Promise<ResultRow[]> {
     let producer = producers.get(target);
     if (!producer) {

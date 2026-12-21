@@ -3,24 +3,15 @@
 From the repository root:
 
 ```sh
-timeout 5s bun test tests/driven-policy/reference.test.ts
-timeout 60s bun test ./oracle/rust-core/policy-targets.check.ts ./tests/driven-policy/reference.test.ts \
-  ./oracle/rust-core/execution.test.ts
+timeout 60s bun test ./oracle/rust-core/policy-targets.check.ts
 ```
 
-The reference and release target checks share independent fixtures for accepted
-inputs and states, including straight motion, helices and force-driven circular
-arcs. They also compare exact force refusals and geometry diagnostics. The
-reference check reads the unpacked TypeScript history; the release oracle loads
-only Rust producers. The pinned document oracle checks that nonfinite refusal
-payloads are evaluation errors, not serialized physical verdicts.
-
-For the target-capture negative control, temporarily set the acceleration to zero
-on intent index 1 in `src/trajectory/policies.ts:driven` when the gap would require
-reduced acceleration. Run
-`timeout 5s bun test oracle/rust-core/policy.test.ts -t 'off-grid driven target'`.
-The `off-grid ramp` must fail at row 2 (expected Z −3.625, got −3.5), before
-the deferred capture on intent index 2. Restore the reference after the check.
+Native and standalone WASM check accepted inputs and states against independent
+fixtures for straight motion, helices and force-driven circular arcs. They also
+check exact force refusals and geometry diagnostics. The `accepted-input
+perturbation` check changes the reduced acceleration at tick 2 without changing
+the verdict. The native CLI document check distinguishes nonfinite evaluation
+errors from finite physical verdicts.
 
 For the force negative control, temporarily report `tick + 1` in the Rust
 force refusal and run:
@@ -37,23 +28,16 @@ at reference pin `bcadf86277e53c6a4e93072bcd96c33810129f5c`, captured before the
 Rust port. `"-0"` preserves signed zero. The banking cases also check independent
 per-tick and cumulative work; matching the pin alone does not prove energy balance.
 
-For the free-motion negative control, temporarily replace `const C = g * offset`
-with `const C = 0` in `src/trajectory/policies.ts:freeRoll` and run:
-
-```sh
-timeout 5s bun test ./tests/driven-policy/reference.test.ts -t 'banking work with rail -1.5'
-```
-
-The first tick must fail at `work balance` with a discrepancy of about
-0.0468 J/kg. Restore the reference before running the wider check.
+`level rolling work and zero-speed root` checks straight rolling loss on the
+heartline and rail, in both directions. Its control keeps the successful
+verdict but substitutes the lossless end speed; each target must fail at `work`.
 
 The Coulomb threshold cases pin the Bun/Linux result at the threshold and
 at its adjacent binary64 friction values. The lower neighbor must still
 advance with positive speed. Run those cases alone with:
 
 ```sh
-timeout 10s bun test ./oracle/rust-core/policy-targets.check.ts ./tests/driven-policy/reference.test.ts -t 'Coulomb threshold'
+timeout 10s bun test ./oracle/rust-core/policy-targets.check.ts -t 'Coulomb threshold'
 ```
 
-This pins a host result, not a guarantee that every JavaScript engine rounds
-`Math.hypot` identically.
+The adjacent values pin the behavior of this fixture, not a general error bound on free motion.

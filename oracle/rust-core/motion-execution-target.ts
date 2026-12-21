@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { captureExecution } from "./capture-motion-execution";
 import { cases, digest } from "./motion-execution-cases";
 import { sources, word } from "./motion-source-cases";
 import { compareInputs, refs, type Target } from "./motion-target";
@@ -52,19 +51,14 @@ export function compareExecution(run: Target, target: string, id: string) {
         const stream = packed.exec(line);
         const actual = stream ? stream[1] + digest(stream[2]) : line;
         if (actual === expected[i]) continue;
-        if (stream && expected[i]?.startsWith(stream[1]) && (source.spacing ?? 0.5) > 0) {
-            // Reopen packed words only on failure. Use the browser output to
-            // localize the error only if it still matches the stored digest.
-            // This branch requires a published reference stream (never a
-            // negative-count fixture or any other diagnostic fixture).
-            const raw = packed.exec(captureExecution(source, edits, text => text)[i]);
-            if (raw && raw[1] + digest(raw[2]) === expected[i]) {
-                const ticks = stream[1].startsWith("ticks ");
-                compareWords(`${label}: ${ticks ? "execution stream" : "path stream"}`, stream[2], raw[2],
-                    ticks ? 16 : 8, ticks ? "tick" : "pose");
-            }
+        const ticks = stream?.[1].startsWith("ticks ");
+        const field = stream ? `${ticks ? "execution" : "path"} stream` : `line ${i + 1}`;
+        // The raw policy pin can localize execution differences only if the
+        // independently captured execution digest proves the words are the same.
+        if (stream && ticks && stream[1] + digest(policy[2]) === expected[i]) {
+            compareWords(`${label}: ${field}`, stream[2], policy[2], 16, "tick");
         }
-        throw new Error(`${label}, line ${i + 1}: expected ${expected[i]}, got ${actual}`);
+        throw new Error(`${label}: ${field}: expected ${expected[i]}, got ${actual}`);
     }
     assert.equal(execution.length, expected.length, `${label}: execution output length`);
 }
