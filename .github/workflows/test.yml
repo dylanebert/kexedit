@@ -40,7 +40,7 @@ jobs:
   editor:
     needs: select
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
       PLAN: ${{ needs.select.outputs.plan }}
     steps:
