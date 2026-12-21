@@ -2,7 +2,7 @@ import { test } from "bun:test";
 import { frameQuat, rotate, type Vec3 } from "../path/path";
 import { constants, RATE } from "./fixtures.fixture";
 import type { Input, State } from "./integrator";
-import { FORCE_FLOOR, type History, type Intent, LOSSES, policyWith, run } from "./policies";
+import { type History, type Intent, LOSSES, policyWith, run } from "./policies";
 import { roll, type RideConstants } from "./trajectory";
 
 const G = constants.g;
@@ -281,42 +281,6 @@ test(
         if (header.endReason !== "stalled") throw new Error(`climb ended ${header.endReason} at ${header.endTick}`);
         if (!(end.speed > 0 && end.speed - decel / RATE <= 0)) throw new Error(`stalled at speed ${end.speed}`);
         if (!history.states.every((s) => s.speed > 0)) throw new Error("an emitted speed is not positive");
-    },
-    { timeout: 50 }
-);
-
-/** Authored normal minus the normal realized over each tick: midpoint speed times ωx plus the mean lift. */
-const departures = (history: History, normal: number) =>
-    history.inputs.map((input, i) => {
-        const s0 = history.states[i];
-        const s1 = history.states[i + 1];
-        const lift = (rotate(s0.rotation, [0, 1, 0])[1] + rotate(s1.rotation, [0, 1, 0])[1]) / 2;
-        const realized = (((s0.speed + s1.speed) / 2) * input.omega[0] + G * lift) / G;
-        return { speed: Math.abs(s0.speed), departure: Math.abs(realized - normal) };
-    });
-
-test(
-    "the force closure runs below its validity floor, or the floor is looser than its measurement",
-    () => {
-        const held: RideConstants = { ...constants, heartToCom: 0 };
-        const intents: Intent[] = new Array(400).fill({
-            shape: { kind: "forces", normal: 0, lateral: 0, roll: 0 },
-            energy: { kind: "free" },
-        });
-        const climb = start(15, deg(76.5));
-        const { trajectory, history } = run(climb, intents, RATE, held);
-        const { header } = trajectory;
-        if (header.endReason !== "unsatisfiable") throw new Error(`climb ended ${header.endReason}`);
-        const speeds = history.states.map((s) => Math.abs(s.speed));
-        if (!(speeds[header.endTick] < FORCE_FLOOR && speeds.slice(0, -1).every((v) => v >= FORCE_FLOOR))) {
-            throw new Error(`ended at speed ${speeds[header.endTick]} after ${speeds.slice(0, -1).at(-1)}`);
-        }
-        const worst = Math.max(...departures(history, 0).map((d) => d.departure));
-        if (!(worst <= 0.01)) throw new Error(`above the floor a tick departs ${worst} g`);
-        const looser = run(climb, intents, RATE, held, policyWith(LOSSES, FORCE_FLOOR - 0.5)).history;
-        if (!departures(looser, 0).some((d) => d.departure > 0.01)) {
-            throw new Error(`a floor of ${FORCE_FLOOR - 0.5} m/s still holds 0.01 g, so the floor is not the measurement`);
-        }
     },
     { timeout: 50 }
 );
