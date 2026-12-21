@@ -57,9 +57,6 @@ jobs:
           bun-version-file: .bun-version
       - if: needs.select.outputs.needs-bun == 'true'
         run: bun install --frozen-lockfile
-      - name: Benchmark driver
-        if: contains(env.PLAN, '|benchmark|')
-        run: bash checks.sh run benchmark
       - name: Rust WASM target
         if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|') || contains(env.PLAN, '|release-benchmark|') || contains(env.PLAN, '|view-wasm|') || contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|') || contains(env.PLAN, '|browser-smoke|')
         run: rustup target add wasm32-unknown-unknown

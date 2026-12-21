@@ -1,6 +1,6 @@
 # Sourced by checks.sh; reads NUL-separated changed paths from Git.
 select_checks() {
-    local path benchmark= release_benchmark= kernel= authoring= native_cli= native_presentation= view_wasm= focus= application= gpu= browser= blender_package=
+    local path release_benchmark= kernel= authoring= native_cli= native_presentation= view_wasm= focus= application= gpu= browser= blender_package=
     local macos= windows= mac_presentation= windows_presentation=
     while IFS= read -r -d '' path; do
         if [[ $hosted == true ]]; then
@@ -44,9 +44,9 @@ select_checks() {
                 src/authoring/rust/tests/windows_file.rs) windows=native-windows ;;
             esac
         fi
-        # These generator inputs also keep their usual routes below.
+        # The short workload fixture also keeps its usual routes below.
         case "$path" in
-            src/trajectory/fixtures.fixture.ts|src/authoring/first-drop.kex) release_benchmark=release-benchmark ;;
+            src/authoring/first-drop.kex) release_benchmark=release-benchmark ;;
         esac
         # Inputs of the binding oracle and the world/transport publication check.
         case "$path" in
@@ -104,11 +104,10 @@ select_checks() {
             tests/native-host-view.ts|src/authoring/presentation-companion.ts|\
             src/authoring/rust/tests/windows_file.rs|scripts/test-named.sh) ;;
             checks-plan.sh|tests/check-selection.sh) ;; # contracts are scheduled by checks.sh
-            README.md|docs/*.md|CONTRIBUTING.md|AGENTS.md|benchmarks/rust-core/README.md|\
+            README.md|docs/*.md|CONTRIBUTING.md|AGENTS.md|\
             oracle/rust-core/*.md|tests/driven-policy/README.md|tests/resolved-march/README.md) ;;
-            benchmarks/rust-core/reference.ts) benchmark=benchmark ;;
-            benchmarks/rust-core/workloads.ts) benchmark=benchmark; release_benchmark=release-benchmark ;;
             benchmarks/rust-core/check-release.sh|benchmarks/rust-core/generate.ts|benchmarks/rust-core/release.ts|\
+            benchmarks/rust-core/workloads.ts|\
             benchmarks/rust-core/release/.gitignore|benchmarks/rust-core/release/Cargo.*|\
             benchmarks/rust-core/release/src/*) release_benchmark=release-benchmark ;;
             benchmarks/*) ;; # benchmark data and manual tools do not qualify production code
@@ -133,14 +132,14 @@ select_checks() {
             src/*.gpu.test.ts) application=application; gpu=gpu ;;
             src/trajectory/*.test.ts|src/path/*.test.ts) focus=focus ;;
             src/*.test.ts) application=application ;;
-            src/path/*.fixture.ts) benchmark=benchmark; focus=focus ;;
+            src/path/*.fixture.ts) focus=focus ;;
             src/trajectory/kernel.wasm.ts)
-                benchmark=benchmark; kernel=kernel; focus=focus; browser=${browser:-browser-smoke} ;;
+                kernel=kernel; focus=focus; browser=${browser:-browser-smoke} ;;
             src/trajectory/train.ts) application=application ;;
             src/trajectory/observe.ts)
                 application=application; gpu=gpu; browser=browser ;;
             src/trajectory/*.ts|src/path/path.ts)
-                benchmark=benchmark; kernel=kernel; application=application; gpu=gpu; browser=browser ;;
+                kernel=kernel; application=application; gpu=gpu; browser=browser ;;
             tests/native-cli.ts) application=application; gpu=gpu; browser=browser ;;
             tests/headless-device.test.ts) application=application ;;
             tests/headless-device.ts) application=application; gpu=gpu; browser=browser ;;
@@ -148,9 +147,9 @@ select_checks() {
             tests/check-host-browser.ts) ;; # Hosted browser entry point only
             tests/*.e2e.ts|tests/ride-fixture.ts|playwright.config.ts) browser=browser ;;
             src/authoring/first-drop.kex)
-                benchmark=benchmark; application=application; gpu=gpu; browser=browser ;;
+                application=application; gpu=gpu; browser=browser ;;
             src/authoring/*.ts)
-                benchmark=benchmark; kernel=kernel; application=application; gpu=gpu; browser=browser ;;
+                kernel=kernel; application=application; gpu=gpu; browser=browser ;;
             src/*.svelte|src/*.css|src/path/*.ts|src/timeline/*.ts|src/authoring/*.kex|\
             src/main.ts|src/page-subject.ts|src/ride.ts|src/world.ts|src/playback.ts|src/transport.ts|\
             src/presentation.ts|src/rider-view.ts|src/capability.ts|src/ride-selection.ts)
@@ -158,5 +157,5 @@ select_checks() {
             *) printf '%s\n' "$all"; return ;;
         esac
     done
-    printf '%s\n' "$benchmark $release_benchmark $kernel $authoring $native_cli $view_wasm ${application:-$focus} $native_presentation $gpu $browser $blender_package $macos $windows $mac_presentation $windows_presentation"
+    printf '%s\n' "$release_benchmark $kernel $authoring $native_cli $view_wasm ${application:-$focus} $native_presentation $gpu $browser $blender_package $macos $windows $mac_presentation $windows_presentation"
 }

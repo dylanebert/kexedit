@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-all='selection benchmark release-benchmark kernel authoring-rust native-cli view-wasm application native-presentation gpu browser blender-package'
+all='selection release-benchmark kernel authoring-rust native-cli view-wasm application native-presentation gpu browser blender-package'
 hosts='native-macos native-windows presentation-macos presentation-windows'
 authoring_targets=(./oracle/rust-core/{edit,envelope,legacy-document,v5,v6}-targets.check.ts)
 saved_ride_targets=(./oracle/rust-core/saved-ride.check.ts)
@@ -106,10 +106,6 @@ case "${1:-}" in
             printf '\n== %s ==\n' "$tier"
             case "$tier" in
                 selection) bash tests/check-selection.sh ;;
-                benchmark)
-                    driver=benchmarks/rust-core/reference.ts
-                    bunx tsc --ignoreConfig --noEmit --strict --skipLibCheck --target esnext --moduleResolution bundler --types bun-types,@webgpu/types "$driver"
-                    bun "$driver" check ;;
                 release-benchmark) bash benchmarks/rust-core/check-release.sh ;;
                 kernel)
                     # Compare to the shipped bytes; do not repair them during verification.

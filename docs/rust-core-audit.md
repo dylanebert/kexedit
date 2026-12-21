@@ -28,7 +28,7 @@ Check names are under `oracle/rust-core/` unless linked otherwise.
 
 The path-frame validation and saved sampling did not change timed work: validated reads are outside `Work::step`, and worker export still uses `raw_path()`. The raw slot fix changes timed work: edits can initialize new slots and the march writes into retained storage. The [final five-round summaries](../benchmarks/rust-core/release-raw-slots.jsonl), measured once on the baseline host pinned to CPU 2 in 37.2 s including build, pass the unchanged [budget evaluator](../benchmarks/rust-core/budgets.py) on both targets. These are same-host measurements, not document edit latency. RSS high water and WASM linear-memory capacity are different quantities.
 
-The landed [worker probe](../benchmarks/rust-core/README.md#independent-ride-jobs) covers independent rides on native threads and Chromium dedicated workers, ordered bytes, corruption and fallback; it does not qualify a production pool or speedup of one ride. No worker/browser or pre-land rerun in this stage.
+The landed [worker probe](../benchmarks/rust-core/BASELINE.md#independent-ride-jobs) covers independent rides on native threads and Chromium dedicated workers, ordered bytes, corruption and fallback; it does not qualify a production pool or speedup of one ride. No worker/browser or pre-land rerun in this stage.
 
 ## Deferred boundaries
 

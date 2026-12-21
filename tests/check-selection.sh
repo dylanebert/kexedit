@@ -29,7 +29,7 @@ put src/trajectory/kernel.wasm.ts
 put src/authoring/rust/src/lib.rs
 put oracle/rust-core/saved-ride.check.ts
 base=$(commit)
-full='selection benchmark release-benchmark kernel authoring-rust native-cli view-wasm application native-presentation gpu browser blender-package'
+full='selection release-benchmark kernel authoring-rust native-cli view-wasm application native-presentation gpu browser blender-package'
 expect '' "$base" HEAD
 put checks-plan.sh
 selector=$(commit)
@@ -67,7 +67,7 @@ expect '' "$selector" "$docs"
 expect '' --hosted "$selector" "$docs"
 [[ $(bash "$runner" plan --hosted "$selector" "$docs" | bash "$runner" ci-outputs) == $'plan=|\nneeds-bun=false' ]]
 for bad in $'native-cli\nunknown\n' $'native-cli\n\n' $'unknown\n' $'native-cli|native-windows\n' \
-    $'native-cli native-cli\n' $'native-cli\r\n' ''; do
+    $'benchmark\n' $'native-cli native-cli\n' $'native-cli\r\n' ''; do
     if output=$(printf '%s' "$bad" | bash "$runner" ci-outputs 2> bad-plan); then
         printf 'Accepted malformed hosted plan: %q\n' "$bad" >&2
         exit 1
@@ -78,19 +78,16 @@ for bad in $'native-cli\nunknown\n' $'native-cli\n\n' $'unknown\n' $'native-cli|
 done
 put src/trajectory/kernel.wasm.ts changed
 kernel=$(commit)
-expect 'benchmark kernel view-wasm focus browser-smoke' "$docs" "$kernel"
+expect 'kernel view-wasm focus browser-smoke' "$docs" "$kernel"
 put tests/editor.e2e.ts
 interaction=$(commit)
 expect 'browser' "$kernel" "$interaction"
 expect "browser $presentation_hosts" --hosted "$kernel" "$interaction"
-expect 'benchmark kernel view-wasm focus browser' "$docs" "$interaction"
-put benchmarks/rust-core/reference.ts
-benchmark=$(commit)
-expect 'benchmark' "$interaction" "$benchmark"
+expect 'kernel view-wasm focus browser' "$docs" "$interaction"
 put benchmarks/rust-core/baseline.jsonl
 put benchmarks/rust-core/notes/results.json
 assets=$(commit)
-expect '' "$benchmark" "$assets"
+expect '' "$interaction" "$assets"
 put benchmarks/rust-core/check-release.sh 'echo release-workload-fixture'
 put benchmarks/rust-core/release/src/main.rs
 put benchmarks/rust-core/release/Cargo.toml
@@ -99,12 +96,14 @@ put benchmarks/rust-core/generate.ts
 release_bench=$(commit)
 expect 'release-benchmark' "$assets" "$release_bench"
 put benchmarks/rust-core/workloads.ts
-shared_bench=$(commit)
-expect 'benchmark release-benchmark' "$release_bench" "$shared_bench"
+workloads=$(commit)
+expect 'release-benchmark' "$release_bench" "$workloads"
+expect 'release-benchmark' --hosted "$release_bench" "$workloads"
+[[ $(bash "$runner" plan --hosted "$release_bench" "$workloads" | bash "$runner" ci-outputs) == $'plan=|release-benchmark|\nneeds-bun=true' ]]
 mkdir -p docs
 git mv src/trajectory/kernel.wasm.ts $'docs/old\nk ernel.md'
 rename=$(commit)
-expect 'benchmark kernel view-wasm focus browser-smoke' "$shared_bench" "$rename"
+expect 'kernel view-wasm focus browser-smoke' "$workloads" "$rename"
 git rm -q src/authoring/rust/src/lib.rs
 deletion=$(commit)
 expect 'authoring-rust native-cli view-wasm blender-package' "$rename" "$deletion"
@@ -135,11 +134,11 @@ preload=$(commit)
 expect 'kernel authoring-rust view-wasm application gpu' "$oracle" "$preload"
 put src/authoring/first-drop.kex
 fixture=$(commit)
-expect 'benchmark release-benchmark native-cli view-wasm application gpu browser blender-package' "$preload" "$fixture"
-expect "benchmark release-benchmark native-cli view-wasm application gpu browser blender-package native-macos native-windows $presentation_hosts" --hosted "$preload" "$fixture"
+expect 'release-benchmark native-cli view-wasm application gpu browser blender-package' "$preload" "$fixture"
+expect "release-benchmark native-cli view-wasm application gpu browser blender-package native-macos native-windows $presentation_hosts" --hosted "$preload" "$fixture"
 put src/trajectory/fixtures.fixture.ts
 trajectory_fixture=$(commit)
-expect 'benchmark release-benchmark kernel application gpu browser' "$fixture" "$trajectory_fixture"
+expect 'kernel application gpu browser' "$fixture" "$trajectory_fixture"
 put src/trajectory/observe.ts
 observe=$(commit)
 expect 'view-wasm application gpu browser' "$trajectory_fixture" "$observe"
@@ -148,11 +147,11 @@ train=$(commit)
 expect 'application' "$observe" "$train"
 put src/path/path.ts
 path=$(commit)
-expect 'benchmark kernel view-wasm application gpu browser' "$train" "$path"
+expect 'kernel view-wasm application gpu browser' "$train" "$path"
 put src/trajectory/kernel.wasm.ts
 mixed=$(commit)
-expect 'benchmark kernel view-wasm application gpu browser' "$trajectory_fixture" "$mixed"
-expect 'benchmark release-benchmark kernel view-wasm application gpu browser' "$fixture" "$mixed"
+expect 'kernel view-wasm application gpu browser' "$trajectory_fixture" "$mixed"
+expect 'kernel view-wasm application gpu browser' "$fixture" "$mixed"
 put .github/workflows/other.yml
 unknown=$(commit)
 expect "$full" "$mixed" "$unknown"
@@ -243,8 +242,8 @@ done
     $'plan=|authoring-rust|native-cli|view-wasm|blender-package|native-macos|native-windows|\nneeds-bun=true' ]]
 put src/authoring/shape-definitions.ts
 shape_definitions=$(commit)
-expect 'benchmark kernel native-cli view-wasm application gpu browser' "$previous" "$shape_definitions"
-expect 'benchmark kernel native-cli view-wasm application gpu browser native-macos native-windows' --hosted "$previous" "$shape_definitions"
+expect 'kernel native-cli view-wasm application gpu browser' "$previous" "$shape_definitions"
+expect 'kernel native-cli view-wasm application gpu browser native-macos native-windows' --hosted "$previous" "$shape_definitions"
 previous=$shape_definitions
 for input in src/authoring/straight.ride.json src/authoring/manual.ride.json; do
     put "$input"
@@ -273,9 +272,9 @@ view_input() {
 }
 view_input src/authoring/geometric-handoff.kex 'view-wasm application gpu browser'
 view_scene_input=$previous
-view_input src/trajectory/observation.fixture.ts 'benchmark kernel view-wasm application gpu browser'
+view_input src/trajectory/observation.fixture.ts 'kernel view-wasm application gpu browser'
 view_input src/transport.ts 'view-wasm application gpu browser'
-view_input src/authoring/document.ts 'benchmark kernel view-wasm application gpu browser'
+view_input src/authoring/document.ts 'kernel view-wasm application gpu browser'
 view_input src/timeline/lanes.ts 'view-wasm application gpu browser'
 view_input src/timeline/observations.ts 'view-wasm application gpu browser'
 view_input src/trajectory/observe.ts 'view-wasm application gpu browser'
@@ -322,16 +321,16 @@ host_input playwright.config.ts browser "$presentation_hosts"
 host_input tests/headless-device.ts 'application gpu browser' "$presentation_hosts"
 host_input tests/headless-device.test.ts application ''
 host_input tests/check-host-browser.ts '' "$presentation_hosts"
-host_input src/path/path.ts 'benchmark kernel view-wasm application gpu browser' "$presentation_hosts"
+host_input src/path/path.ts 'kernel view-wasm application gpu browser' "$presentation_hosts"
 for path_module in placement segments view; do
     host_input "src/path/$path_module.ts" 'view-wasm application gpu browser' "$presentation_hosts"
 done
 for trajectory_module in trajectory transport; do
-    host_input "src/trajectory/$trajectory_module.ts" 'benchmark kernel view-wasm application gpu browser' "$presentation_hosts"
+    host_input "src/trajectory/$trajectory_module.ts" 'kernel view-wasm application gpu browser' "$presentation_hosts"
 done
-host_input src/authoring/prescriptions.ts 'benchmark kernel view-wasm application gpu browser' "$presentation_hosts"
+host_input src/authoring/prescriptions.ts 'kernel view-wasm application gpu browser' "$presentation_hosts"
 host_input src/authoring/rust/src/ffi.rs 'authoring-rust native-cli view-wasm blender-package' ''
-host_input src/trajectory/integrator.ts 'benchmark kernel view-wasm application gpu browser' ''
+host_input src/trajectory/integrator.ts 'kernel view-wasm application gpu browser' ''
 host_input tests/host-view.e2e.ts browser presentation-macos
 host_input src/authoring/capture.gpu.test.ts 'application gpu' presentation-macos
 host_input tests/capture-device-companion.ts gpu presentation-macos
