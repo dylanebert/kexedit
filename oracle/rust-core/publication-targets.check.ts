@@ -78,10 +78,10 @@ for (const target of targets) {
             : { reason: "unsatisfiable", lane: "forces", quantity, ...payload }, ref.refusal, `${id}: refusal`);
         const prefix = rows.subarray(0, count * TICK_FLOATS);
         assert(rows.subarray(prefix.length).every(x => x === 0xffffffff), `${id}: wrote beyond the emitted prefix`);
+        verifyAnalytic(id, fixture.id, prefix);
         if (fixture.id === "changing") {
             assert.deepEqual(Array.from(prefix.subarray(-TICK_FLOATS)), ref.rows.slice(-TICK_FLOATS), `${id}: endpoint`);
         }
         compareRows(id, Array.from(prefix), ref.rows);
-        verifyAnalytic(id, fixture.id, prefix);
     }, 30_000);
 }
