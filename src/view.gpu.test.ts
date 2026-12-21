@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { EditorScene } from "./world";
 import { editorWorld, projectRideDocument } from "./testing/saved-scene";
 import { RIDE_INTENTS, SEGMENTS } from "./trajectory/ride.fixture";
-import { openRide } from "./authoring/document";
+import straight from "./authoring/straight.ride.json";
 import { withHeldKey } from "./testing/legacy-ride";
 import { PathGeometry } from "./path/view";
 import { CAR_EDGE_WIDTH } from "./presentation";
@@ -109,8 +109,7 @@ test("Dawn draws integrated path chords and both orientation axes into the camer
 
 test("Dawn draws visible warm edges from each car, and dims them when the playhead enters a refusal", async () => {
     const { world } = app, scene = world.resource(EditorScene);
-    const document = openRide(await Bun.file(new URL("./authoring/straight.ride.json", import.meta.url)).text());
-    projectRideDocument(world, withHeldKey(document, "normal", 75, -1));
+    projectRideDocument(world, withHeldKey(straight, "normal", 75, -1));
     const transport = createTransport();
     transport.bind(world);
     transport.scrub(75);
@@ -196,10 +195,9 @@ test("Dawn redraws equal-generation saved projections and clears the retained pa
     world.remove(scene.path, Gizmo);
     const clear = await frame();
     world.add(scene.path, Gizmo, { handle, width: 2 });
-    const document = openRide(await Bun.file(new URL("./authoring/straight.ride.json", import.meta.url)).text());
-    const refuseAt = (tick: number) => withHeldKey(document, "normal", tick, -1);
+    const refuseAt = (tick: number) => withHeldKey(straight, "normal", tick, -1);
 
-    projectRideDocument(world, document);
+    projectRideDocument(world, straight);
     showCars(true);
     const full = await frame();
     const fullRide = view.ride!;
@@ -223,7 +221,7 @@ test("Dawn redraws equal-generation saved projections and clears the retained pa
     expect(different(prefix, zero)).toBeGreaterThan(10);
     expect(zero).toEqual(clear);
 
-    projectRideDocument(world, document);
+    projectRideDocument(world, straight);
     expect(await frame()).toEqual(full);
     expect(asset.segments.count).toBe(fullCount);
     expect(world.resource(EditorScene)).toBe(scene);
@@ -243,7 +241,7 @@ test("projecting a replacement ride keeps the orbit the person set", async () =>
     // A followed host edit replaces the ride; the camera belongs to the person watching.
     [1, 2, 3, 9, 0.6, 0.2].forEach((value, i) => fields[i].set(scene.camera, value));
     const person = fields.map(field => field.get(scene.camera));
-    projectRideDocument(world, openRide(await Bun.file(new URL("./authoring/straight.ride.json", import.meta.url)).text()));
+    projectRideDocument(world, straight);
     expect(fields.map(field => field.get(scene.camera))).toEqual(person);
     saved.forEach((value, i) => fields[i].set(scene.camera, value));
 }, TIMEOUT.gpu);

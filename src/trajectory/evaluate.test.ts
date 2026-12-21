@@ -107,7 +107,7 @@ test("malformed source is rejected rather than returned as a policy refusal", ()
         .toThrow("ride source: expected one intent per authored tick and a positive integer length");
 });
 
-test("motion entry and headless example import only motion, path data and TypeGPU schemas", () => {
+test("motion entry imports only motion, path data and TypeGPU schemas", () => {
     const root = resolve(import.meta.dir, "..");
     const allowed = new Set(["path/path.ts"]);
     const seen = new Set<string>();
@@ -124,5 +124,4 @@ test("motion entry and headless example import only motion, path data and TypeGP
         }
     }
     visit(resolve(import.meta.dir, "ride.ts"));
-    visit(resolve(import.meta.dir, "headless.example.ts"));
 });

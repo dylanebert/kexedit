@@ -30,7 +30,7 @@ bun run build           # vite build
 bun run test            # cheap and headless GPU tiers
 bun check               # TypeScript
 bun run typecheck       # Svelte diagnostics
-bun src/trajectory/headless.example.ts # scene-free motion
+bun run kexedit solve src/authoring/straight.ride.json # scene-free motion
 ```
 
 Use `bun run kexedit --help` to list commands and `bun run kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To import a legacy `.ride.json` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:

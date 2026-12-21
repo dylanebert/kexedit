@@ -8,7 +8,7 @@ import { MotionPlugin } from "./playback";
 import { createTransport, TransportObservationPlugin } from "./transport";
 import { readRide, RideExecutions } from "./ride";
 import { createRideEntity, projectRideDocument } from "./testing/saved-scene";
-import { openRide } from "./authoring/document";
+import straight from "./authoring/straight.ride.json";
 import { withHeldKey } from "./testing/legacy-ride";
 import { EditorScene } from "./world";
 import { sampledFixture, straightRates } from "./testing/sampled-ride";
@@ -155,7 +155,7 @@ test("a refused ride keeps its authored tail and holds the last good train pose"
 });
 
 test("saved projection keeps the authored transport and propagates evaluation errors without replacing motion", async () => {
-    const document = openRide(await Bun.file(new URL("./authoring/straight.ride.json", import.meta.url)).text());
+    const document = straight;
     const edit = (property: "normal" | "lateral", tick: number, value: number) => withHeldKey(document, property, tick, value);
     const app = await straightEditor();
     const { world, ride, train, transport } = app;

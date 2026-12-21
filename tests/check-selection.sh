@@ -309,11 +309,6 @@ for module in edit save lane_document state json envelope saved_ride lib; do
 done
 [[ $(bash "$runner" plan --hosted "$previous^" "$previous" | bash "$runner" ci-outputs) == \
     $'plan=|authoring-rust|native-cli|view-wasm|blender-package|native-macos|native-windows|\nneeds-bun=true' ]]
-put src/authoring/shape-definitions.ts
-shape_definitions=$(commit)
-expect 'kernel native-cli view-wasm application gpu browser' "$previous" "$shape_definitions"
-expect 'kernel native-cli view-wasm application gpu browser native-macos native-windows' --hosted "$previous" "$shape_definitions"
-previous=$shape_definitions
 for input in src/authoring/straight.ride.json src/authoring/manual.ride.json; do
     put "$input"
     next=$(commit)
@@ -343,7 +338,10 @@ view_input src/authoring/geometric-handoff.kex 'view-wasm application gpu browse
 view_scene_input=$previous
 view_input src/trajectory/observation.fixture.ts 'kernel view-wasm application gpu browser'
 view_input src/transport.ts 'view-wasm application gpu browser'
-view_input src/authoring/document.ts 'kernel view-wasm application gpu browser'
+view_input src/authoring/prescriptions.ts 'kernel view-wasm application gpu browser'
+view_input src/authoring/saved-input.ts 'application'
+view_input src/timeline/lanes.test.ts 'application'
+view_input src/testing/sampled-ride.ts 'application gpu'
 view_input src/timeline/lanes.ts 'view-wasm application gpu browser'
 view_input src/timeline/observations.ts 'view-wasm application gpu browser'
 view_input src/trajectory/observe.ts 'view-wasm application gpu browser'

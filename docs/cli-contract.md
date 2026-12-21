@@ -3,14 +3,6 @@
 The process check runs these examples against the native CLI. Changing a
 prompt or its output changes the contract.
 
-For comparison during migration, invoke the TypeScript reference directly
-from the repository root. Reference mode checks its JSON results against
-the same expected values, without expecting native text:
-
-```bash
-timeout 30s bun tests/cli-contract.ts reference -- bun "$PWD/src/authoring/cli.ts"
-```
-
 On Unix, `bash checks.sh run native-cli` builds the native CLI and runs
 its Rust tests and release process contract. To check an existing binary:
 
@@ -22,7 +14,7 @@ Supply an executable and any fixed arguments after `--`, not a shell command.
 The check runs headlessly from a temporary working directory, so use absolute
 paths for executables or arguments that name local files (or an executable on
 `PATH`). Put `--probe` before `--` for the exact sample and boundary controls
-and, in native mode, rejection of `--json`. Use `--files` for file operations
+and rejection of `--json`. Use `--files` for file operations
 without starting a Unix socket host.
 
 Copy `src/authoring/first-drop.kex` to `drop.kex` and `live.kex` in a scratch

@@ -1,4 +1,4 @@
-import type { SampledDocument } from "../authoring/document";
+import type { SampledDocument } from "../authoring/saved-input";
 
 // Constant body spin about (0, 2, -3) and v(t) = 4 + 20t, t in seconds.
 // Rodrigues' formula gives the gravity projection independently of quaternion integration.

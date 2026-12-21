@@ -6,7 +6,7 @@ import { TICK_BYTES, TICK_LANES, type RideConstants } from "../../src/trajectory
 import type { Trace } from "../../tests/driven-policy/cases";
 import { check } from "./compare";
 import type { PrescriptionLanes } from "../../src/authoring/prescriptions";
-import type { LaneDocument } from "../../src/authoring/document";
+import type { LaneDocument } from "../../src/authoring/saved-input";
 import { canonicalRows, encodeFields } from "./shaped-region-transport";
 
 export const targets = ["native", "wasm"] as const;

@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import { join } from "node:path";
-import type { LaneDocument } from "../../src/authoring/document";
+import type { LaneDocument } from "../../src/authoring/saved-input";
 import { compareShaped } from "./shaped-region-comparison";
 import { canonicalRows, encodeFields } from "./shaped-region-transport";
 import { shapedCases } from "./shaped-region-cases";

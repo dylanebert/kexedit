@@ -1,14 +1,11 @@
 import { World } from "@dylanebert/shallot/ecs";
 import { test } from "bun:test";
-import { rotate } from "../path/path";
-import { readRide } from "../ride";
-import { createRideEntity } from "../ride";
-import { resolveRide, type SavedRideDocument } from "../authoring/document";
-import { evaluateRide } from "./ride";
-import { sampledFixture } from "../testing/sampled-ride";
-import { FORCE_FLOOR, run } from "./policies";
+import { loadHeadlessRideReader } from "./authoring/view-module-headless";
+import { rotate } from "./path/path";
+import { createRideEntity, publicationFrame, readRide } from "./ride";
+import { sampledFixture } from "./testing/sampled-ride";
+import type { Intent } from "./trajectory/policies";
 import {
-    ride,
     RIDE_CONSTANTS,
     RIDE_INTENTS,
     RIDE_INTENTS_STALLED,
@@ -16,9 +13,13 @@ import {
     RIDE_START,
     SEGMENTS,
     SPANS,
-} from "./ride.fixture";
-import { feltForces, type TickState, tickAt } from "./trajectory";
-import { frameQuat } from "../path/path";
+} from "./trajectory/ride.fixture";
+import { feltForces, type TickState, tickAt } from "./trajectory/trajectory";
+
+const read = await loadHeadlessRideReader();
+const full = read(JSON.stringify(sampledFixture(RIDE_INTENTS)));
+const ride = full.trajectory;
+full.dispose();
 
 const { g, heartToCom: h, friction, drag, mass } = RIDE_CONSTANTS;
 // ticks either side of a segment boundary where the stored input and the tick-start lift straddle two intents
@@ -45,18 +46,17 @@ function interior(name: string): number[] {
     return ticks;
 }
 
-function attachExecution(world: World, document: SavedRideDocument) {
-    const source = resolveRide(document);
-    const result = evaluateRide(source);
-    return createRideEntity(world, { ...result, lanes: source.lanes, pathSource: result.ride });
+function withRecord(intents: readonly Intent[], check: (record: ReturnType<typeof readRide>) => void) {
+    const world = new World();
+    try {
+        const published = read(JSON.stringify(sampledFixture(intents)));
+        check(readRide(world, createRideEntity(world, publicationFrame(published))));
+    } finally { world.dispose(); }
 }
 
 test(
-    "the ride entity infers length from a complete trajectory or loses the refusal end state",
-    () => {
-        const state = new World();
-        const eid = attachExecution(state, sampledFixture(RIDE_INTENTS));
-        const record = readRide(state, eid);
+    "the ride entity keeps the authored length and complete trajectory count",
+    () => withRecord(RIDE_INTENTS, record => {
         if (
             record.header.length !== RIDE_INTENTS.length ||
             record.header.count !== RIDE_INTENTS.length + 1 ||
@@ -66,46 +66,40 @@ test(
             throw new Error(`header ${JSON.stringify(record.header)}`);
         }
         if (record.trajectory.header.count !== record.header.count) throw new Error("trajectory count diverged from header");
-    }
+    })
 );
 
 test(
-    "a stalled ride truncates its authored length or drops the structured energy refusal",
-    () => {
-        const state = new World();
-        const eid = attachExecution(state, sampledFixture(RIDE_INTENTS_STALLED));
-        const record = readRide(state, eid);
-        if (record.header.endReason !== "stalled" || !(record.header.endTick < record.header.length)) {
+    "a stalled ride keeps its authored length and structured energy refusal",
+    () => withRecord(RIDE_INTENTS_STALLED, record => {
+        if (record.header.endReason !== "stalled" || record.header.length !== RIDE_INTENTS_STALLED.length ||
+            !(record.header.endTick < record.header.length)) {
             throw new Error(`header ${JSON.stringify(record.header)}`);
         }
         if (!record.refusal || record.refusal.reason !== "stalled" || record.refusal.lane !== "energy") {
             throw new Error(`refusal ${JSON.stringify(record.refusal)}`);
         }
         if (record.header.count !== record.header.endTick + 1) throw new Error("stalled count is not the marched prefix");
-    }
+    })
 );
 
 test(
     "a force refusal loses its lane or swaps the force floor and tick-start speed",
     () => {
-        const initial = {
-            position: [0, 0, 0] as [number, number, number],
-            rotation: frameQuat([0, 0, -1], [0, 1, 0]),
-            speed: 15,
-            distance: 0,
-        };
-        const intents = new Array(400).fill({
+        const intents = new Array<Intent>(400).fill({
             shape: { kind: "forces", normal: 6, lateral: 0, roll: 0 },
             energy: { kind: "free" },
         });
-        const result = run(initial, intents, RIDE_RATE, RIDE_CONSTANTS);
+        const doc = sampledFixture(intents);
+        const result = read(JSON.stringify({ ...doc, initial: { ...doc.initial, speed: 15 } }));
+        result.dispose();
         if (result.trajectory.header.endReason !== "unsatisfiable" || !result.refusal) {
             throw new Error(`result ${result.trajectory.header.endReason}`);
         }
         if (
             result.refusal.reason !== "unsatisfiable" ||
             result.refusal.lane !== "forces" ||
-            result.refusal.need !== FORCE_FLOOR ||
+            result.refusal.need !== 5 ||
             !(result.refusal.have < result.refusal.need)
         ) {
             throw new Error(`refusal ${JSON.stringify(result.refusal)}`);
@@ -122,7 +116,7 @@ test(
         const last = tickAt(ride, count - 1);
         if (endReason !== "complete" || count !== rows + 1) throw new Error(`ride ended ${endReason} at ${count} of ${rows + 1}`);
         if (!(Math.abs(last.speed) < 0.1)) throw new Error(`ride ends at ${last.speed} m/s`);
-        if (!(count / rate < 60)) throw new Error(`ride lasts ${count / rate} s`);
+        if (rate !== RIDE_RATE || !(count / rate < 60)) throw new Error(`ride lasts ${count / rate} s`);
     }
 );
 

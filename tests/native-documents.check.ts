@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { cli } from "./native-cli";
 import { check } from "../oracle/rust-core/compare";
 
@@ -27,6 +27,13 @@ for (const name of ["straight", "retime", "body-rates", "geometric-handoff", "fi
         for (const file of [legacy(name), canonical(name)]) {
             check(name, file, run("get", file), reply(expected));
         }
+        if (name !== "first-drop") temporary(file => {
+            const original = text(legacy(name));
+            writeFileSync(file, original);
+            const ops = '[{"p":["initial","speed"],"od":6,"oi":7}]';
+            check(name, "edit version guard", run("apply", file, ops), refusal("apply requires a version 5 ride"));
+            check(name, "read-only bytes", text(file), original);
+        });
     }, 2_000);
 }
 
@@ -47,15 +54,18 @@ test("safe tick limit and malformed documents are distinguished from evaluation 
     }
 }));
 
-test("atomic edit, signed-zero inverse and canonical undo", () => temporary(file => {
+test("atomic legacy upgrade, signed-zero inverse and canonical undo", () => temporary(path => {
     const id = "atomic-edit";
+    const file = join(dirname(path), "ride.ride.json");
+    const original = text(legacy("first-drop"));
     const base = text(canonical("first-drop"));
-    writeFileSync(file, base);
+    writeFileSync(file, original);
+    check(id, "read-only canonical get", run("get", file), reply(base));
     const speed = '{"p":["initial","speed"],"od":6.7,"oi":-0}';
     const stale = run("apply", file, `[${speed},{"p":["length"],"od":651,"oi":652}]`);
     const unchanged = "No changes written. Read the ride again and review the edit before retrying.";
     check(id, "failed result", stale, refusal(`Edit refused at length (op 1): expected 651, found 650.\n${unchanged}`));
-    check(id, "failed file", text(file), base);
+    check(id, "failed file retains legacy bytes", text(file), original);
     const edit = run("apply", file, `[${speed}]`);
     check(id, "apply status", [edit.code, edit.stderr], [0, ""]);
     // Compare the inverse as bytes, including the sign on the old value.
@@ -65,7 +75,9 @@ test("atomic edit, signed-zero inverse and canonical undo", () => temporary(file
     const wrongUndo = run("undo", file, edit.stdout.replace("-0", "0"));
     check(id, "unsigned inverse refusal", wrongUndo, refusal(`Edit refused at initial.speed (op 0): expected 0, found -0.\n${unchanged}`));
     check(id, "refused undo file", text(file), base.replace('"speed": 6.7', '"speed": -0'));
-    const undone = run("undo", file, edit.stdout);
+    const inverse = join(dirname(path), "inverse.json");
+    writeFileSync(inverse, edit.stdout);
+    const undone = run("undo", file, "--ops-file", inverse);
     check(id, "undo status", [undone.code, undone.stderr], [0, ""]);
     check(id, "undo.stdout", undone.stdout, base);
     check(id, "restored file", text(file), base);

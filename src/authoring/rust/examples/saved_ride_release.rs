@@ -9,12 +9,13 @@ mod saved_samples;
 #[path = "../tests/shaped_ride.rs"]
 mod shaped_ride;
 
-use kexedit_authoring::open_saved_ride;
+use kexedit_authoring::{SampledPrescription, open_saved_ride};
 use kexedit_trajectory_kernel::{
     observation::{StationReader, at_tick, extrema},
     placement::{TickStations, place_asset},
     publication::Verdict,
 };
+use serde_json::json;
 
 // At 100 Hz, 6.25 m/s gives exactly 1/16 m per tick after packing.
 const STRAIGHT: &str = r#"{
@@ -281,7 +282,141 @@ fn queries() {
     );
 }
 
+fn geometric_handoff() {
+    let original = include_str!("../../geometric-handoff.ride.json");
+    let edited = original.replace("\"rollRadPerMeter\": 0.06", "\"rollRadPerMeter\": -0.06");
+    let solve = |text| open_saved_ride(text).unwrap().solve().unwrap();
+    for (text, local_roll) in [(original, 0.6), (&edited, -0.6)] {
+        let solved = solve(text);
+        let t = &solved.prefix.trajectory;
+        assert!(matches!(t.verdict, Verdict::Complete));
+        assert_eq!(t.end_tick(), 75);
+        for (tick, row) in t.rows.iter().enumerate() {
+            let expected = if (21..=50).contains(&tick) {
+                local_roll
+            } else {
+                0.6
+            };
+            assert_eq!(
+                row.omega[2], expected as f32,
+                "v4 handoff roll at tick {tick}"
+            );
+        }
+        // First 2 m on the original helix: radius 8 m, rise 6 m/rad.
+        let (s, c) = 0.2_f64.sin_cos();
+        let at_entry = |[x, y, z]: [f64; 3]| [x * c + z * s, y, -x * s + z * c];
+        let forward = at_entry([0.0, 0.6, -0.8]);
+        let up = at_entry([0.6, 0.64, 0.48]);
+        let right = at_entry([0.8, -0.48, -0.36]);
+        let axis = std::array::from_fn::<_, 3, _>(|i| {
+            -0.48 * right[i] + 0.64 * up[i] + local_roll * forward[i]
+        });
+        let [a, b, c_axis] = axis;
+        let components = |[x, y, z]: [f64; 3]| {
+            let dot = a * x + b * y + c_axis * z;
+            (
+                axis.map(|v| v * dot),
+                [b * z - c_axis * y, c_axis * x - a * z, a * y - b * x],
+            )
+        };
+        let (sin, cos) = 0.3_f64.sin_cos();
+        let entry = [8.0 * (c - 1.0), 1.2, -8.0 * s];
+        // Integrate Rodrigues' rotation of the forward vector over the 3 m geometry span.
+        let (parallel, cross) = components(forward);
+        let position: [f64; 3] = std::array::from_fn(|i| {
+            entry[i]
+                + 3.0 * parallel[i]
+                + 10.0 * ((forward[i] - parallel[i]) * sin + cross[i] * (1.0 - cos))
+        });
+        let row = &t.rows[50];
+        let [x, y, z, w] = row.rotation.map(f64::from);
+        let (parallel, cross) = components(up);
+        let up_at_seam =
+            std::array::from_fn(|i| parallel[i] + (up[i] - parallel[i]) * cos + cross[i] * sin);
+        for (label, actual, expected) in [
+            ("position", row.position.map(f64::from), position),
+            (
+                "up",
+                [
+                    2.0 * (x * y - z * w),
+                    1.0 - 2.0 * (x * x + z * z),
+                    2.0 * (y * z + x * w),
+                ],
+                up_at_seam,
+            ),
+        ] {
+            let error = actual
+                .iter()
+                .zip(expected)
+                .map(|(a, b)| (a - b).powi(2))
+                .sum::<f64>()
+                .sqrt();
+            assert!(
+                error < 1e-6,
+                "v4 handoff tick 50 {label}: expected {expected:?}, got {actual:?}"
+            );
+        }
+    }
+}
+
+fn bezier_samples() {
+    let span = |start, end, to, params: [f64; 2]| {
+        json!({
+            "lane": "pitch", "quantity": "normalG", "start": start, "end": end, "to": to,
+            "shape": {"id": "bezier", "params": params}
+        })
+    };
+    let check = |spans, expected: &[f64], label| {
+        let text = json!({
+            "version": 5, "length": expected.len(),
+            "initial": {"position": [0,0,0], "rotation": [0,0,0,1], "speed": 6},
+            "constants": {"g": 10, "heartToCom": 0, "mass": 1, "friction": 0, "drag": 0},
+            "initialLanes": {"pitch": {"quantity": "normalG", "value": 1},
+                "yaw": {"quantity": "lateralG", "value": 0}, "roll": {"quantity": "rollRadPerSecond", "value": 0}},
+            "transitions": spans, "energy": {"kind": "free"}
+        }).to_string();
+        let ride = open_saved_ride(&text).unwrap();
+        for (i, &want) in expected.iter().enumerate() {
+            let SampledPrescription::Angular {
+                quantity: "normalG",
+                value,
+            } = ride.sample(i as i64).unwrap()[0]
+            else {
+                panic!("{label}: missing pitch sample at tick {i}");
+            };
+            assert!(
+                (value - want).abs() < 1e-12,
+                "{label} tick {i}: expected {want}, got {value}"
+            );
+        }
+    };
+    let centers = |length| (0..length).map(move |i| (f64::from(i) + 0.5) / f64::from(length));
+    check(
+        vec![span(0, 8, 1.0, [5.0, 5.0])],
+        &centers(8)
+            .map(|u| 1.0 + 12.0 * u * (1.0 - u))
+            .collect::<Vec<_>>(),
+        "equal-endpoint excursion",
+    );
+    // At the seam both polynomials have value 2 and slope 0.5 per tick,
+    // even though the second spans twice as many ticks as the first.
+    check(
+        vec![
+            span(0, 4, 2.0, [1.0, 4.0 / 3.0]),
+            span(4, 12, 7.0, [10.0 / 3.0, 14.0 / 3.0]),
+        ],
+        &centers(4)
+            .map(|u| 1.0 + u * u)
+            .chain(centers(8).map(|u| 2.0 + 4.0 * u + u * u * u))
+            .collect::<Vec<_>>(),
+        "unequal-duration join",
+    );
+}
+
 fn main() {
+    geometric_handoff();
+    legacy_ride::geometry_return();
+    bezier_samples();
     saved_samples::check();
     legacy_ride::handoffs();
     legacy_ride::pinned_legacy_rides();

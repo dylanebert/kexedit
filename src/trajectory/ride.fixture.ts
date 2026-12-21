@@ -10,7 +10,7 @@
 // next begins; the policies are untouched.
 
 import type { State } from "./integrator";
-import { type Intent, run } from "./policies";
+import type { Intent } from "./policies";
 import type { RideConstants } from "./trajectory";
 
 export const RIDE_RATE = 100;
@@ -82,7 +82,3 @@ export const RIDE_INTENTS_STALLED: readonly Intent[] = [
     ...new Array<Intent>(Math.round(LIFT_TURN * RIDE_RATE)).fill(SEGMENTS[1].intent),
     ...new Array<Intent>(400).fill({ shape: rates(0.3), energy: FREE }),
 ];
-
-/** The ride as marched through `run`: its f64 history and the materialized trajectory. */
-export const marched = run(RIDE_START, RIDE_INTENTS, RIDE_RATE, RIDE_CONSTANTS);
-export const ride = marched.trajectory;

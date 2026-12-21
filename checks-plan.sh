@@ -28,6 +28,7 @@ select_checks() {
     while IFS= read -r -d '' path; do
         if [[ $hosted == true ]]; then
             case "$path" in
+                src/timeline/*.test.ts) ;; # application, not a shipped viewer input
                 index.html|vite.config.ts|package.json|bun.lock|.bun-version|playwright.config.ts|\
                 tests/editor.e2e.ts|tests/ride-fixture.ts|tests/headless-device.ts|tests/check-host-browser.ts|\
                 scripts/build-view-wasm.sh|src/authoring/view-*.ts|\
@@ -52,7 +53,7 @@ select_checks() {
                 docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|tests/native-documents.check.ts|\
                 oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|src/authoring/*.ride.json|\
                 tests/native-cli.ts|scripts/native-inspection.ts|\
-                src/authoring/first-drop.kex|src/authoring/shape-definitions.ts|\
+                src/authoring/first-drop.kex|\
                 src/authoring/rust/Cargo.*|src/trajectory/kernel/Cargo.*|scripts/test-named.sh|\
                 src/authoring/rust/src/edit.rs|src/authoring/rust/src/save.rs|\
                 src/authoring/rust/src/lane_document.rs|src/authoring/rust/src/state.rs|\
@@ -81,9 +82,7 @@ select_checks() {
             src/authoring/view-*.ts|oracle/rust-core/view-wasm.check.ts|scripts/build-view-wasm.sh|scripts/view-rustc.sh|\
             oracle/rust-core/saved-ride-release-reference.jsonl|oracle/rust-core/v[56]-motion-reference.jsonl|\
             oracle/rust-core/v1-v4-motion-reference.jsonl|src/authoring/first-drop.kex|src/authoring/geometric-handoff.kex|\
-            src/authoring/body-rates.ts|src/authoring/constant-span.ts|src/authoring/document.ts|src/authoring/forces.ts|\
-            src/authoring/geometry.ts|src/authoring/json-members.ts|src/authoring/prescriptions.ts|\
-            src/authoring/shape-definitions.ts|src/authoring/shaped-transitions.ts|\
+            src/authoring/prescriptions.ts|\
             src/trajectory/execution.ts|src/trajectory/integrator.ts|src/trajectory/kernel.wasm.ts|src/trajectory/norm.ts|\
             src/trajectory/observation.fixture.ts|src/trajectory/observe.ts|src/trajectory/policies.ts|\
             src/trajectory/resample.ts|src/trajectory/ride.ts|src/trajectory/trajectory.ts|src/trajectory/transport.ts|\
@@ -107,7 +106,7 @@ select_checks() {
             src/authoring/rust/src/bin/kexedit_view.rs) ;;
             src/authoring/rust/src/*|src/authoring/rust/Cargo.*|src/authoring/legacy_keys.rs|\
             src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
-            src/authoring/first-drop.kex|src/authoring/shape-definitions.ts|\
+            src/authoring/first-drop.kex|\
             oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|src/authoring/*.ride.json|\
             tests/native-cli.ts) native_cli=native-cli ;;
         esac
@@ -140,7 +139,8 @@ select_checks() {
             benchmarks/*) ;; # benchmark data and manual tools do not qualify production code
             oracle/rust-core/view-wasm.check.ts|src/view-scene.check.ts) ;;
             src/authoring/view-*.ts|scripts/build-view-wasm.sh|scripts/view-rustc.sh) application=application; gpu=gpu; browser=browser ;;
-            src/testing/*-scene.ts) application=application; gpu=gpu ;;
+            src/testing/legacy-ride.ts|src/testing/sampled-ride.ts|src/testing/*-scene.ts) application=application; gpu=gpu ;;
+            src/authoring/saved-input.ts|src/timeline/*.test.ts) application=application ;;
             src/authoring/*.gpu.test.ts) application=application; gpu=gpu ;;
             tests/preload.ts) kernel=kernel; authoring=authoring-rust; application=application; gpu=gpu ;;
             src/authoring/preload.ts) printf '%s\n' "$all"; return ;;

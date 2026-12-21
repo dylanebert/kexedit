@@ -4,18 +4,16 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import expected from "./cli-contract-results.json";
 import { parseObserve, parseSample, parseSolve } from "../scripts/native-inspection";
-import { builtInShapes } from "../src/authoring/shape-definitions";
 
 const [mode, ...options] = Bun.argv.slice(2);
 const probe = options[0] === "--probe";
 const filesOnly = options[0] === "--files";
 if (probe || filesOnly) options.shift();
 const [separator, ...command] = options;
-assert((mode === "reference" || mode === "native") && separator === "--" && command.length,
-    "Usage: bun tests/cli-contract.ts (reference|native) [--probe|--files] -- EXECUTABLE [ARG...]");
+assert(mode === "native" && separator === "--" && command.length,
+    "Usage: bun tests/cli-contract.ts native [--probe|--files] -- EXECUTABLE [ARG...]");
 assert(probe || filesOnly || process.platform !== "win32",
     "The full contract requires Unix sockets; use --files for the file contract only");
-const native = mode === "native";
 const root = join(import.meta.dir, "..");
 const guide = readFileSync(join(root, "docs/cli-contract.md"), "utf8");
 const examples = [...guide.matchAll(/^```console\n([\s\S]*?)^```$/gm)].flatMap(([, block]) =>
@@ -76,10 +74,10 @@ function text(args: string[], output: string, status = 0) {
 function inspection(args: string[], value: unknown, transcript?: string) {
     const { label, output } = run(args);
     try {
-        const actual = !native ? JSON.parse(output) : args[0] === "solve" ? parseSolve(output) :
+        const actual = args[0] === "solve" ? parseSolve(output) :
             args[0] === "sample" ? parseSample(output) : parseObserve(output);
-        assert.deepEqual(actual, native && args[0] === "sample" ? { step: Number(args.at(-1)), lanes: value } : value);
-        if (native && transcript !== undefined) assert.equal(output, transcript);
+        assert.deepEqual(actual, args[0] === "sample" ? { step: Number(args.at(-1)), lanes: value } : value);
+        if (transcript !== undefined) assert.equal(output, transcript);
         return output;
     } catch (error) {
         throw new Error(`${label}: inspection stdout\n${output}`, { cause: error });
@@ -102,7 +100,7 @@ function bytes(file: string, contents: string) {
 
 function inspect(location: string[]) {
     const complete = inspection(solve(location), expected.complete, completeText);
-    if (native && location === file) {
+    if (location === file) {
         const rows = complete.trimEnd().split("\n");
         assert(rows.length <= 16, `First-drop solve uses ${rows.length} rows`);
         for (const row of rows) assert([...row].length <= 80, `First-drop solve exceeds 80 columns: ${row}`);
@@ -112,7 +110,7 @@ function inspect(location: string[]) {
     inspection(observeAt325(location), {
         length, endTick, endReason, refusal, tick: 325, offsetMeters: 0, observation: expected.observation,
     }, cliExample(observeAt325(target)));
-    if (native && location === target) rejectsJson(location);
+    if (location === target) rejectsJson(location);
 }
 
 function checkHelp() {
@@ -121,8 +119,9 @@ function checkHelp() {
         assert.match(top, new RegExp(`\\b${verb} +`), `--help lists ${verb}`);
         assert(run([verb, "--help"]).output.startsWith(`Usage: kexedit ${verb} `), `${verb} --help shows usage`);
     }
-    for (const args of [["describe"], ["describe", "--target", "unused.sock"]]) {
-        text(args, "Unknown command 'describe'. Run kexedit --help for available commands.\n", 1);
+    const retired = ["create", "describe", "energy", "key", "live", "open", "rates", "retime", "roll", "span", "target"];
+    for (const args of [["describe"], ["describe", "--target", "unused.sock"], ...retired.map(verb => [verb, ...file])]) {
+        text(args, `Unknown command '${args[0]}'. Run kexedit --help for available commands.\n`, 1);
     }
 
     const help = run(["apply", "--help"]).output.replace(/\s+/g, " ");
@@ -134,7 +133,8 @@ function checkHelp() {
     assert(shapes, "apply --help omits shape parameters");
     const [, cubic, presets] = shapes;
     const ids = [cubic, ...presets.split(", ")];
-    assert.deepEqual(ids.sort(), Object.keys(builtInShapes).sort(), "apply --help lists every built-in shape");
+    assert.deepEqual([...ids].sort(), ["bezier", "linear", "quadIn", "quadOut", "sineInOut", "smootherstep", "smoothstep"],
+        "apply --help lists every supported shape");
     const { initialLanes, transitions: [first] } = JSON.parse(original);
     for (const id of ids) {
         const params = id === cubic ? [initialLanes.pitch.value, first.to] : null;
@@ -164,7 +164,7 @@ function editRide(ride: string, location: string[], live: boolean) {
     bytes(ride, changed);
     text(["get", ...location], changed);
     const staleText = cliExample(applyFromFile(file));
-    text(applyFromFile(location), native ? staleText : 'op 0: stale old value at ["initial","speed"]\n', 1);
+    text(applyFromFile(location), staleText, 1);
     bytes(ride, changed);
     inspection(solve(location), expected.refused, cliExample(solve(file), { occurrence: 1 }));
     const { length, endTick, endReason, refusal } = expected.refused;
@@ -205,12 +205,8 @@ function checkSharp(location: string[]) {
     });
     sample(0, 1);
     const outgoing = sample(1, 2);
-    if (native) {
-        text(["sample", ...location, "2"], "sample step: expected an integer in [0, 2)\n", 1);
-        text(["sample", ...location, "-1"], "sample step: expected a nonnegative integer\n", 1);
-    } else {
-        diagnostic(["sample", ...location, "2"], 1, /\[0, 2\)/);
-    }
+    text(["sample", ...location, "2"], "sample step: expected an integer in [0, 2)\n", 1);
+    text(["sample", ...location, "-1"], "sample step: expected a nonnegative integer\n", 1);
 
     for (const [tick, expectedNormal] of [[0, 1], [1, 1], [2, 1 + Math.cos(0.01)]]) {
         // Flat 1g needs no pitch. At the start of step 1, 2g needs an extra
@@ -219,12 +215,12 @@ function checkSharp(location: string[]) {
         // Speed and rate are exact in f32. In 1 - 2*qx² the f32 packing
         // error of qx = sin(0.005) is at most 2^-32, giving < 5e-12 in g.
         const { label, output } = run(["observe", ...location, String(tick)]);
-        const { observation, ...boundary } = native ? parseObserve(output) : JSON.parse(output);
+        const { observation, ...boundary } = parseObserve(output);
         assert.deepEqual(boundary, { length: 2, endTick: 2, endReason: "complete", refusal: null, tick, offsetMeters: 0 }, label);
         const matches = (normal: number) => Math.abs(normal - expectedNormal) < 5e-12;
         assert(observation && matches(observation.normal), `${label}: expected ${expectedNormal}g, got ${observation?.normal}g`);
         if (tick === 1) {
-            const wrong = (native ? parseSample(outgoing).lanes : JSON.parse(outgoing)).pitch.value;
+            const wrong = parseSample(outgoing).lanes.pitch.value;
             assert(!matches(wrong), `${label}: outgoing step incorrectly matches the incoming load`);
         }
     }
@@ -252,7 +248,7 @@ function checkDisplacedRoll(location: string[]) {
     // At tick 2: v = 8.375 m/s and s = 0.03125 + 0.0625 = 0.09375 m.
     const offsetMeters = 0.013125 - 0.09375;
     const { label, output } = run(["observe", ...location, "2", "--offset", String(offsetMeters)]);
-    const { observation, ...boundary } = native ? parseObserve(output) : JSON.parse(output);
+    const { observation, ...boundary } = parseObserve(output);
     assert.deepEqual(boundary, { length: 2, endTick: 2, endReason: "complete", refusal: null, tick: 2, offsetMeters }, label);
     assert(observation, `${label}: station must be realized`);
     assert.equal(observation.speedMps, 8.375, `${label}: speed belongs to tick 2, not the station`);
@@ -311,7 +307,7 @@ async function checkUnixSocket(ride: string, check: (location: string[]) => void
     assert.equal(exit, 0, "host exit after stop");
     const [stdout, stderr] = await hostLogs;
     assert.equal(stdout, "", "headless host stdout");
-    if (!native || stderr) assert.equal(stderr, "host listening: ride.sock\n", "headless host stderr");
+    if (stderr) assert.equal(stderr, "host listening: ride.sock\n", "headless host stderr");
     assert(!existsSync(socket), "host socket remains after stop");
     assert(!existsSync(join(cwd, `${ride}.kexedit-lock`)), "host writer lock remains after stop");
     stopped = true;
@@ -319,10 +315,7 @@ async function checkUnixSocket(ride: string, check: (location: string[]) => void
 
 try {
     writeFileSync(join(cwd, file[0]), original);
-    const discovery = (args: string[], status = 0) => {
-        const output = cliExample(args);
-        if (native) text(args, output, status);
-    };
+    const discovery = (args: string[], status = 0) => text(args, cliExample(args), status);
     writeSharp();
     checkSharp([sharp]);
     writeAcceleratingRoll();
@@ -345,15 +338,13 @@ try {
     checkPartial([partial]);
     if (probe) {
         inspection(sampleAt324(file), expected.sample);
-        if (native) rejectsJson(file);
+        rejectsJson(file);
     } else {
         discovery(["--help"]);
         discovery(["slove"], 1);
         for (const verb of ["solve", "sample", "observe", "apply"]) discovery([verb, "--help"]);
-        if (native) {
-            checkHelp();
-            rejectsJson(file);
-        }
+        checkHelp();
+        rejectsJson(file);
         writeFileSync(join(cwd, editFile), `${edit}\n`);
         inspect(file);
         editRide(file[0], file, false);

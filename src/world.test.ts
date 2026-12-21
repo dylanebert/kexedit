@@ -5,8 +5,7 @@ import { expect, test } from "bun:test";
 import { DEFAULT_TRAIN_DISPLAY, openingTrainCorners, PresentationPlugin, TrainCar, TrainDisplaySystem } from "./presentation";
 import { createTransport, TransportObservationPlugin } from "./transport";
 import straight from "./authoring/straight.ride.json";
-import { resolveRide, validateRide, type RideDocument, type SavedRideDocument } from "./authoring/document";
-import { withHeldKey } from "./testing/legacy-ride";
+import { type StraightRide, withHeldKey } from "./testing/legacy-ride";
 import { readRide } from "./ride";
 import { createRideEntity, editorWorld, projectRideDocument } from "./testing/saved-scene";
 import { EditorScene, liveRideStartup, toggleRiderView } from "./world";
@@ -120,7 +119,7 @@ test("backing into a curved reversal does not jump the tail between path branche
 test("editor composition applies a custom train to the first live projection only", () => {
     const world = new World();
     try {
-        const document = validateRide(straight);
+        const document = straight;
         const compare = readRide(world, createRideEntity(world, document));
         const car = { ...DEFAULT_TRAIN_DISPLAY.cars[0], length: 3, wheelbase: 2, offset: [0, -0.8, 0] as const };
         editorWorld(undefined, {}, { cars: [car], gap: 0 }).initialize!(world);
@@ -159,16 +158,15 @@ test("opening bounds include configured train extents only when visible and do n
 test("uncovered prescriptions cannot mount or replace an editor ride", () => {
     const world = new World();
     try {
-        const initial = validateRide(straight);
-        const missing: SavedRideDocument = { version: 5, initial: initial.initial, constants: initial.constants,
+        const initial = straight;
+        const missing = { version: 5, initial: initial.initial, constants: initial.constants,
             length: 20, initialLanes: { pitch: { quantity: "normalG", value: 1 } }, transitions: [], energy: { kind: "free" } };
         const scene = world.resource(EditorScene);
         expect(() => projectRideDocument(world, missing)).toThrow("unsupported lane combination");
         expect(scene.ride).toBe(-1);
         expect(() => editorWorld(() => missing).initialize!(world)).toThrow("unsupported lane combination");
         expect(scene.ride).toBe(-1);
-        const raw = resolveRide(initial);
-        expect(() => editorWorld(() => raw as unknown as SavedRideDocument).initialize!(world)).toThrow("unsupported version");
+        expect(() => editorWorld(() => ({ initial: initial.initial })).initialize!(world)).toThrow("unsupported version");
         expect(scene.ride).toBe(-1);
         const transport = createTransport();
         transport.bind(world);
@@ -188,10 +186,10 @@ test("uncovered prescriptions cannot mount or replace an editor ride", () => {
 
 test("a snapshot arriving during warmup is projected before simulation and the first draw", () => {
     const world = new World();
-    const initial = validateRide(straight);
+    const initial = straight;
     let latest = initial;
     let active = true;
-    let apply: ((document: RideDocument) => void) | undefined;
+    let apply: ((document: StraightRide) => void) | undefined;
     const scene = world.resource(EditorScene);
     scene.ride = createRideEntity(world, initial);
     world.addSystem(liveRideStartup(() => initial, () => latest, project => { apply = project; },

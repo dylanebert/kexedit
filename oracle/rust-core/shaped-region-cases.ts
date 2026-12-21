@@ -1,4 +1,4 @@
-import type { LaneDocument } from "../../src/authoring/document";
+import type { LaneDocument } from "../../src/authoring/saved-input";
 import firstDrop from "./canonical/first-drop.kex" with { type: "json" };
 
 const { kex: _envelope, ...drop } = firstDrop as unknown as LaneDocument & { kex: 1 };

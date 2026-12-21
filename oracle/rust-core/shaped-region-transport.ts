@@ -1,4 +1,4 @@
-import type { LaneDocument } from "../../src/authoring/document";
+import type { LaneDocument } from "../../src/authoring/saved-input";
 
 export const decimal = (value: number) => Object.is(value, -0) ? "-0" : String(value);
 

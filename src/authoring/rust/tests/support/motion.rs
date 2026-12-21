@@ -70,7 +70,7 @@ fn packed<const N: usize>(
     }
 }
 
-fn row_lanes(r: &Row) -> [f32; 16] {
+pub(super) fn row_lanes(r: &Row) -> [f32; 16] {
     let [x, y, z] = r.position;
     let [qx, qy, qz, qw] = r.rotation;
     let [pitch, yaw, roll] = r.omega;

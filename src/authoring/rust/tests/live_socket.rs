@@ -640,7 +640,18 @@ fn writer_alias_and_existing_endpoints_are_protected() {
     symlink(".", case.0.join("via-dir")).unwrap();
     let ride = case.0.join("ride.kex");
     fs::set_permissions(&ride, fs::Permissions::from_mode(0o640)).unwrap();
-    let mut host = case.start();
+    let mut permissive_host = Command::new("sh");
+    permissive_host.current_dir(&case.0).args([
+        "-c",
+        "umask 000; exec \"$@\"",
+        "sh",
+        env!("CARGO_BIN_EXE_kexedit"),
+        "host",
+        "ride.kex",
+        "--target",
+        "sock",
+    ]);
+    let mut host = case.start_with(permissive_host);
     assert_eq!(
         fs::metadata(&target).unwrap().permissions().mode() & 0o777,
         0o600
@@ -673,6 +684,35 @@ fn writer_alias_and_existing_endpoints_are_protected() {
         fs::read_link(case.0.join("alias.kex")).unwrap(),
         PathBuf::from("ride.kex")
     );
+}
+
+#[test]
+fn failed_host_write_keeps_document_and_undo_history() {
+    if unsafe { libc::geteuid() } == 0 {
+        return; // Root bypasses the directory's write permission.
+    }
+    let case = Case::new();
+    let mut host = case.start();
+    fs::set_permissions(&case.0, fs::Permissions::from_mode(0o555)).unwrap();
+    let refused = case.run(&["apply", "--target", "sock", EDIT]);
+    fs::set_permissions(&case.0, fs::Permissions::from_mode(0o700)).unwrap();
+    diagnostic(refused, "cannot replace ride: Permission denied");
+    assert_eq!(case.bytes(), RIDE);
+    assert_eq!(reply(case.request(&["get"]))["stdout"], RIDE);
+    assert!(
+        reply(case.request(&["undo"]))["error"]
+            .as_str()
+            .unwrap()
+            .contains("no edit in history")
+    );
+    assert!(
+        case.run(&["apply", "--target", "sock", EDIT])
+            .status
+            .success()
+    );
+    assert_eq!(reply(case.request(&["undo"]))["stdout"], RIDE);
+    assert_eq!(case.bytes(), RIDE);
+    case.stop(&mut host);
 }
 
 #[test]

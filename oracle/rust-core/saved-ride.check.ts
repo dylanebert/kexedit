@@ -35,7 +35,7 @@ function inMutatedTree(file: string, needle: string, replacement: string, check:
             cpSync(join(root, dir), join(scratch, dir), { recursive: true,
                 filter: path => path !== join(root, dir, "target") });
         }
-        for (const path of ["src/authoring/legacy_keys.rs", "src/authoring/legacy_regions.rs"]) {
+        for (const path of ["src/authoring/legacy_keys.rs", "src/authoring/legacy_regions.rs", "src/authoring/geometric-handoff.ride.json"]) {
             cpSync(join(root, path), join(scratch, path));
         }
         mkdirSync(join(scratch, "oracle/rust-core"), { recursive: true });

@@ -1,4 +1,4 @@
-import type { BodyRateDocument, SampledDocument } from "../authoring/document";
+import type { BodyRateDocument, SampledDocument } from "../authoring/saved-input";
 import type { Intent } from "../trajectory/policies";
 import { RIDE_CONSTANTS, RIDE_START } from "../trajectory/ride.fixture";
 

@@ -1,13 +1,22 @@
 import { expect, test } from "bun:test";
-import { openSavedRide, type LaneDocument, readPrescriptions, validateRide } from "../authoring/document";
-import { accelerationTitle, curvePreview, projectLanes } from "./lanes";
+import firstDrop from "../authoring/first-drop.ride.json";
 import straight from "../authoring/straight.ride.json";
+import { loadHeadlessRideReader } from "../authoring/view-module-headless";
+import { bendDocument } from "../trajectory/observation.fixture";
+import { accelerationTitle, curvePreview, projectLanes } from "./lanes";
+import { defaultLaneSelectors, observationSeries } from "./observations";
 
-const firstDrop = openSavedRide(await Bun.file(new URL("../authoring/first-drop.ride.json", import.meta.url)).text());
-if (firstDrop.version !== 5) throw new Error("expected a v5 first drop");
+const read = await loadHeadlessRideReader();
+function project(document: object) {
+    const publication = read(JSON.stringify(document));
+    try { return projectLanes(publication.lanes); }
+    finally { publication.dispose(); }
+}
 
 test("a lateral G display range keeps zero centered and excursions outside the viewport without rescaling other quantities", () => {
-    const lanes = readPrescriptions(firstDrop).lanes;
+    const publication = read(JSON.stringify(firstDrop));
+    const { lanes } = publication;
+    publication.dispose();
     const mixed = { ...lanes, yaw: [
         { start: 0, end: 3, quantity: "lateralG", values: [0, 0.5, 1.25] },
         { start: 3, end: 4, quantity: "yawRadPerSecond", value: 0.75 },
@@ -17,10 +26,6 @@ test("a lateral G display range keeps zero centered and excursions outside the v
     expect(rate).toEqual(projectLanes(mixed)[1][1]);
     expect(() => projectLanes(mixed, { lateralG: { min: 1, max: 1 } })).toThrow("lateralG");
 });
-
-function project(document: LaneDocument) {
-    return projectLanes(readPrescriptions(document).lanes);
-}
 
 test("lane curves use evaluator tick centers and share a range across adjacent spans and holds", () => {
     const span = { lane: "pitch", quantity: "normalG", shape: { id: "linear", params: null } } as const;
@@ -57,13 +62,13 @@ test("lane curves use evaluator tick centers and share a range across adjacent s
 });
 
 test("legacy keys retain half-open hold and interpolation boundaries", () => {
-    const document = validateRide(straight);
+    const document = structuredClone(straight);
     const span = document.spans[0];
     span.roll = [{ tick: 0, value: 0, ease: "hold" }, { tick: 10, value: 0, ease: "hold" },
         { tick: 20, value: 1, ease: "linear" }, { tick: 30, value: 2, ease: "hold" }];
     span.accel[0].ease = "linear";
     span.accel.push({ tick: 40, value: 2, ease: "hold" });
-    const [, , roll, speed] = projectLanes(readPrescriptions(document).lanes);
+    const [, , roll, speed] = project(document);
     expect(speed.map(({ kind, start, end }) => [kind, start, end])).toEqual([["hold", 0, 40], ["hold", 40, span.end]]);
     expect(accelerationTitle(speed[0], 0.5)).toBe("Acceleration limit: 1 m/s²");
     expect(accelerationTitle(speed[0], 20.5)).toBe("Acceleration limit: 1.5 m/s²");
@@ -80,4 +85,23 @@ test("only driven energy draws a ride-wide target speed hold", () => {
         { kind: "hold", quantity: "speedMps", start: 0, end: 650, y: 0.5,
             accelerationLimit: 1 },
     ]);
+});
+
+test("observation series are replaceable, in quantity units, and keep uncovered ticks", () => {
+    const publication = read(JSON.stringify(bendDocument));
+    try {
+        const displaced = publication.observe(-1);
+        const defaults = observationSeries(displaced);
+        expect(Object.values(defaults).map(x => x.quantity)).toEqual(["normalG", "lateralG", "rollRadPerSecond", "speedMps"]);
+        expect(Object.values(defaults).map(x => x.valueAt(0))).toEqual([null, null, null, null]);
+        expect(defaults.speed.valueAt(25)).toBe(9);
+        expect(defaults.pitch.valueAt(25)).toBe(displaced(25)!.normal);
+        const alternate = observationSeries(displaced, { ...defaultLaneSelectors,
+            pitch: { quantity: "normalG", value: sample => sample.longitudinal },
+        });
+        expect(alternate.pitch.valueAt(25)).toBe(displaced(25)!.longitudinal);
+        expect(alternate.pitch.valueAt(51)).toBeNull();
+        expect(publication.observe(1)(50)).toBeNull();
+        expect(publication.observe()(50)?.speedMps).toBe(14);
+    } finally { publication.dispose(); }
 });
