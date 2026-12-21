@@ -37,7 +37,11 @@ expect 'selection' "$base" "$selector"
 # Exercise the documented entry point without running the selected tiers.
 git branch fixture-base "$base"
 git branch --set-upstream-to=fixture-base >/dev/null
-put checks.sh 'if [[ $1 == plan ]]; then echo "$2"; else echo "${2:-full}"; fi'
+put checks.sh 'case $1 in
+    plan|plan-local) printf "%s %s\n" "$1" "${2:-no-base}" ;;
+    run-local) shift; echo "$*" ;;
+    *) exit 2 ;;
+esac'
 expect_base() {
     local wanted=$1 actual
     shift
@@ -47,10 +51,10 @@ expect_base() {
         exit 1
     fi
 }
-expect_base "$base"
-expect_base "$selector" HEAD
-expect_base full --full
-expect_base full missing
+expect_base "plan-local $base"
+expect_base "plan-local $selector" HEAD
+expect_base 'plan no-base' --full
+expect_base 'plan-local no-base' missing
 rm checks.sh
 expect "$full"
 expect "$full" missing HEAD
@@ -180,22 +184,85 @@ EOF
     expect 'selection' "$unknown" "$selector_test"
     expect 'selection kernel' "$unknown" "$selector_kernel"
 )
+reject_local() {
+    local diagnostic=$1 output
+    shift
+    if output=$(bash "$runner" plan-local "$@" 2> "$tmp/local-error"); then
+        printf 'Unreadable routine plan succeeded: [%s]\n' "$output" >&2
+        exit 1
+    fi
+    [[ -z $output ]]
+    grep -Fq "$diagnostic" "$tmp/local-error"
+    rm "$tmp/local-error"
+}
 tee "$tmp/mutant/checks-plan.sh" >/dev/null <<'EOF'
 select_checks() {
     echo native-cli
+    return 1
+}
+select_local_checks() {
+    echo static
     return 1
 }
 EOF
 (
     runner="$tmp/mutant/checks.sh"
     expect "$hosted_full" --hosted "$base" "$selector"
+    reject_local 'could not read the changed paths or run the selector' "$selector_test" "$selector_kernel"
+    rm "$tmp/mutant/checks-plan.sh"
+    reject_local 'could not read the changed paths or run the selector' "$selector_test" "$selector_kernel"
 )
 rm -r "$tmp/mutant"
+
+# A failed diff must not leave a partial routine plan, even on a known kernel edit.
+mkdir "$tmp/git-stub"
+export REAL_GIT=$(command -v git)
+tee "$tmp/git-stub/git" >/dev/null <<'EOF'
+#!/usr/bin/env bash
+if [[ $1 == diff && $2 == "$FAILED_DIFF" ]]; then exit 2; fi
+exec "$REAL_GIT" "$@"
+EOF
+chmod +x "$tmp/git-stub/git"
+(
+    export PATH="$tmp/git-stub:$PATH" FAILED_DIFF=--name-only
+    reject_local 'could not read the changed paths or run the selector' "$selector_test" "$selector_kernel"
+    expect "$hosted_full" --hosted "$selector_test" "$selector_kernel"
+    FAILED_DIFF=--quiet
+    reject_local 'could not check for selector changes' "$selector_test" "$selector_kernel"
+    expect "$hosted_full" --hosted "$selector_test" "$selector_kernel"
+)
+rm -r "$tmp/git-stub"
 
 put checks.sh
 runner_change=$(commit)
 expect "$full" "$selector_kernel" "$runner_change"
 expect "$full" "$unknown" "$runner_change"
+expect_local() {
+    local wanted=$1 actual
+    shift
+    actual=$(bash "$runner" plan-local "$@" | xargs)
+    if [[ $actual != "$wanted" ]]; then
+        printf 'Expected local [%s], got [%s] for %s\n' "$wanted" "$actual" "$*" >&2
+        exit 1
+    fi
+}
+expect_local '' "$selector" "$docs"
+expect_local 'selection' "$base" "$selector"
+expect_local 'selection' "$unknown" "$selector_test"
+expect_local 'kernel-local' "$selector_test" "$selector_kernel"
+expect_local 'selection kernel-local' "$unknown" "$selector_kernel"
+expect_local 'selection static' "$selector_kernel" "$runner_change"
+expect_local 'selection static' "$mixed" "$unknown"
+expect_local 'selection kernel-local static' "$unknown" "$runner_change"
+local_full='selection kernel-local authoring-unit static'
+expect_local "$local_full" missing HEAD 2> "$tmp/local-warning"
+grep -Fq 'No usable comparison; running all routine checks.' "$tmp/local-warning"
+rm "$tmp/local-warning"
+expect_local "$local_full" "$base" missing 2>/dev/null
+expect_local 'kernel-local' "$docs" "$kernel"
+expect_local 'static' "$kernel" "$interaction"
+expect_local 'kernel-local static' "$docs" "$interaction"
+expect_local 'selection kernel-local authoring-unit static' "$docs" "$unknown"
 put src/authoring/legacy_regions.rs
 legacy_regions=$(commit)
 expect 'kernel authoring-rust native-cli view-wasm focus blender-package' "$runner_change" "$legacy_regions"
@@ -340,6 +407,24 @@ host_input scripts/view-rustc.sh 'view-wasm application gpu browser' presentatio
 host_input tests/native-chrome.e2e.ts browser ''
 host_input src/view.gpu.test.ts 'application gpu' ''
 
+expect_local 'authoring-unit' "$file_edit_presentation^" "$file_edit_presentation"
+expect_local 'static' "$presentation_only^" "$presentation_only"
+expect_local 'static' "$previous^" "$previous"
+
+# Exercise both pre-land modes with the real planner and a stubbed runner.
+git reset -q --hard "$runner_change"
+put checks.sh 'case $1 in
+    plan|plan-local) exec bash "$REAL_RUNNER" "$@" ;;
+    run-local) shift; echo "$*" ;;
+    *) exit 2 ;;
+esac'
+export REAL_RUNNER="$runner"
+expect_base 'selection static' "$selector_kernel"
+expect_base 'selection kernel-local static' "$unknown"
+expect_base "$full" --full
+expect_base "$local_full" missing 2>/dev/null
+rm -f checks.sh
+
 # Record commands instead of building. The release-target suites are not run by bun test discovery.
 put scripts/package-release.sh 'echo blender-package-fixture'
 [[ $(bash "$runner" run blender-package) == $'\n== blender-package ==\nblender-package-fixture' ]]
@@ -372,6 +457,12 @@ for tool in bun cargo bunx; do
     printf 'if [[ ${0##*/} == bunx && $1 == playwright ]]; then echo "browser prebuilt: ${KEXEDIT_BROWSER_PREBUILT:-}"; fi\n' >> "bin/$tool"
     chmod +x "bin/$tool"
 done
+commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run kernel-local authoring-unit static)
+expected=$'\n== kernel-local ==\nbun src/trajectory/kernel/build.ts --check\ncargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --lib\nbun test --timeout 10000 ./tests/resolved-march/targets.check.ts ./oracle/rust-core/policy-targets.check.ts ./oracle/rust-core/publication-targets.check.ts\n\n== authoring-unit ==\ncargo test --locked --manifest-path src/authoring/rust/Cargo.toml --features cli --lib --bins\n\n== static ==\nbun check\nbun run typecheck'
+if [[ $commands != "$expected" ]]; then
+    printf 'Unexpected routine commands:\n%s\n' "$commands" >&2
+    exit 1
+fi
 plan=$(bash "$runner" plan "$docs" "$kernel")
 commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $plan)
 for required in \

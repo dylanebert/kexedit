@@ -1,4 +1,27 @@
 # Sourced by checks.sh; reads NUL-separated changed paths from Git.
+# Local routes name blocking checks, not the consumers that qualify a change.
+select_local_checks() {
+    local path kernel= authoring= static= selection=
+    while IFS= read -r -d '' path; do
+        case "$path" in
+            checks-plan.sh|tests/check-selection.sh) ;;
+            README.md|CONTRIBUTING.md|AGENTS.md|docs/*.md|*/README.md) ;;
+            src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|src/trajectory/kernel/build.ts|\
+            src/trajectory/kernel/nightly|src/trajectory/kernel.wasm.ts|\
+            tests/resolved-march/*|tests/driven-policy/*|oracle/rust-core/policy-targets.check.ts|\
+            oracle/rust-core/publication-targets.check.ts) kernel=kernel-local ;;
+            src/authoring/rust/*|scripts/build-native-cli.sh|scripts/kexedit-native.sh|\
+            scripts/build-view-wasm.sh|scripts/view-rustc.sh) authoring=authoring-unit ;;
+            src/authoring/legacy_keys.rs|src/authoring/legacy_regions.rs)
+                kernel=kernel-local; authoring=authoring-unit ;;
+            src/*.ts|src/*.svelte|src/*.css|tests/*.ts|oracle/*.ts|\
+            vite.config.ts|playwright.config.ts|index.html|package.json|bun.lock|bunfig.toml|tsconfig.json) static=static ;;
+            *) selection=selection; static=static ;;
+        esac
+    done
+    printf '%s\n' "$selection $kernel $authoring $static"
+}
+
 select_checks() {
     local path release_benchmark= kernel= authoring= native_cli= native_presentation= view_wasm= focus= application= gpu= browser= blender_package=
     local macos= windows= mac_presentation= windows_presentation=

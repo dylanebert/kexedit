@@ -7,35 +7,53 @@ authoring_targets=(./oracle/rust-core/{edit,envelope,legacy-document,v5,v6}-targ
 saved_ride_targets=(./oracle/rust-core/saved-ride.check.ts)
 
 case "${1:-}" in
-    plan)
+    plan|plan-local)
         hosted=false
-        if [[ ${2:-} == --hosted ]]; then
+        selector=select_checks
+        local_plan=false
+        if [[ $1 == plan-local ]]; then
+            local_plan=true
+            selector=select_local_checks
+            all='selection kernel-local authoring-unit static'
+        elif [[ ${2:-} == --hosted ]]; then
             hosted=true
             all+=" $hosts"
             shift
         fi
-        # Both endpoints of a rename count. Empty or unavailable endpoints qualify everything.
-        if [[ -n ${2:-} && -n ${3:-} ]] &&
+        if ! { [[ -n ${2:-} && -n ${3:-} ]] &&
             base=$(git rev-parse --verify -q "${2}^{commit}") &&
-            head=$(git rev-parse --verify -q "${3}^{commit}") &&
-            source "$(dirname "${BASH_SOURCE[0]}")/checks-plan.sh" &&
-            plan=$(git diff --name-only --no-renames -z "$base" "$head" -- | select_checks && printf '.'); then
-            # Keep extra line breaks visible to the CI plan reader.
-            plan=${plan%.}
-            plan=${plan%$'\n'}
-            # A selector regression must not be able to skip its own contracts.
-            status=0
-            git diff --quiet --no-renames "$base" "$head" -- \
-                ':(top)checks-plan.sh' ':(top)tests/check-selection.sh' || status=$?
-            if (( status > 1 )); then
-                printf '%s\n' "$all"
-            elif (( status == 1 )) && [[ " $plan " != *' selection '* ]]; then
-                printf 'selection %s\n' "$plan"
-            else
-                printf '%s\n' "$plan"
+            head=$(git rev-parse --verify -q "${3}^{commit}"); }; then
+            if [[ $local_plan == true ]]; then
+                echo 'No usable comparison; running all routine checks.' >&2
             fi
-        else
             printf '%s\n' "$all"
+            exit
+        fi
+        unreadable_plan() {
+            if [[ $local_plan == true ]]; then
+                echo "Cannot plan routine checks: $1." >&2
+                exit 1
+            fi
+            printf '%s\n' "$all"
+            exit
+        }
+        # Both endpoints of a rename count.
+        source "$(dirname "${BASH_SOURCE[0]}")/checks-plan.sh" &&
+            plan=$(git diff --name-only --no-renames -z "$base" "$head" -- | "$selector" && printf '.') ||
+            unreadable_plan 'could not read the changed paths or run the selector'
+        # Keep extra line breaks visible to the CI plan reader.
+        plan=${plan%.}
+        plan=${plan%$'\n'}
+        # A selector regression must not be able to skip its own contracts.
+        status=0
+        git diff --quiet --no-renames "$base" "$head" -- \
+            ':(top)checks-plan.sh' ':(top)tests/check-selection.sh' || status=$?
+        if (( status > 1 )); then
+            unreadable_plan 'could not check for selector changes'
+        elif (( status == 1 )) && [[ " $plan " != *' selection '* ]]; then
+            printf 'selection %s\n' "$plan"
+        else
+            printf '%s\n' "$plan"
         fi
         ;;
     ci-outputs)
@@ -97,6 +115,15 @@ case "${1:-}" in
             fi
             KEXEDIT_BROWSER_PREBUILT=1 bunx playwright test --workers=1 "$@"
         }
+        verify_shipped_kernel() {
+            # Compare to the shipped bytes; do not repair them during verification.
+            bun src/trajectory/kernel/build.ts --check
+            git diff --exit-code HEAD -- src/trajectory/kernel.wasm.ts src/trajectory/kernel/Cargo.lock
+        }
+        static_checks() {
+            bun check
+            bun run typecheck
+        }
         tiers=" $* "
         for tier in "$@"; do
             if [[ $mode == run-local && $tier == blender-package && $(uname -s):$(uname -m) != Linux:x86_64 ]]; then
@@ -107,10 +134,15 @@ case "${1:-}" in
             case "$tier" in
                 selection) bash tests/check-selection.sh ;;
                 release-benchmark) bash benchmarks/rust-core/check-release.sh ;;
+                kernel-local)
+                    verify_shipped_kernel
+                    cargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --lib
+                    KEXEDIT_BATCH_PUBLICATION=1 bun test --timeout 10000 \
+                        ./tests/resolved-march/targets.check.ts \
+                        ./oracle/rust-core/policy-targets.check.ts \
+                        ./oracle/rust-core/publication-targets.check.ts ;;
                 kernel)
-                    # Compare to the shipped bytes; do not repair them during verification.
-                    bun src/trajectory/kernel/build.ts --check
-                    git diff --exit-code HEAD -- src/trajectory/kernel.wasm.ts src/trajectory/kernel/Cargo.lock
+                    verify_shipped_kernel
                     cargo test --locked --manifest-path src/trajectory/kernel/Cargo.toml --features policy-test --lib --tests
                     targets=(./tests/resolved-march/targets.check.ts)
                     for path in ./oracle/rust-core/*.check.ts; do
@@ -120,6 +152,8 @@ case "${1:-}" in
                         esac
                     done
                     KEXEDIT_BATCH_PUBLICATION=1 bun test --timeout 10000 "${targets[@]}" ;;
+                authoring-unit)
+                    cargo test --locked --manifest-path "$manifest" --features cli --lib --bins ;;
                 authoring-rust)
                     cargo test --locked --manifest-path src/authoring/rust/Cargo.toml
                     bun test --timeout 10000 "${authoring_targets[@]}" ;;
@@ -139,9 +173,9 @@ case "${1:-}" in
                         browser_checks tests/host-view.e2e.ts
                     fi ;;
                 focus) bun test --path-ignore-patterns '**/*.gpu.test.ts' src/trajectory src/path oracle/rust-core tests/driven-policy tests/resolved-march ;;
+                static) static_checks ;;
                 application)
-                    bun check
-                    bun run typecheck
+                    static_checks
                     build_native
                     bun test --path-ignore-patterns '**/*.gpu.test.ts' ;;
                 view-wasm)
@@ -164,5 +198,5 @@ case "${1:-}" in
             fi
         done
         ;;
-    *) echo 'Usage: bash checks.sh plan [--hosted] [BASE HEAD] | {run|run-local} [TIER ...]' >&2; exit 2 ;;
+    *) echo 'Usage: bash checks.sh plan [--hosted] [BASE HEAD] | plan-local [BASE HEAD] | {run|run-local} [TIER ...]' >&2; exit 2 ;;
 esac
