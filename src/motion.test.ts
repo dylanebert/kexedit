@@ -7,12 +7,12 @@ import { HELD_CAR_OPACITY, TrainCar, TrainDisplaySystem } from "./presentation";
 import { MotionPlugin } from "./playback";
 import { createTransport, TransportObservationPlugin } from "./transport";
 import { readRide, RideExecutions } from "./ride";
-import { createRideEntity, projectRideDocument } from "./testing/reference-scene";
+import { createRideEntity, projectRideDocument } from "./testing/saved-scene";
 import { openRide } from "./authoring/document";
 import { withHeldKey } from "./testing/legacy-ride";
 import { EditorScene } from "./world";
 import { sampledFixture, straightRates } from "./testing/sampled-ride";
-import { RIDE_INTENTS_STALLED, RIDE_START } from "./trajectory/ride.fixture";
+import { RIDE_INTENTS_STALLED } from "./trajectory/ride.fixture";
 
 const CpuCars = { name: "CpuCars", dependencies: [TransformPlugin], components: [TrainCar, Gizmo], systems: [TrainDisplaySystem] };
 
@@ -59,13 +59,14 @@ test("a launch keeps car spacing in metres, and display changes leave the solve 
     const launch = { ...straightRates(100), energy: { kind: "driven" as const, target: 10, accel: 4 } };
     const shown = await straightEditor(true, 0, launch), bare = await straightEditor(false, 1, launch);
     try {
-        const execution = readRide(shown.world, shown.ride).ride!;
+        const record = readRide(shown.world, shown.ride);
+        const execution = record.pathSource!;
         // Exercise a retained path asset, not just an empty drawing query.
         const asset = pathGizmo(execution.path().path);
         asset.segments.count = 0;
         const view = { asset, generation: execution.generation() - 1 };
         shown.world.resource(PathGeometry).set(shown.ride, view);
-        const before = structuredClone({ trajectory: execution.trajectory(), path: execution.path() });
+        const before = structuredClone({ trajectory: record.trajectory, path: execution.path() });
         for (const tick of [0, 35, 90]) {
             for (const app of [shown, bare]) {
                 expect(app.world.gpuIfAvailable).toBeUndefined();
@@ -81,9 +82,9 @@ test("a launch keeps car spacing in metres, and display changes leave the solve 
         expect(asset.segments.count).toBeGreaterThan(0);
         expect(bare.world.storage(Transform).translation.y.get(bare.train)).toBe(-1);
         for (const app of [shown, bare]) {
-            const ride = readRide(app.world, app.ride).ride!;
-            expect(ride.trajectory()).toEqual(before.trajectory);
-            expect(ride.path()).toEqual(before.path);
+            const ride = readRide(app.world, app.ride);
+            expect(ride.trajectory).toEqual(before.trajectory);
+            expect(ride.pathSource!.path()).toEqual(before.path);
         }
     } finally { shown.dispose(); bare.dispose(); }
 });
@@ -91,15 +92,19 @@ test("a launch keeps car spacing in metres, and display changes leave the solve 
 test("path drawing consumes a new publication and synchronizes the world generation", async () => {
     const app = await straightEditor();
     try {
-        const ride = readRide(app.world, app.ride).ride!;
+        const { world, ride: eid } = app;
+        const ride = readRide(world, eid).pathSource!;
         const published = ride.path();
         const asset = pathGizmo(published.path);
         const view = { asset, ride, generation: published.generation };
-        app.world.resource(PathGeometry).set(app.ride, view);
-        ride.setInitial({ ...RIDE_START, speed: 2, position: [2, 0, 0] });
-        ride.pass();
+        world.resource(PathGeometry).set(eid, view);
+        world.resource(EditorScene).ride = eid;
+        const document = straightRates(100);
+        projectRideDocument(world, { ...document, initial: { ...document.initial, position: [2, 0, 0] } });
         app.world.step(0);
-        expect(view.generation).toBe(published.generation + 1);
+        expect(view.ride).not.toBe(ride);
+        expect(view.generation).toBe(published.generation);
+        expect(world.storage(Transform).translation.x.get(app.train)).toBe(2);
         expect(app.world.storage(RideHeader).generation.get(app.ride)).toBe(view.generation);
         expect(view.asset).toBe(asset);
     } finally { app.dispose(); }
@@ -109,12 +114,14 @@ test("coexisting editors isolate coincident eids, execution memory, transport an
     const a = await straightEditor(), b = await straightEditor();
     try {
         expect(a.ride).toBe(b.ride);
-        expect(readRide(a.world, a.ride).ride!.memory).not.toBe(readRide(b.world, b.ride).ride!.memory);
+        const placeA = readRide(a.world, a.ride).placeCar!;
+        expect(placeA).not.toBe(readRide(b.world, b.ride).placeCar);
         a.transport.scrub(30);
         expect(b.transport.snapshot()?.playhead).toBe(0);
         const records = a.world.resource(RideExecutions);
         a.dispose();
         expect(records.size).toBe(0);
+        expect(() => placeA(0, 0, 0, [0, 0, 0])).toThrow("disposed");
         expect(a.transport.snapshot()).toBeNull();
         b.transport.scrub(60);
         b.world.step(0);
@@ -174,16 +181,18 @@ test("saved projection keeps the authored transport and propagates evaluation er
         const full = check(100, -6);
         projectRideDocument(world, edit("normal", 25, -1));
         const prefix = check(25, -1.5);
-        expect(prefix.ride).not.toBe(full.ride);
+        expect(prefix.placeCar).not.toBe(full.placeCar);
+        expect(() => full.placeCar!(0, 0, 0, [0, 0, 0])).toThrow("disposed");
         expect(prefix.header.generation).toBe(full.header.generation);
         expect(() => projectRideDocument(world, edit("lateral", 25, 1e308))).toThrow("trajectory position");
         expect(check(25, -1.5)).toEqual(prefix);
         projectRideDocument(world, edit("normal", 0, -1));
         const zero = check(0, 0);
-        expect(zero.ride).toBeUndefined();
+        expect(zero.pathSource).toBeUndefined();
+        expect(zero.placeCar!(0, 0, 0, [0, 0, 0])).toBeUndefined();
         expect(zero.header.generation).toBe(0);
         expect(Array.from(world.storage(Transform).rotation.read(train, new Float32Array(4)))).toEqual([...document.initial.rotation]);
         projectRideDocument(world, document);
-        expect(check(100, -6).ride).not.toBe(full.ride);
+        expect(check(100, -6).placeCar).not.toBe(full.placeCar);
     } finally { app.dispose(); }
 });

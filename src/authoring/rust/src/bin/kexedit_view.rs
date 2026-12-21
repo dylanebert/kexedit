@@ -9,6 +9,7 @@ mod binding {
         motion::Evaluation,
         observation::StationReader,
         path_execution::PublishedPath,
+        placement::{TickStations, place_asset},
         policy::Lane,
         prescriptions::{Lanes, Samples, Speed},
         publication::{Row, VERSION, Verdict},
@@ -20,6 +21,8 @@ mod binding {
         header: Vec<u8>,
         lanes: Vec<u8>,
         solved: Evaluation,
+        stations: Option<TickStations>,
+        car_pose: [f64; 7],
     }
 
     impl Published {
@@ -186,10 +189,16 @@ mod binding {
                 "endTick": t.end_tick(), "endReason": reason, "constants": constants},
             "path": path, "refusal": refusal,
         });
+        let stations = solved.execution.as_ref().map(|execution| {
+            let ticks = execution.execution().ticks();
+            TickStations::from_distances(ticks.len(), |i| ticks[i].distance)
+        });
         Ok(Published {
             header: serde_json::to_vec(&header).unwrap(),
             lanes,
             solved,
+            stations,
+            car_pose: [0.0; 7],
         })
     }
 
@@ -241,6 +250,44 @@ mod binding {
             (Ok(result), 4) => span(&result.lanes),
             _ => 0,
         }
+    }
+
+    /// Borrow seven f64s (xyz/xyzw) until the next placement on this response.
+    /// A missing path or unsolved tick returns a null pointer.
+    #[unsafe(no_mangle)]
+    unsafe extern "C" fn view_car_pose(
+        response: *mut Response,
+        tick: usize,
+        noseward: f64,
+        wheelbase: f64,
+        x: f64,
+        y: f64,
+        z: f64,
+    ) -> *const f64 {
+        // SAFETY: the caller supplies a live response; queries are synchronous.
+        let result = unsafe { &mut *response }.as_mut().unwrap();
+        let Some(stations) = result.stations.as_ref().filter(|s| tick < s.stations.len()) else {
+            return std::ptr::null();
+        };
+        // Already validated at publication; do not scan the packed frames again.
+        let path = result
+            .solved
+            .execution
+            .as_ref()
+            .unwrap()
+            .raw_path()
+            .unwrap();
+        let (p, q) = place_asset(
+            &path.poses,
+            path.header.spacing,
+            path.header.length,
+            stations.station(tick, noseward),
+            wheelbase,
+            [x, y, z],
+            stations.directions,
+        );
+        result.car_pose = [p[0], p[1], p[2], q[0], q[1], q[2], q[3]];
+        result.car_pose.as_ptr()
     }
 
     /// Write five f64s per retained tick into the caller's buffer. A NaN speed

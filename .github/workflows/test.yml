@@ -58,7 +58,7 @@ jobs:
       - if: needs.select.outputs.needs-bun == 'true'
         run: bun install --frozen-lockfile
       - name: Rust WASM target
-        if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|') || contains(env.PLAN, '|release-benchmark|') || contains(env.PLAN, '|view-wasm|') || contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|') || contains(env.PLAN, '|browser-smoke|')
+        if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|') || contains(env.PLAN, '|release-benchmark|') || contains(env.PLAN, '|view-wasm|') || contains(env.PLAN, '|application|') || contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|') || contains(env.PLAN, '|browser-smoke|')
         run: rustup target add wasm32-unknown-unknown
       - name: Rust release benchmark workloads
         if: contains(env.PLAN, '|release-benchmark|')

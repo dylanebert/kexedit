@@ -1,12 +1,12 @@
 import { component, entity, f32, type Plugin, type System, Transform, TransformPlugin, type World } from "@dylanebert/shallot";
 import { drawLine, Gizmo, GizmoAsset } from "@dylanebert/shallot/extras";
 import { MotionPlugin, TransportSystem } from "./playback";
-import { readRide, RideExecutions, type PathSource as Ride } from "./ride";
+import { readRide, RideExecutions } from "./ride";
+import type { SolvedRide } from "./authoring/view-wasm";
 import { PathPlugin } from "./path/view";
 import { RiderView } from "./rider-view";
-import { pathOffsetPose } from "./path/placement";
 import { type Path, rotate, type Vec3 } from "./path/path";
-import { tickAt, TICK_FLOATS, TICK_LANES, type Trajectory } from "./trajectory/trajectory";
+import { tickAt } from "./trajectory/trajectory";
 
 /** Editor-only car dimensions and asset origin relative to the blended heartline frame, in metres. */
 export interface CarDisplay {
@@ -65,26 +65,6 @@ export const TrainCar = component("KexEditTrainCar", {
 export const CAR_EDGE_WIDTH = 2.5;
 export const HELD_CAR_OPACITY = 0.38;
 
-// Match the published path's unsigned arclength, including reversals and a nonzero initial distance.
-const CarPaths = { create: () => new WeakMap<Ride, ReturnType<Ride["path"]> & ReturnType<typeof stationsAtTicks>>() };
-function stationsAtTicks({ ticks, header }: Trajectory) {
-    const stations = new Float64Array(header.count);
-    let first = 0, last = 0, hasForward = false;
-    for (let i = 1; i < stations.length; i++) {
-        const lane = i * TICK_FLOATS + TICK_LANES.distance;
-        const travel = ticks[lane] - ticks[lane - TICK_FLOATS];
-        stations[i] = stations[i - 1] + Math.abs(travel);
-        if (travel !== 0) {
-            last = Math.sign(travel);
-            if (first === 0) first = last;
-            if (travel > 0) hasForward = true;
-        }
-    }
-    // Flipping offsets mid-ride would jump cars between branches at a curved reversal.
-    const order = first < 0 && !hasForward ? -1 : 1;
-    return { stations, order, directions: [first || 1, last || 1] as const };
-}
-
 export function minimumTrainLength(display: TrainDisplay): number {
     return Math.fround(Math.max(0, ...display.cars.map(car => car.wheelbase)));
 }
@@ -94,24 +74,14 @@ function trainVisible(path: Path, minimumLength: number): boolean {
     return path.header.count >= 2 && path.header.length >= minimumLength;
 }
 
-function carPath(world: World, ride: Ride, trajectory: Trajectory) {
-    const paths = world.resource(CarPaths);
-    let cached = paths.get(ride);
-    if (cached?.generation !== ride.generation()) {
-        cached = { ...ride.path(), ...stationsAtTicks(trajectory) };
-        paths.set(ride, cached);
-    }
-    return cached;
-}
-
 /** World-space corners of the visible train at the opening (tick-zero) pose. */
-export function openingTrainCorners(world: World, ride: Ride, trajectory: Trajectory, display: TrainDisplay): Vec3[] {
-    if (!display.cars.length) return [];
-    const { path, order, directions } = carPath(world, ride, trajectory);
+export function openingTrainCorners(path: Path, placeCar: SolvedRide["placeCar"], display: TrainDisplay): Vec3[] {
     if (!trainVisible(path, minimumTrainLength(display))) return [];
     return carStations(display).flatMap((station, i) => {
         const car = display.cars[i];
-        const { position, rotation } = pathOffsetPose(path, order * station, car.wheelbase, car.offset, directions);
+        const pose = placeCar(0, station, car.wheelbase, car.offset);
+        if (!pose) return [];
+        const { position, rotation } = pose;
         return carCorners(car).map(corner => {
             const [x, y, z] = rotate(rotation, corner);
             return [position[0] + x, position[1] + y, position[2] + z] as const;
@@ -131,20 +101,21 @@ export const TrainDisplaySystem: System = {
                 gizmos.opacity.set(eid, 0);
                 continue;
             }
-            const { pathSource: ride, trajectory, transport } = readRide(world, rideEid);
+            const { pathSource, placeCar, trajectory, transport } = readRide(world, rideEid);
             const { endTick, endReason } = trajectory.header;
             const tick = Math.max(0, Math.min(Math.floor(transport.playhead), endTick));
-            if (!ride) {
-                // An initial refusal has a tick pose but no path to display.
+            const pose = placeCar?.(tick, cars.station.get(eid), cars.wheelbase.get(eid),
+                [cars.x.get(eid), cars.y.get(eid), cars.z.get(eid)]);
+            if (!pose || !pathSource) {
+                // An initial refusal has a tick pose but no car placement.
                 const { position, rotation } = tickAt(trajectory, tick);
                 transforms.translation.set(eid, ...position);
                 transforms.rotation.set(eid, ...rotation);
                 gizmos.opacity.set(eid, 0);
                 continue;
             }
-            const { path, stations, order, directions } = carPath(world, ride, trajectory);
-            const { position, rotation } = pathOffsetPose(path, stations[tick] + order * cars.station.get(eid),
-                cars.wheelbase.get(eid), [cars.x.get(eid), cars.y.get(eid), cars.z.get(eid)], directions);
+            const { path } = pathSource.path();
+            const { position, rotation } = pose;
             transforms.translation.set(eid, ...position);
             transforms.rotation.set(eid, ...rotation);
             const held = endReason !== "complete" && transport.playhead > endTick;

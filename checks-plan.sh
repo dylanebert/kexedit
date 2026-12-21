@@ -140,7 +140,7 @@ select_checks() {
             benchmarks/*) ;; # benchmark data and manual tools do not qualify production code
             oracle/rust-core/view-wasm.check.ts|src/view-scene.check.ts) ;;
             src/authoring/view-*.ts|scripts/build-view-wasm.sh|scripts/view-rustc.sh) application=application; gpu=gpu; browser=browser ;;
-            src/testing/reference-scene.ts) application=application; gpu=gpu ;;
+            src/testing/*-scene.ts) application=application; gpu=gpu ;;
             src/authoring/*.gpu.test.ts) application=application; gpu=gpu ;;
             tests/preload.ts) kernel=kernel; authoring=authoring-rust; application=application; gpu=gpu ;;
             src/authoring/preload.ts) printf '%s\n' "$all"; return ;;

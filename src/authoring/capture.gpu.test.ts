@@ -3,8 +3,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { poseAt, type Quat, rotate, type Vec3 } from "../path/path";
-import { pathOffsetPose } from "../path/placement";
-import { openSavedRide, solveRide } from "./document";
+import { loadHeadlessRideReader } from "./view-module-headless";
 import { straightRates } from "../testing/sampled-ride";
 
 import { cli } from "../../tests/native-cli";
@@ -38,13 +37,21 @@ function pixel(point: Vec3, { camera, width, height }: Receipt) {
     return [Math.floor(width / 2 + x * scale), Math.floor(height / 2 - y * scale)];
 }
 
+async function publishedPath(bytes: string) {
+    const read = await loadHeadlessRideReader();
+    const solved = read(bytes);
+    const path = solved.path!.path;
+    solved.dispose();
+    return path;
+}
+
 test("opening capture fits all four cars on a 1.86 m solved straight", async () => {
     const dir = await mkdtemp("/tmp/kex-short-capture-");
     try {
         const ride = join(dir, "short.ride.json"), output = join(dir, "short.png");
         const bytes = JSON.stringify(straightRates(93));
         await writeFile(ride, bytes);
-        expect(solveRide(openSavedRide(bytes)).ride!.path().path.header.length).toBeCloseTo(1.86, 5);
+        expect((await publishedPath(bytes)).header.length).toBeCloseTo(1.86, 5);
         const result = run(dir, cli, undefined, "capture", ride, "--output", output);
         expect(result.code, result.stderr).toBe(0);
         const receipt: Receipt = JSON.parse(result.stdout);
@@ -124,10 +131,16 @@ test("capture shows the tick-zero train, crest and trough without editing or cha
         expect(receipt.output).toBe(output);
         expect([image.width, image.height]).toEqual([receipt.width, receipt.height]);
 
-        const solved = solveRide(openSavedRide(bytes));
-        const path = solved.ride!.path().path;
-        for (const station of [3.675, 1.225, -1.225, -3.675]) {
-            const { position, rotation } = pathOffsetPose(path, station, 1.8, [0, -0.5, 0]);
+        const path = await publishedPath(bytes);
+        // Opening poses for first-drop.kex, pinned before switching placement engines.
+        // Do not ask the renderer's placement query where to find its own pixels.
+        const opening = [
+            { position: [0, -1.010756, -3.525063], rotation: [-0.105785, 0, 0, 0.994389] },
+            { position: [0, -0.608520, -1.166654], rotation: [-0.051665, 0, 0, 0.998664] },
+            { position: [0, -0.5, 1.225], rotation: [0, 0, 0, 1] },
+            { position: [0, -0.5, 3.675], rotation: [0, 0, 0, 1] },
+        ] as const;
+        for (const [i, { position, rotation }] of opening.entries()) {
             // Look for the warm longitudinal edges, not a solid pixel at the heartline.
             let edges = 0;
             for (const x of [-0.75, 0.75]) for (const y of [-0.675, 0.675]) {
@@ -135,7 +148,7 @@ test("capture shows the tick-zero train, crest and trough without editing or cha
                 const [px, py] = pixel([position[0] + dx, position[1] + dy, position[2] + dz], receipt);
                 if (hasWarmEdge(image, px, py)) edges++;
             }
-            expect(edges, `car at station ${station}`).toBeGreaterThanOrEqual(3);
+            expect(edges, `opening car ${i}`).toBeGreaterThanOrEqual(3);
         }
         const points = Array.from({ length: path.header.count }, (_, i) => poseAt(path, i).position);
         const crest = points.reduce((high, point) => point[1] > high[1] ? point : high);

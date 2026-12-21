@@ -134,7 +134,7 @@ export type ProjectRide = (read: (text: string) => SolvedRide, text: string) => 
 function frameRide(world: World) {
     const scene = world.resource(EditorScene);
     const { camera } = scene;
-    const { pathSource: ride, trajectory } = readRide(world, scene.ride);
+    const { pathSource: ride, placeCar } = readRide(world, scene.ride);
     if (!ride) return;
     const { path } = ride.path();
     if (!path.header.count) return;
@@ -146,7 +146,7 @@ function frameRide(world: World) {
         }
     }
     for (let i = 1; i < path.header.count; i++) include(poseAt(path, i).position);
-    for (const point of openingTrainCorners(world, ride, trajectory, world.resource(TrainDisplayConfig).display)) include(point);
+    if (placeCar) for (const point of openingTrainCorners(path, placeCar, world.resource(TrainDisplayConfig).display)) include(point);
     const center = min.map((lo, axis) => (lo + max[axis]) / 2);
     const radius = Math.hypot(...max.map((hi, axis) => hi - center[axis]));
     const halfFov = world.storage(Camera).fov.get(camera) * Math.PI / 360;

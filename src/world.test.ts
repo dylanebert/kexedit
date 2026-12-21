@@ -8,7 +8,7 @@ import straight from "./authoring/straight.ride.json";
 import { resolveRide, validateRide, type RideDocument, type SavedRideDocument } from "./authoring/document";
 import { withHeldKey } from "./testing/legacy-ride";
 import { readRide } from "./ride";
-import { createRideEntity, editorWorld, projectRideDocument } from "./testing/reference-scene";
+import { createRideEntity, editorWorld, projectRideDocument } from "./testing/saved-scene";
 import { EditorScene, liveRideStartup, toggleRiderView } from "./world";
 import { sampledFixture, straightRates } from "./testing/sampled-ride";
 import { TransportSystem } from "./playback";
@@ -67,7 +67,7 @@ test("backing preserves nose-to-tail order at opening and through stops", () => 
         editorWorld(() => document, {}, asymmetricTrain).initialize!(world);
         const { ride, cars } = world.resource(EditorScene);
         const execution = readRide(world, ride);
-        const corners = openingTrainCorners(world, execution.ride!, execution.trajectory, asymmetricTrain);
+        const corners = openingTrainCorners(execution.pathSource!.path().path, execution.placeCar!, asymmetricTrain);
         const nose = corners.slice(0, 8).map(p => p[2]);
         expect(Math.min(...nose)).toBeCloseTo(-2);
         expect(Math.max(...nose)).toBeCloseTo(1);
@@ -100,6 +100,17 @@ test("backing into a curved reversal does not jump the tail between path branche
             world.step(0);
             return [x.get(tail), z.get(tail)];
         }
+        position(100);
+        const { translation, rotation } = world.storage(Transform);
+        // Tail at tick 100 with a 0.5 m wheelbase and a -0.5 m local Y offset.
+        // Packed world pose pinned before the binding migration (53b6cc3).
+        const pose = [...translation.read(tail, new Float32Array(4)).subarray(0, 3),
+            ...rotation.read(tail, new Float32Array(4))];
+        const pinned = [0.39481235, -0.5, 2.43710876, 0, 0.15561499, 0, 0.98781776];
+        for (const [i, expected] of pinned.entries()) {
+            expect(pose[i], `tail at tick 100, ${["x", "y", "z", "qx", "qy", "qz", "qw"][i]}`).toBeCloseTo(expected, 5);
+        }
+
         const [ax, az] = position(200), [bx, bz] = position(201);
         // The final braking tick advances 2 cm along the path; chord sampling can shorten it slightly.
         expect(Math.hypot(bx - ax, bz - az)).toBeCloseTo(0.02, 3);
@@ -122,7 +133,7 @@ test("editor composition applies a custom train to the first live projection onl
         expect(fields.y.get(cars[0])).toBeCloseTo(-0.8);
         expect(world.storage(Gizmo).handle.get(cars[0])).toBeGreaterThan(0);
         expect(readRide(world, ride).trajectory).toEqual(compare.trajectory);
-        expect(readRide(world, ride).ride!.path()).toEqual(compare.ride!.path());
+        expect(readRide(world, ride).pathSource!.path()).toEqual(compare.pathSource!.path());
     } finally { world.dispose(); }
 });
 
@@ -167,9 +178,9 @@ test("uncovered prescriptions cannot mount or replace an editor ride", () => {
         transport.scrub(0);
         const lanes = transport.snapshot()!.lanes;
         expect(lanes.map(row => row.length)).toEqual([1, 1, 1, 1]);
-        const before = readRide(world, scene.ride).ride;
+        const before = readRide(world, scene.ride).pathSource;
         expect(() => projectRideDocument(world, missing)).toThrow("unsupported lane combination");
-        expect(readRide(world, scene.ride).ride).toBe(before);
+        expect(readRide(world, scene.ride).pathSource).toBe(before);
         transport.scrub(0);
         expect(transport.snapshot()!.lanes).toBe(lanes);
     } finally { world.dispose(); }

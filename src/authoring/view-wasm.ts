@@ -1,4 +1,4 @@
-import { type Path, type PathHeader, readPath } from "../path/path";
+import { type Path, type PathHeader, readPath, type Vec3, type Quat } from "../path/path";
 import type { ReadObservation } from "../trajectory/observe";
 import type { Refusal } from "../trajectory/policies";
 import { type Trajectory, type TrajectoryHeader, readTrajectory } from "../trajectory/trajectory";
@@ -18,6 +18,9 @@ export interface SolvedRide {
      * Throws for an invalid offset or after disposal. A prepared reader owns
      * its samples and can still be used after disposal. */
     observe(offsetMeters?: number): ReadObservation;
+    /** Place at a solved tick; noseward, wheelbase and local xyz offset are in metres.
+     * No pose for a missing path or unsolved tick. Throws after disposal. */
+    placeCar(tick: number, noseward: number, wheelbase: number, offset: Vec3): { position: Vec3; rotation: Quat } | undefined;
     /** Release the WASM publication. Copied streams and prepared readers remain usable. */
     dispose(): void;
 }
@@ -39,6 +42,7 @@ interface ViewExports extends WebAssembly.Exports {
     view_solve(pointer: number, length: number): number;
     view_result_span(handle: number, stream: number): bigint;
     view_result_free(handle: number): void;
+    view_car_pose(handle: number, tick: number, noseward: number, wheelbase: number, x: number, y: number, z: number): number;
     view_observations(handle: number, offset: number, output: number): bigint;
 }
 
@@ -127,6 +131,14 @@ export function createSavedRideReader(module: WebAssembly.Module): (text: string
                     } finally {
                         wasm.view_input_free(ptr, observationBytes);
                     }
+                },
+                placeCar(tick, noseward, wheelbase, offset) {
+                    if (!owner.handle) throw new Error("saved-ride publication is disposed");
+                    if (!Number.isInteger(tick) || tick < 0 || tick > h.trajectory.endTick) return;
+                    const ptr = wasm.view_car_pose(owner.handle, tick, noseward, wheelbase, ...offset) >>> 0;
+                    if (!ptr) return;
+                    const pose = new Float64Array(wasm.memory.buffer, ptr, 7);
+                    return { position: [pose[0], pose[1], pose[2]], rotation: [pose[3], pose[4], pose[5], pose[6]] };
                 },
                 dispose() {
                     if (!owner.handle) return;

@@ -6,13 +6,12 @@ import { openGpuApp } from "@dylanebert/shallot/testing/gpu";
 import { TIMEOUT } from "@dylanebert/shallot/testing";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { EditorScene } from "./world";
-import { editorWorld, projectRideDocument } from "./testing/reference-scene";
-import { RIDE_INTENTS, RIDE_START, SEGMENTS } from "./trajectory/ride.fixture";
+import { editorWorld, projectRideDocument } from "./testing/saved-scene";
+import { RIDE_INTENTS, SEGMENTS } from "./trajectory/ride.fixture";
 import { openRide } from "./authoring/document";
 import { withHeldKey } from "./testing/legacy-ride";
 import { PathGeometry } from "./path/view";
 import { CAR_EDGE_WIDTH } from "./presentation";
-import { readRide } from "./ride";
 import { createTransport } from "./transport";
 
 import { sampledFixture } from "./testing/sampled-ride";
@@ -170,18 +169,17 @@ test("Dawn composes the package grid with the path and train wireframes across o
     world.remove(scene.grid, Grid);
 }, TIMEOUT.gpu);
 
-test("a new integrated generation updates the retained path without registering another asset", async () => {
+test("a translated publication updates the retained path without registering another asset", async () => {
     const { world } = app, scene = world.resource(EditorScene);
     showCars(false);
     world.remove(scene.grid, Grid);
     const view = world.resource(PathGeometry).get(scene.ride)!;
     if (!world.has(scene.path, Gizmo)) world.add(scene.path, Gizmo, { handle: pathHandle });
-    const before = await frame(), asset = view.asset, generation = view.generation;
-    const ride = readRide(world, scene.ride).ride!;
-    ride.setInitial({ ...RIDE_START, position: [2, 0, 0] });
-    ride.pass();
+    const before = await frame(), asset = view.asset, ride = view.ride;
+    const document = sampledFixture(RIDE_INTENTS);
+    projectRideDocument(world, { ...document, initial: { ...document.initial, position: [2, 0, 0] } });
     const after = await frame();
-    expect(view.generation).toBe(generation + 1);
+    expect(view.ride).not.toBe(ride);
     expect(view.asset).toBe(asset);
     expect(different(before, after)).toBeGreaterThan(50);
 }, TIMEOUT.gpu);

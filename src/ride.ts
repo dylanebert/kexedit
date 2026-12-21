@@ -42,7 +42,7 @@ export interface RideHeaderValue {
 export interface RideEntity {
     eid: number; header: RideHeaderValue; transport: TransportValue;
     ride?: ExecutionRide; pathSource?: PathSource; trajectory: Trajectory;
-    observe?: SolvedRide["observe"]; refusal?: Refusal; lanes: LaneSpan[][];
+    observe?: SolvedRide["observe"]; placeCar?: SolvedRide["placeCar"]; refusal?: Refusal; lanes: LaneSpan[][];
 }
 
 export const LaneDisplay = { create: (): { ranges: DisplayRanges } => ({ ranges: {} }) };
@@ -100,6 +100,7 @@ export function readRide(world: World, eid: number): RideEntity {
         transport: { playhead: t.playhead.get(eid), playing: t.playing.get(eid) !== 0,
             rate: t.rate.get(eid), loop: t.loop.get(eid) !== 0 },
         ride: record.ride, pathSource: record.pathSource, observe: record.publication?.observe,
+        placeCar: record.publication?.placeCar,
         trajectory: record.ride ? record.ride.trajectory() : record.trajectory,
         refusal: record.refusal, lanes: record.lanes,
     };

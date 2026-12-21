@@ -178,6 +178,7 @@ case "${1:-}" in
                 application)
                     static_checks
                     build_native
+                    build_view
                     bun test --path-ignore-patterns '**/*.gpu.test.ts' ;;
                 view-wasm)
                     build_view
