@@ -141,7 +141,7 @@ def poll_watch():
     if update is not None:
         watch_status, result = update
         overlay = Overlay(result) if result is not None else None
-        sync_pending = True
+        sync_pending = watch_status != 'Updating'
         if frame_target and overlay and overlay.bounds:
             frame_first(bpy.context, frame_target, overlay.bounds)
             frame_target = None
@@ -233,7 +233,7 @@ def redo_post(_):
 
 
 def draw():
-    if overlay and anchor and not anchor.changed():
+    if overlay:
         overlay.draw()
 
 
@@ -250,7 +250,7 @@ class KEXEDIT_OT_open(bpy.types.Operator, ImportHelper):
 
     def execute(self, context):
         global anchor, watch, watch_status, frame_target
-        path = Path(bpy.path.abspath(self.filepath)).resolve()
+        path = Path(bpy.path.abspath(self.filepath)).absolute()
         reset(None)
         frame_target = getattr(self, 'target', viewport_target(context))
         anchor = Anchor(path, context.scene)

@@ -11,7 +11,7 @@ trap 'rm -rf "$stage"' EXIT
 target=${CARGO_TARGET_DIR:-../src/authoring/rust/target}
 cargo rustc --locked --release --manifest-path ../src/authoring/rust/Cargo.toml \
     --target-dir "$target" --features ffi --lib --crate-type cdylib
-cargo build --locked --release --manifest-path ../src/authoring/rust/Cargo.toml --target-dir "$target" --bin kexedit
+cargo build --locked --release --manifest-path ../src/authoring/rust/Cargo.toml --target-dir "$target" --features cli --bin kexedit
 zip -j "$stage/kexedit_path.zip" extension/__init__.py extension/live.py extension/worker.py extension/pose.py extension/anchor.py \
     extension/blender_manifest.toml native.py "$target/release/libkexedit_authoring.so" "$target/release/kexedit"
 mv "$stage/kexedit_path.zip" "$output"

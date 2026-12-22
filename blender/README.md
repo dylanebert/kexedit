@@ -8,7 +8,9 @@ To recenter the path, clear any object or cursor lock under **View → View Lock
 
 Leave **Show Overlays** on. Each Blender unit represents one meter: +Y forward, +Z up. The cream line follows the heartline. Zoom in to inspect the train’s frame: red ticks point right and green ticks point up.
 
-The panel reports where the solve ended. A stalled or unsatisfiable ride shows only its solved prefix. Save changes to the same file to refresh the overlay. **Clear** stops following the file and removes the overlay from all viewports. No scene objects are created and the path isn't saved in the blend file.
+In Object Mode, select the Plain Axes anchor in the viewport or Outliner. For an editable v5 ride, use **G** to move the starting frame, **R** to rotate it, or **R**, **R** for trackball rotation. Confirm to save and re-solve with gravity unchanged; **Esc** cancels without saving. Blender Undo restores the pose if a later edit hasn't changed it. The heartline and ticks are an overlay, not selectable geometry. Other ride versions are read-only.
+
+The panel reports where the solve ended. A stalled or unsatisfiable ride shows only its solved prefix. External saves refresh the anchor and overlay. **Clear** stops following the file and removes both. The overlay isn't stored in the blend file.
 
 ## Build and check from the repository root
 
@@ -18,11 +20,12 @@ With Cargo, Python 3, `zip`, `unzip` and Blender 5.3 installed, run:
 dir=$(mktemp -d)
 sh blender/build.sh "$dir/kexedit_path.zip"
 unzip -q "$dir/kexedit_path.zip" -d "$dir/kexedit_path"
+python3 blender/check.py --pose "$dir/kexedit_path"
 python3 blender/check.py "$dir/kexedit_path"
 BLENDER_USER_RESOURCES="$dir/user" blender -b --factory-startup --python-exit-code 1 -P blender/check.py -- "$dir/kexedit_path.zip"
 ```
 
-Background Blender checks file updates, operators and worker shutdown, not drawing. To check the viewport, keep `dir` from the build above and use an isolated display. The check installs the zip and writes `ride.kex` and screenshots into a fresh directory.
+Background Blender checks file updates, operators and worker shutdown, not drawing. To check the viewport, keep `dir` from the build above and use an isolated display. The check installs the zip and writes a disposable First Drop ride and screenshots into a fresh directory.
 
 ```sh
 (

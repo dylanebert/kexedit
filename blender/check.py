@@ -3,11 +3,13 @@ import fcntl
 import json
 import os
 import struct
+import subprocess
 import sys
 import termios
 from array import array
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from fnmatch import fnmatchcase
+from math import isclose
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
@@ -160,6 +162,83 @@ def peak_rss(pid):
                 if line.startswith('VmHWM:'))
 
 
+@contextmanager
+def hosted(path, cli):
+    target = path.with_suffix('.sock')
+    with subprocess.Popen([cli, 'host', path, '--target', target], stderr=subprocess.PIPE) as owner:
+        try:
+            wait_for(lambda: (path.with_name(path.name + '.kexedit-lock') / 'host-target').is_file(),
+                     'Disposable host did not publish its target')
+            yield target
+        finally:
+            if owner.poll() is None:
+                try:
+                    subprocess.run([cli, 'stop', '--target', target], timeout=2, check=True)
+                    assert owner.wait(timeout=2) == 0, owner.stderr.read()
+                finally:
+                    if owner.poll() is None:
+                        owner.kill()
+
+
+def focused(pkg):
+    sys.path.insert(0, str(pkg))
+    from pose import CLI, apply, from_blender, pose_ops, to_blender
+
+    # +90° about KexEdit +Y becomes +90° about Blender +Z.
+    h = .5 ** .5
+    authored = ((1.00000000001, 2, 3), (0, h, 0, h))
+    assert to_blender(authored) == ((1.00000000001, -3, 2), (h, 0, 0, h))
+    baseline = ((1, -3, 2), (h, 0, 0, h))
+    assert from_blender(((4, -3, 2), (-h, 0, 0, -h)), baseline, authored) == ((4, 2, 3), authored[1])
+    position, rotation = from_blender((baseline[0], (2, 2, 0, 0)), baseline, authored)
+    assert position == authored[0] and all(isclose(a, b) for a, b in zip(rotation, (h, 0, 0, h)))
+
+    start = ((0, 0, 0), (0, 0, 0, 1))
+    moved = ((4, 2, 3), (h, 0, 0, h))
+    later = ((4, 2, 3), (0, 0, 0, 1))
+    for owner in (False, True):
+        with saved_ride() as path, (hosted(path, CLI) if owner else nullcontext()) as target:
+            def submit(old, new):
+                return apply(path, pose_ops(old, new), expected_path=str(path))
+
+            def saved_pose():
+                initial = json.loads(path.read_bytes())['initial']
+                return tuple(initial['position']), tuple(initial['rotation'])
+
+            inverse = submit(start, moved)
+            assert saved_pose() == moved
+            external = ['--target', target] if target else [path]
+            subprocess.run([CLI, 'apply', *external,
+                            '[{"p":["initialLanes","yaw","value"],"od":0,"oi":0.25}]'],
+                           stdout=subprocess.DEVNULL, check=True)
+            apply(path, inverse, expected_path=str(path))
+            assert saved_pose() == start
+            assert json.loads(path.read_bytes())['initialLanes']['yaw']['value'] == .25
+            submit(start, moved)
+            submit(moved, later)
+            current = path.read_bytes()
+            try:
+                submit(moved, start)
+            except ValueError as error:
+                assert 'initial.rotation' in str(error), error
+            else:
+                raise AssertionError('Stale pose wrote over an intervening rotation')
+            assert path.read_bytes() == current
+
+    with saved_ride() as selected, saved_ride() as other, hosted(other, CLI) as target:
+        # A stale discovery record cannot mutate a different ride with the same pose.
+        lock = selected.with_name(selected.name + '.kexedit-lock')
+        lock.mkdir()
+        (lock / 'host-target').write_bytes(os.fsencode(target))
+        try:
+            apply(selected, pose_ops(start, moved), expected_path=str(selected))
+        except ValueError as error:
+            assert 'different ride' in str(error), error
+        else:
+            raise AssertionError('Host accepted an edit addressed to another ride')
+        assert selected.read_bytes() == other.read_bytes() == before
+
+
 def plain(pkg):
     sys.path.insert(0, str(pkg))
     from live import Watch, WORKER, reap_workers
@@ -192,7 +271,8 @@ def plain(pkg):
                     straight_geometry(arrives(watch, 'Live', 'complete at tick 100')[2])
 
     with saved_ride() as path, following(path) as watch:
-        _, _, lines, box = arrives(watch, 'Live', 'complete at tick 650')
+        _, _, lines, box, frame = arrives(watch, 'Live', 'complete at tick 650')
+        assert frame == [True, [[0, 0, 0], [0, 0, 0, 1]], str(path)]
         axes = list(zip(*(p for rgb in lines for p in points(lines, rgb))))
         assert box == [list(map(min, axes)), list(map(max, axes))], 'Bounds omit drawn vertices'
         assert points(lines, CHORD)[0] == (0, 0, 0)
@@ -325,7 +405,7 @@ def plain(pkg):
                 worker_rss = peak_rss(retired.pid)
                 parent_rss = peak_rss(os.getpid())
                 start = monotonic()
-                _, _, lines, _ = arrives(watch, 'Live', 'complete at tick 100000')
+                _, _, lines, _, _ = arrives(watch, 'Live', 'complete at tick 100000')
                 size = sum(map(len, lines.values()))
                 assert size > capacity and set(lines) == {CHORD, RIGHT, UP}
                 print(f'Large result: {size:,} bytes over {capacity:,}-byte pipe in {monotonic()-start:.2f}s; '
@@ -436,6 +516,27 @@ def blender(archive):
         assert camera.matrix_world == camera_matrix and camera.data.lens == camera_lens
         assert scene_snapshot() == original, 'Opening, following or clearing the overlay changed the scene'
 
+    cli = importlib.import_module(module + '.pose').cli_executable()
+    with saved_ride() as path, hosted(path, cli) as target:
+        open_watch(path)
+        status('Live')
+        obj = addon.anchor.object()
+        assert obj.type == 'EMPTY' and obj.empty_display_type == 'PLAIN_AXES' and all(obj.lock_scale)
+        assert len(bpy.data.objects) == len(original[0]) + 1 and list(bpy.data.meshes) == original[1]
+        obj.location = (1, 2, 3)
+        obj.rotation_quaternion = (.5, .5, .5, .5)
+        addon.poll_watch()
+        status('Live')
+        initial = json.loads(path.read_bytes())['initial']
+        assert initial['position'] == [1, 3, -2] and initial['rotation'] == [.5, .5, -.5, .5]
+        assert points(addon.overlay.lines, CHORD)[0] == (1, 2, 3)
+        subprocess.run([cli, 'undo', '--target', target], stdout=subprocess.DEVNULL, check=True)
+        status('Updating')
+        status('Live')
+        assert tuple(obj.location) == (0, 0, 0) and tuple(obj.rotation_quaternion) == (1, 0, 0, 0)
+        assert json.loads(path.read_bytes()) == json.loads(before), 'Follow echoed the hosted undo'
+        assert bpy.ops.kexedit.clear_path() == {'FINISHED'} and scene_snapshot() == original
+
     def teardown(mode, end):
         with saved_ride() as path, slow_ui_stat(path):
             gate = path.with_suffix('.gate')
@@ -499,6 +600,11 @@ if 'bpy' in sys.modules:
     archive = Path(sys.argv[-1]).resolve()
     blender(archive.with_suffix('.zip') if archive.is_dir() else archive)
 else:
-    plain(Path(sys.argv[-1]).resolve())
+    package = Path(sys.argv[-1]).resolve()
+    if '--pose' in sys.argv:
+        focused(package)
+        print('Pose conversion and conditional edit checks passed')
+        raise SystemExit(0)
+    plain(package)
 assert ride.read_bytes() == before and straight.read_bytes() == straight_bytes
 print('Saved ride file-follow checks passed')

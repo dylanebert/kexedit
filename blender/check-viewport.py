@@ -22,7 +22,7 @@ bpy.context.preferences.view.show_splash = False
 archive, cli, evidence = map(lambda p: Path(p).resolve(), sys.argv[-3:])
 source = Path(__file__).resolve().parents[1] / 'src/authoring/first-drop.kex'
 original = source.read_bytes()
-ride = evidence / 'ride.kex'
+ride = evidence / 'first-drop.kex'
 ride.write_bytes(original)
 
 
@@ -105,6 +105,95 @@ def scenario():
                                              max(p.x for p in projected), max(p.y for p in projected)]
     state['01-open']['region_size'] = [region.width, region.height]
 
+    anchor = addon.anchor.object()
+    assert anchor.name == 'First Drop — Anchor' and anchor.type == 'EMPTY'
+    assert anchor.empty_display_type == 'PLAIN_AXES' and anchor.mode == 'OBJECT'
+    assert {obj.name for obj in bpy.context.scene.objects} == {'Camera', 'Cube', 'Light', anchor.name}
+    cube = bpy.data.objects['Cube']
+    cube.hide_set(True)
+    for obj in bpy.context.selected_objects:
+        obj.select_set(False)
+    # Pick the Empty through the viewport's native selection pass.
+    projected_anchor = location_3d_to_region_2d(region, view, Vector((.55, 0, 0)))
+    ax, ay = round(region.x + projected_anchor.x), round(region.y + projected_anchor.y)
+
+    def event(kind, x=ax, y=ay, **modifiers):
+        window.event_simulate(type=kind, value='NOTHING' if kind == 'MOUSEMOVE' else 'PRESS',
+                              x=x, y=y, **modifiers)
+        if kind != 'MOUSEMOVE':
+            window.event_simulate(type=kind, value='RELEASE', x=x, y=y, **modifiers)
+
+    def file_pose():
+        initial = json.loads(ride.read_bytes())['initial']
+        return initial['position'], initial['rotation']
+
+    def native_active():
+        return any(op.bl_idname.startswith('TRANSFORM_OT_') for op in window.modal_operators)
+
+    event('MOUSEMOVE')
+    event('LEFTMOUSE')
+    yield lambda: bpy.context.view_layer.objects.active == addon.anchor.object() and addon.anchor.object().select_get()
+
+    # Move the Empty while the file is still unchanged, then cancel.
+    original_revision = ride.stat()
+    event('G')
+    yield native_active
+    event('MOUSEMOVE', ax + 85, ay + 35)
+    yield lambda: addon.anchor.object().location.length > .1
+    assert ride.stat() == original_revision and addon.overlay.lines == first
+    event('ESC')
+    yield lambda: not native_active() and not addon.anchor.object().location.length
+    yield lambda: True
+    assert ride.stat() == original_revision, 'Cancelled grab wrote the file'
+
+    # Confirm one native grab and follow the newly integrated world-space line.
+    event('G')
+    yield native_active
+    event('MOUSEMOVE', ax + 70, ay + 50)
+    yield lambda: addon.anchor.object().location.length > .1
+    x, y, z = addon.anchor.object().location
+    grab_position = [x, z, -y]
+    event('RET', ax + 70, ay + 50)
+    yield lambda: live() and file_pose()[0] == grab_position
+    assert struct.unpack_from('=3f', addon.overlay.lines[0xebdbb2]) == (x, y, z)
+
+    # Trackball rotation uses both unconstrained screen axes.
+    original_rotation = file_pose()[1]
+    event('R')
+    yield native_active
+    event('R')
+    event('MOUSEMOVE', ax + 65, ay + 110)
+    yield lambda: abs(addon.anchor.object().rotation_quaternion.angle) > .05
+    event('RET', ax + 65, ay + 110)
+    yield lambda: live() and file_pose()[1] != original_rotation
+    assert sum(abs(x) > .01 for x in file_pose()[1][:3]) >= 2, file_pose()
+    assert addon.overlay.lines != first
+    yield from capture('anchor-rotated')
+
+    event('Z', ctrl=True)
+    yield lambda: live() and file_pose() == (grab_position, original_rotation)
+    event('Z', ctrl=True)
+    yield lambda: live() and file_pose() == ([0, 0, 0], original_rotation)
+    assert addon.overlay.lines == first
+    bpy.data.objects['Cube'].hide_set(False)
+    other.type = 'OUTLINER'
+    yield lambda: True
+    outliner_region = next(r for r in other.regions if r.type == 'WINDOW')
+    with bpy.context.temp_override(window=window, area=other, region=outliner_region):
+        assert bpy.ops.outliner.show_active() == {'FINISHED'}
+    yield from capture('anchor-outliner')
+    # Factory-startup View Layer tree: Scene Collection, Collection, the
+    # three startup objects, then the unparented Empty at the scene root.
+    anchor = addon.anchor.object()
+    anchor.select_set(False)
+    scale = bpy.context.preferences.system.ui_scale
+    out_x = outliner_region.x + round(105 * scale)
+    out_y = outliner_region.y + outliner_region.height - round(110 * scale)
+    event('MOUSEMOVE', out_x, out_y)
+    event('LEFTMOUSE', out_x, out_y)
+    yield lambda: bpy.context.view_layer.objects.active == anchor and anchor.select_get()
+    other.type = 'VIEW_3D'
+
     view.view_location.x += .5
     view.view_distance *= 1.07
     user_pose = pose()
@@ -124,6 +213,24 @@ def scenario():
     yield lambda: live() and addon.overlay.lines == first
     assert pose() == user_pose
     yield from capture('03-undo')
+
+    # An external pose edit supersedes native history; Ctrl-Z must not echo
+    # an old Blender snapshot back over the file.
+    event('MOUSEMOVE')
+    event('G')
+    yield native_active
+    event('MOUSEMOVE', ax + 50, ay + 65)
+    yield lambda: addon.anchor.object().location.length > .1
+    event('RET', ax + 50, ay + 65)
+    yield lambda: live() and file_pose()[0] != [0, 0, 0]
+    subprocess.run([cli, 'apply', ride, json.dumps([dict(p=['initial', 'position'],
+                   od=file_pose()[0], oi=[4, 5, 6])])], stdout=subprocess.DEVNULL, check=True)
+    external = ride.stat()
+    yield lambda: live() and tuple(addon.anchor.object().location) == (4, -6, 5)
+    followed = addon.watch
+    event('Z', ctrl=True)
+    yield lambda: live() and addon.watch is not followed
+    assert tuple(addon.anchor.object().location) == (4, -6, 5) and ride.stat() == external
 
     replace(b'{"kex":2}')
     yield lambda: addon.watch_status.startswith('ride document kex:') and addon.overlay is None
@@ -195,14 +302,21 @@ def scenario():
         assert bpy.ops.kexedit.open_path(filepath=str(ride)) == {'FINISHED'}
     slices = set()
     samples = [monotonic()]
+    draw_overlay = addon.Overlay.draw
+
+    def record_draw(overlay):
+        draw_overlay(overlay)
+        slices.add(len(overlay.batches))
 
     def large_ready():
         samples.append(monotonic())
-        if addon.overlay:
-            slices.add(len(addon.overlay.batches))
         return live()
 
-    yield large_ready
+    addon.Overlay.draw = record_draw
+    try:
+        yield large_ready
+    finally:
+        addon.Overlay.draw = draw_overlay
     assert addon.overlay.status == 'complete at tick 100000'
     assert any(0 < count < len(addon.overlay.batches) for count in slices), 'No intermediate upload observed'
     yield from capture('09-large')
@@ -224,7 +338,7 @@ def tick():
         if ready():
             ready = next(steps)
             deadline = monotonic() + 20
-        assert monotonic() < deadline, 'Viewport interaction timed out'
+        assert monotonic() < deadline, f'Viewport interaction timed out at line {steps.gi_frame.f_lineno}'
         return .02
     except StopIteration:
         (evidence / 'passed').touch()

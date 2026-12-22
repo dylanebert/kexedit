@@ -58,7 +58,8 @@ def send(kind, status=None, lines=None, box=None, frame=None):
 def candidate(reader, path, observed):
     try:
         document = read_document(path, observed)
-        if document is None:
+        resolved = path.resolve(strict=True)
+        if document is None or observe(resolved) != observed:
             return False
         result = reader.read(document, packed=True)
     except (OSError, ValueError) as error:
@@ -68,7 +69,8 @@ def candidate(reader, path, observed):
         lines = result['lines']
         saved = json.loads(document)
         initial = saved.get('initial')
-        frame = (saved['version'] == 5, (initial['position'], initial['rotation'])) if initial else (False, None)
+        pose = (initial['position'], initial['rotation']) if initial else None
+        frame = (saved['version'] == 5, pose, str(resolved))
         send('candidate', status, {rgb: memoryview(points).cast('B') for rgb, points in lines.items()}, bounds(lines), frame)
     return True
 

@@ -4,6 +4,7 @@ from math import hypot
 import os
 from pathlib import Path
 import socket
+import stat
 import subprocess
 
 
@@ -43,8 +44,18 @@ def pose_ops(before, after):
             for field, old, new in zip(FIELDS, before, after)]
 
 
-def apply(path, ops):
+def cli_executable():
+    # Blender's ZIP installer does not preserve the executable bit.
+    mode = CLI.stat().st_mode
+    if not mode & stat.S_IXUSR:
+        CLI.chmod(mode | stat.S_IXUSR)
+    return CLI
+
+
+def apply(path, ops, *, expected_path):
     path = path.resolve(strict=True)
+    if str(path) != expected_path:
+        raise ValueError('The selected ride now points to a different file.')
     lock = path.with_name(path.name + '.kexedit-lock')
     try:
         lock.stat()
@@ -52,7 +63,7 @@ def apply(path, ops):
         # The CLI acquires its own lock; a host that starts in this gap wins or
         # loses that race normally. Never retry an ambiguous mutation.
         try:
-            process = subprocess.run([CLI, 'apply', path, json.dumps(ops)],
+            process = subprocess.run([cli_executable(), 'apply', path, json.dumps(ops)],
                                      capture_output=True, text=True, timeout=2)
         except subprocess.TimeoutExpired as error:
             raise ValueError('Edit outcome unknown; following the saved ride.') from error

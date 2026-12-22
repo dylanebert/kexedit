@@ -2,13 +2,11 @@
 from uuid import uuid4
 
 import bpy
-from mathutils import Vector
 
 from .pose import apply, from_blender, pose_ops, same_pose, to_blender
 
 
 TAG = 'kexedit_anchor_session'
-CHORD = 0xebdbb2
 
 
 def transform_active():
@@ -21,10 +19,7 @@ def object_pose(obj):
 
 
 def remove_proxy(obj):
-    mesh = obj.data
     bpy.data.objects.remove(obj, do_unlink=True)
-    if mesh.users == 0:
-        bpy.data.meshes.remove(mesh)
 
 
 class Anchor:
@@ -33,7 +28,7 @@ class Anchor:
         self.scene = scene.name
         self.token = uuid4().hex
         self.name = None
-        self.authored = self.baseline = None
+        self.authored = self.baseline = self.edit_path = None
         self.editable = False
         self.done, self.undone = [], []
         self.error = None
@@ -58,17 +53,23 @@ class Anchor:
             if obj:
                 obj.hide_viewport = True
             return
-        editable, pose = overlay.frame
+        editable, pose, edit_path = overlay.frame
+        if self.edit_path != edit_path:
+            self.done.clear()
+            self.undone.clear()
+            self.edit_path = edit_path
         if pose is None:
             return
         scene = bpy.data.scenes.get(self.scene)
         if scene is None:
             return
-        if obj is None:
-            mesh = bpy.data.meshes.new('KexEdit Path')
-            obj = bpy.data.objects.new(self.path.name, mesh)
+        created = obj is None
+        if created:
+            title = self.path.name.removesuffix('.ride.json').removesuffix('.kex').replace('-', ' ').title()
+            obj = bpy.data.objects.new(f'{title} — Anchor', None)
             obj[TAG] = self.token
-            obj.display_type = 'WIRE'
+            obj.empty_display_type = 'PLAIN_AXES'
+            obj.show_in_front = True
             obj.hide_render = True
             obj.rotation_mode = 'QUATERNION'
             obj.lock_scale = (True,) * 3
@@ -76,28 +77,19 @@ class Anchor:
             self.name = obj.name
         obj.hide_viewport = False
         self.editable = editable
-        self.authored = tuple(map(tuple, pose))
+        authored = tuple(map(tuple, pose))
+        if self.authored != authored:
+            # A different external pose supersedes the Blender pose history.
+            self.done.clear()
+            self.undone.clear()
+        self.authored = authored
         obj.lock_location = obj.lock_rotation = (not editable,) * 3
         obj.lock_rotation_w = not editable
         obj.lock_rotations_4d = not editable
         obj.location, obj.rotation_quaternion = to_blender(self.authored)
         self.baseline = object_pose(obj)
-        chords = overlay.lines.get(CHORD)
-        points = []
-        if chords:
-            path = chords.cast('f')
-            count = len(path) // 6
-            # Bound main-thread construction for long rides. Full resolution is
-            # still drawn by the overlay; this wire is a picking/drag preview.
-            offsets = range(0, count, (count + 4095) // 4096)
-            origin = obj.location.copy()
-            inverse = obj.rotation_quaternion.inverted()
-            points = [inverse @ (Vector(path[i*6:i*6 + 3]) - origin) for i in offsets]
-            points.append(inverse @ (Vector(path[-3:]) - origin))
-        mesh = obj.data
-        mesh.clear_geometry()
-        mesh.from_pydata(points, [(i-1, i) for i in range(1, len(points))], [])
-        mesh.update()
+        if created and not bpy.app.background and bpy.ops.ed.undo_push.poll():
+            bpy.ops.ed.undo_push(message='Open KexEdit Anchor')
 
     def changed(self):
         obj = self.object()
@@ -129,7 +121,7 @@ class Anchor:
         return True  # Refresh from disk on success and on refusal.
 
     def write(self, before, after):
-        apply(self.path, pose_ops(before, after))
+        apply(self.path, pose_ops(before, after), expected_path=self.edit_path)
         self.authored = after
         self.error = None
 

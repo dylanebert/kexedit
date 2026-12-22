@@ -222,13 +222,17 @@ impl Session {
         if self.writer.file != std::path::Path::new(path) {
             return Err("host owns a different ride".into());
         }
-        self.writer.ensure_current().map_err(|err| err.to_string())?;
+        self.writer
+            .ensure_current()
+            .map_err(|err| err.to_string())?;
         self.edit(Edit::Apply, Some(Ops::Inline(ops)))
     }
 
     #[cfg(unix)]
     pub fn close(mut self) -> Result<(), String> {
-        self.writer.unpublish_host().map_err(|err| err.to_string())?;
+        self.writer
+            .unpublish_host()
+            .map_err(|err| err.to_string())?;
         self.writer._lock.remove().map_err(|err| {
             format!(
                 "{}: cannot release ride lock: {err}",
