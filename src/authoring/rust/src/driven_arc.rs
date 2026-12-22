@@ -92,7 +92,7 @@ pub fn bake_driven_yaw_smoothstep(
         |incoming, next, tick| {
             let travel = next.distance;
             let from = station.travel / length_m;
-            let (covered, done) = station.cover(travel, length_m);
+            let (covered, done) = station.cover(travel, 0.0, length_m);
             if done && next.speed == 0.0 {
                 // The crossing tick can still travel, but there is no
                 // incoming speed for the following held force to resolve.
@@ -162,7 +162,7 @@ pub(crate) fn bake_driven_level_pitch(
         rate,
         constants,
         |incoming, next, tick| {
-            let (covered, done) = station.cover(next.distance, length_m);
+            let (covered, done) = station.cover(next.distance, 0.0, length_m);
             if done && next.speed == 0.0 {
                 return Err(DrivenArcError::NonForward { tick });
             }
@@ -239,7 +239,7 @@ pub(crate) fn bake_driven_rate_arc(
         constants,
         |_, next, tick| {
             let from = station.travel;
-            let (in_scope, done) = station.cover(next.distance, extent);
+            let (in_scope, done) = station.cover(next.distance, offset, extent);
             if done && next.speed == 0.0 {
                 return Err(DrivenArcError::NonForward { tick });
             }
@@ -303,18 +303,27 @@ struct Station {
 }
 
 impl Station {
-    fn cover(&mut self, travel: f64, length: f64) -> (f64, bool) {
+    fn cover(&mut self, travel: f64, offset: f64, length: f64) -> (f64, bool) {
         let remaining = length - self.travel;
         // Compensated addition avoids an extra tick at an aligned endpoint.
         let corrected = travel - self.correction;
         let end = self.travel + corrected;
         self.correction = (end - self.travel) - corrected;
-        self.travel = end;
-        let done = end >= length;
+        // Even a compensated sum of rounded steps can land one ULP short.
+        // Count that as arrival only after entering the arc.
+        self.travel = if end > offset && end.next_up() == length {
+            length
+        } else {
+            end
+        };
+        let done = self.travel >= length;
         (if done { remaining.min(travel) } else { travel }, done)
     }
 
     fn finish(&self, length: f64) -> Result<(), DrivenArcError> {
+        if !self.travel.is_finite() {
+            return Err(DrivenArcError::InvalidInput);
+        }
         if self.travel < length {
             return Err(DrivenArcError::InsufficientScope {
                 remaining_m: length - self.travel,
