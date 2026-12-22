@@ -485,12 +485,7 @@ canvas {
 
 .timeline-span[data-kind="free"] {
     inset-block: var(--span-inset);
-    display: grid;
-    place-items: center;
-    overflow: hidden;
     border-block-start: 1px dashed #928374;
-    color: #bdae93;
-    font-size: 11px;
     pointer-events: none;
 }
 

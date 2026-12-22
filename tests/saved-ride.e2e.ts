@@ -68,7 +68,7 @@ test("first-drop lane spans meet at the authored tick and selection follows the 
     const painted = await samplePixels(page, holdSamples.flatMap(({ x, y }) => [-1, 0, 1].map(dy => ({ x, y: y + dy }))));
     for (const [i, { rgb }] of holdSamples.entries()) expect(painted.slice(3 * i, 3 * i + 3)).toContainEqual(rgb);
     const free = surface.locator('[data-lane="3"] [data-kind="free"]');
-    await expect(free).toHaveText("Free");
+    await expect(free).toHaveText("");
     await expect(free).toHaveAttribute("data-end", "650");
     await expect(surface.locator('[data-lane="3"] [data-quantity="speedMps"]')).toHaveCount(0);
     const bounds = (await surface.boundingBox())!;
@@ -310,7 +310,7 @@ test("open saved v4 on the ordinary page and reopen a replacement at the same fi
             await expect(spans(lane)).toHaveAttribute("data-kind", "sampled");
             await expect(spans(lane).locator("polyline")).toHaveAttribute("points", /74\.5,/);
         }
-        await expect(spans(3)).toHaveText("Free");
+        await expect(spans(3)).toHaveText("");
         const openWithLimit = async (limits: number[]) => {
             const driven = { ...sampledRide, lanes: { ...sampledRide.lanes, speed: [{ ...rate,
                 quantity: "speedMps", accelerationLimit: limits, values: rate.values.map(() => 10),
