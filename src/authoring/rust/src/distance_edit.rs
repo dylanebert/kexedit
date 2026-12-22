@@ -140,7 +140,10 @@ fn bake_scoped(
     };
     let (mut bake, crossing) = match profile {
         Profile::Yaw(end_curvature) => {
-            if x != 0.0 || z != 0.0 || (y.hypot(w) - 1.0).abs() > 1e-12 {
+            // For a unit quaternion the chord between local and world up is
+            // independent of yaw. A preceding level-pitch bake can leave roundoff.
+            let tilt = 2.0 * x.hypot(z);
+            if !(tilt <= 1e-12 && (y.hypot(w) - 1.0).abs() <= 1e-12) {
                 return Err("requires a level, unbanked frame at the scope start".into());
             }
             for (tick, intent) in (start..end).zip(&intents[start..end]) {
