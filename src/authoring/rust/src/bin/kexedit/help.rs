@@ -5,7 +5,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          distance-preview  Plan a distance-constrained force edit
+          distance-preview  Plan a distance-constrained motion edit
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -42,8 +42,8 @@ Example: kexedit sample drop.kex 324
     ),
     (
         "distance-preview",
-        "Usage: kexedit distance-preview <ride> <start> <end> <meters> <rad/m>|--level-pitch
-       kexedit distance-preview --target <socket> <start> <end> <meters> <rad/m>|--level-pitch
+        "Usage: kexedit distance-preview <ride> <start> <end> <meters> <profile>
+       kexedit distance-preview --target <socket> <start> <end> <meters> <profile>
 
 Distance is heartline travel. Select whole transitions of the edited lane
 within [start, end) in 100 Hz ticks. Requires a driven v5 ride and zero roll
@@ -58,6 +58,13 @@ Start upright and unbanked with normalG equal to the cosine of the pitch
 angle. Keep lateralG zero throughout the scope. After the arc, normalG holds
 at 1. If the arc ends within a tick, one rate spreads the remaining turn
 over that tick, preserving the exit angle but approximating position and load.
+
+--rate <pitch|yaw> <offset-m> <rad/m> previews constant body curvature over
+an interval. Measure the offset in heartline meters from the scope start.
+Use driven v5 pitch, yaw and roll rate lanes, with zero incoming rate on the
+edited lane and zero rate on the other lanes throughout the scope. The edited
+rate is zero before and after the arc. Each crossing tick preserves the angle
+of the covered arc, not the exact within-tick position or load.
 
 Example: kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
          kexedit apply turn.kex --plan-file plan.json > inverse.json

@@ -1,6 +1,8 @@
 use crate::{
     DrivenArcError, Energy, Lane, LaneDocument, bake_driven_yaw_smoothstep,
-    driven_arc::bake_driven_level_pitch, read_shaped_prescriptions, ride::source,
+    driven_arc::{bake_driven_level_pitch, bake_driven_rate_arc},
+    read_shaped_prescriptions,
+    ride::source,
 };
 use kexedit_trajectory_kernel::{motion, policy, publication::Verdict};
 use std::ops::Range;
@@ -28,10 +30,37 @@ pub fn bake_scoped_level_pitch(
     bake_scoped(document, scope, length_m, Profile::LevelPitch)
 }
 
+/// Replace one driven rate lane with a zero–arc–zero interval. Offset and
+/// length are measured along the heartline from the start of the tick scope.
+pub fn bake_scoped_rate_arc(
+    document: LaneDocument,
+    scope: Range<usize>,
+    lane: Lane,
+    offset_m: f64,
+    length_m: f64,
+    curvature: f64,
+) -> Result<(LaneDocument, usize), String> {
+    bake_scoped(
+        document,
+        scope,
+        length_m,
+        Profile::RateArc {
+            lane,
+            offset_m,
+            curvature,
+        },
+    )
+}
+
 #[derive(Clone, Copy)]
 enum Profile {
     Yaw(f64),
     LevelPitch,
+    RateArc {
+        lane: Lane,
+        offset_m: f64,
+        curvature: f64,
+    },
 }
 
 fn bake_scoped(
@@ -43,6 +72,13 @@ fn bake_scoped(
     let (lane, name, quantity) = match profile {
         Profile::Yaw(_) => (Lane::Yaw, "yaw", "lateralG"),
         Profile::LevelPitch => (Lane::Pitch, "pitch", "normalG"),
+        Profile::RateArc {
+            lane: Lane::Pitch, ..
+        } => (Lane::Pitch, "pitch", "pitchRadPerSecond"),
+        Profile::RateArc {
+            lane: Lane::Yaw, ..
+        } => (Lane::Yaw, "yaw", "yawRadPerSecond"),
+        Profile::RateArc { .. } => return Err("rate arc requires pitch or yaw".into()),
     };
     let Range { start, end } = scope;
     if start >= end || end as f64 > document.length {
@@ -51,12 +87,12 @@ fn bake_scoped(
     let Energy::Driven { target, accel } = document.energy else {
         return Err("requires driven energy".into());
     };
-    let mut incoming_force = document.initial_lanes[lane as usize]
+    let mut incoming_value = document.initial_lanes[lane as usize]
         .as_ref()
         .filter(|seed| seed.quantity == quantity)
         .ok_or_else(|| format!("requires a {quantity} {name} lane"))?
         .value;
-    let mut outgoing_force = incoming_force;
+    let mut outgoing_value = incoming_value;
     for span in document.transitions.iter().filter(|s| s.lane == lane) {
         let (a, b) = (span.start as usize, span.end as usize);
         if (a < start && start < b) || (a < end && end < b) {
@@ -65,14 +101,16 @@ fn bake_scoped(
             ));
         }
         if b <= start {
-            incoming_force = span.to;
+            incoming_value = span.to;
         }
         if b <= end {
-            outgoing_force = span.to;
+            outgoing_value = span.to;
         }
     }
-    if matches!(profile, Profile::Yaw(_)) && incoming_force != 0.0 {
-        return Err("requires zero incoming lateralG at the scope start".into());
+    if matches!(profile, Profile::Yaw(_) | Profile::RateArc { .. }) && incoming_value != 0.0 {
+        return Err(format!(
+            "requires zero incoming {quantity} at the scope start"
+        ));
     }
 
     let intents = read_shaped_prescriptions(&document)?
@@ -93,7 +131,11 @@ fn bake_scoped(
         .1;
     }
     let [x, y, z, w] = incoming.rotation;
-    let mut bake = match profile {
+    let with_crossing = |bake: Vec<crate::Transition>| {
+        let crossing = bake.len();
+        (bake, crossing)
+    };
+    let (mut bake, crossing) = match profile {
         Profile::Yaw(end_curvature) => {
             if x != 0.0 || z != 0.0 || (y.hypot(w) - 1.0).abs() > 1e-12 {
                 return Err("requires a level, unbanked frame at the scope start".into());
@@ -119,7 +161,7 @@ fn bake_scoped(
                 (target, accel),
                 end - start,
                 original.constants,
-            )
+            ).map(with_crossing)
         }
         Profile::LevelPitch => {
             let up = 1.0 - 2.0 * (x * x + z * z);
@@ -128,7 +170,7 @@ fn bake_scoped(
             if up <= 0.0 || across.abs() > 1e-12 {
                 return Err("requires an upright, unbanked frame at the scope start".into());
             }
-            if (incoming_force - up).abs() > 1e-12 {
+            if (incoming_value - up).abs() > 1e-12 {
                 return Err("requires straight-running normalG at the scope start".into());
             }
             for (tick, intent) in (start..end).zip(&intents[start..end]) {
@@ -149,16 +191,32 @@ fn bake_scoped(
                 length_m,
                 forward.atan2(up),
                 incoming,
-                incoming_force,
+                incoming_value,
                 (target, accel),
                 end - start,
                 original.constants,
-            )
+            ).map(with_crossing)
+        }
+        Profile::RateArc { offset_m, curvature, .. } => {
+            for (tick, intent) in (start..end).zip(&intents[start..end]) {
+                let policy::Shape::Rates(rates) = intent.shape else {
+                    return Err("requires pitch, yaw and roll rate lanes".into());
+                };
+                if rates.iter().enumerate().any(|(axis, value)| axis != lane as usize && *value != 0.0) {
+                    return Err(format!("step {tick}: requires zero rates on the other lanes within scope"));
+                }
+            }
+            bake_driven_rate_arc((lane, quantity), (offset_m, length_m, curvature), incoming.speed,
+                (target, accel), end - start, original.constants)
         }
     }
     .map_err(|error| match error {
         DrivenArcError::InvalidInput => {
-            "expected a positive finite distance and finite curvature".into()
+            if matches!(profile, Profile::RateArc { .. }) {
+                "expected a finite distance interval with nonnegative offset, positive length and finite curvature".into()
+            } else {
+                "expected a positive finite distance and finite curvature".into()
+            }
         }
         DrivenArcError::InsufficientScope { remaining_m } => {
             format!("insufficient scope: {remaining_m} m remains at tick {end}")
@@ -175,13 +233,13 @@ fn bake_scoped(
         DrivenArcError::Motion(stop) => describe_stop(stop, start),
     })?;
     if end as f64 != document.length
-        && bake.last().unwrap().to.to_bits() != outgoing_force.to_bits()
+        && bake.last().map_or(0.0, |span| span.to).to_bits() != outgoing_value.to_bits()
     {
         return Err(format!(
             "bake would change unselected {name} after the scope"
         ));
     }
-    let crossing = start + bake.len();
+    let crossing = start + crossing;
     for span in &mut bake {
         span.start += start as f64;
         span.end += start as f64;

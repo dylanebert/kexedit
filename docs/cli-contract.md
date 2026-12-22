@@ -60,7 +60,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          distance-preview  Plan a distance-constrained force edit
+          distance-preview  Plan a distance-constrained motion edit
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -309,3 +309,20 @@ then holds 1 g. It refuses an incompatible unselected pitch prescription.
 When the arc ends inside a tick, the bake turns by only the angle covered on
 the arc. That tick uses one held rate, so its translation and load differ
 from an exact arc followed by a straight within the same tick. The 1 g hold lasts until the next pitch transition.
+
+For transport below the force policy's speed floor, use a driven v5 ride
+with the three body-rate lanes (`pitchRadPerSecond`, `yawRadPerSecond`,
+`rollRadPerSecond`). Do not mix force and rate lanes. For example, preview a
+2 m yaw arc starting 1.25 m after tick 0, within steps 0 through 199:
+
+```bash
+kexedit distance-preview transport.kex 0 200 2 --rate yaw 1.25 -0.15 > plan.json
+```
+
+Use `pitch` or `yaw`, a nonnegative heartline offset from the scope start,
+and signed body curvature in rad/m. The selected lane starts at zero, and
+the other two rates must stay zero within the scope. The bake writes timed
+rate transitions and holds; the edited rate is zero outside the arc within
+the scope. The preview reports `axis`, `offsetM`, and `curvatureRadPerM`.
+A seam inside a tick uses one held rate for the angle covered on the arc,
+not a split position or load. Preview again after changing speed.

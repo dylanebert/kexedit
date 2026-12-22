@@ -110,7 +110,7 @@ pub fn bake_driven_yaw_smoothstep(
             // and the force policy resolves yaw as -g * lateral / incoming speed.
             let lateral = -yaw * incoming.speed / constants.g;
             let hold = done.then(|| -end_curvature * next.speed * next.speed / constants.g);
-            let span = force_tick(Lane::Yaw, "lateralG", tick, from_force, lateral, hold)?;
+            let span = centered_tick(Lane::Yaw, "lateralG", tick, from_force, lateral, hold)?;
             // Enforce the ordinary force policy's domain without duplicating
             // its incoming-speed floor or other refusal thresholds.
             policy::advance(
@@ -174,7 +174,7 @@ pub(crate) fn bake_driven_level_pitch(
             let up = 1.0 - 2.0 * (x * x + z * z);
             let normal =
                 up + omega * (incoming.speed - constants.heart_to_com * omega) / constants.g;
-            let span = force_tick(
+            let span = centered_tick(
                 Lane::Pitch,
                 "normalG",
                 tick,
@@ -208,6 +208,76 @@ pub(crate) fn bake_driven_level_pitch(
     Ok(transitions)
 }
 
+/// Bake an arc bracketed by zero rate. Full-speed interior ticks with equal
+/// rates share an implicit hold; only changing samples need transitions.
+#[cfg(feature = "cli")]
+pub(crate) fn bake_driven_rate_arc(
+    lane: (Lane, &'static str),
+    interval: (f64, f64, f64),
+    incoming_speed: f64,
+    drive: (f64, f64),
+    scope_ticks: usize,
+    constants: Constants,
+) -> Result<(Vec<Transition>, usize), DrivenArcError> {
+    let (offset, length, curvature) = interval;
+    let extent = offset + length;
+    if !(offset >= 0.0 && extent > offset && extent.is_finite() && curvature.is_finite()) {
+        return Err(DrivenArcError::InvalidInput);
+    }
+    let (target, accel) = drive;
+    let rate = SAVED_RIDE_RATE;
+    let mut station = Station::default();
+    let mut samples = Vec::new();
+    let mut first = 0;
+    let mut crossing = 0;
+    probe_driven(
+        incoming_speed,
+        target,
+        accel,
+        scope_ticks,
+        rate,
+        constants,
+        |_, next, tick| {
+            let from = station.travel;
+            let (in_scope, done) = station.cover(next.distance, extent);
+            if done && next.speed == 0.0 {
+                return Err(DrivenArcError::NonForward { tick });
+            }
+            if station.travel > offset {
+                if samples.is_empty() {
+                    first = tick;
+                }
+                let lead = (offset - from).max(0.0);
+                let omega = curvature * ((in_scope - lead).max(0.0) * rate);
+                if !omega.is_finite() {
+                    return Err(DrivenArcError::NonFinite { tick });
+                }
+                samples.push(omega);
+                crossing = tick + 1;
+            }
+            Ok(done)
+        },
+    )?;
+    station.finish(extent)?;
+    let mut spans = Vec::new();
+    let mut from = 0.0;
+    for (i, &sample) in samples.iter().enumerate() {
+        let to = samples.get(i + 1).copied().unwrap_or(0.0);
+        if from != sample || sample != to {
+            spans.push(centered_tick(
+                lane.0,
+                lane.1,
+                first + i,
+                from,
+                sample,
+                Some(to),
+            )?);
+        }
+        from = to;
+    }
+    Ok((spans, crossing))
+}
+
 #[derive(Default)]
 struct Station {
     travel: f64,
@@ -236,7 +306,7 @@ impl Station {
     }
 }
 
-fn force_tick(
+fn centered_tick(
     lane: Lane,
     quantity: &'static str,
     tick: usize,

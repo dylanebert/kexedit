@@ -574,6 +574,89 @@ async function checkLevelPitch() {
     }
 }
 
+async function checkRateArc() {
+    const ride = "transport.kex", plan = "transport-plan.json", prefix = "transport-prefix.kex";
+    const start = 2, end = 14, length = 18, offset = 0.023, meters = 0.108, curvature = -0.5;
+    const fixture = {
+        kex: 1, version: 5, length,
+        initial: { position: [0, 0, 0], rotation: [0, 0, 0, 1], speed: 2 },
+        constants: { g: 9.81, heartToRail: -1.4, heartToCom: 0, mass: 1, friction: 0, drag: 0 },
+        initialLanes: { pitch: { quantity: "pitchRadPerSecond", value: 0 },
+            yaw: { quantity: "yawRadPerSecond", value: 0 }, roll: { quantity: "rollRadPerSecond", value: 0 } },
+        transitions: [], energy: { kind: "driven", target: 2, accel: 2 },
+    };
+    const write = (doc: unknown) => writeFileSync(join(cwd, ride), JSON.stringify(doc));
+    const get = () => run(["get", ride]).output;
+    const preview = (axis: string, a = start, b = end, m = meters, lead = offset) =>
+        ["distance-preview", ride, ...[a, b, m, "--rate", axis, lead, curvature].map(String)];
+    function exercise(axis: "pitch" | "yaw", speed: number, acceleration = 0, arcLength = meters, lead = offset) {
+        const base = get(), station = (tick: number) => speed * tick / 100 + acceleration * (tick / 100) ** 2 / 2;
+        const angle = (s: number) => curvature * Math.max(0, Math.min(arcLength, s - station(start) - lead));
+        const s0 = station(start) + lead;
+        const arrival = Array.from({ length }, (_, i) => i + 1).find(i => station(i) >= s0 + arcLength)!;
+        const result = run(preview(axis, start, end, arcLength, lead)).output;
+        const { preview: summary, ops } = JSON.parse(result);
+        const spans = ops[0].oi.transitions.filter((s: { start: number }) => s.start < end);
+        assert.deepEqual(summary, { scope: [start, end], bake: [start, arrival], lengthM: arcLength,
+            offsetM: lead, axis, curvatureRadPerM: curvature, durationChangeTicks: 0 });
+        if (!acceleration) assert(spans.length <= 3, "cruise interior must use a hold, not one transition per tick");
+        writeFileSync(join(cwd, plan), result);
+        const inverse = run(["apply", ride, "--plan-file", plan]).output;
+        const reopened = JSON.parse(get());
+        assert.deepEqual({ ...reopened, transitions: reopened.transitions.filter((s: { start: number }) => s.start >= end) }, JSON.parse(base));
+        for (let tick = start; tick < end; tick++) {
+            const sample = parseSample(run(["sample", ride, String(tick)]).output).lanes[axis];
+            const expected = 100 * (angle(station(tick + 1)) - angle(station(tick)));
+            assert.equal(sample.quantity, `${axis}RadPerSecond`);
+            assert(Math.abs(sample.value! - expected) < 1e-12, `rate tick ${tick}`);
+        }
+        for (const tick of new Set([arrival - 1, arrival, end])) {
+            writeFileSync(join(cwd, prefix), JSON.stringify({ ...reopened, length: tick,
+                transitions: reopened.transitions.filter((s: { end: number }) => s.end <= tick) }));
+            const { endpoint, endReason } = parseSolve(run(["solve", prefix]).output);
+            assert.equal(endReason, "complete");
+            const s = station(tick), a = angle(s), straight = Math.max(0, s - s0 - arcLength);
+            const component = axis === "pitch" ? 0 : 1;
+            assert(Math.abs(2 * Math.atan2(endpoint.rotation[component], endpoint.rotation[3]) - a) < 3e-9);
+            const bend = (1 - Math.cos(a)) / curvature + straight * Math.sin(a);
+            const along = Math.min(s, s0) + Math.sin(a) / curvature + straight * Math.cos(a);
+            const residual = Math.hypot(endpoint.position[axis === "pitch" ? 1 : 0] - (axis === "pitch" ? bend : -bend),
+                endpoint.position[2] + along);
+            // Each split seam's leading position defect is at most |k| ds²/8.
+            const ds = (speed + acceleration * tick / 100) / 100;
+            assert(residual < Math.abs(curvature) * ds ** 2 / 4 + 1e-7, `split seam position: ${residual}`);
+        }
+        const old = JSON.parse(base);
+        if (old.transitions.length) assert.equal(parseSample(run(["sample", ride, String(end)]).output).lanes[axis].value, 0.1);
+        writeFileSync(join(cwd, "transport-inverse.json"), inverse);
+        text(["undo", ride, "--ops-file", "transport-inverse.json"], base);
+        bytes(ride, base);
+    }
+    write(fixture);
+    const initialPlan = run(preview("yaw")).output;
+    if (!filesOnly && process.platform !== "win32") await checkUnixSocket(ride, location =>
+        text(["distance-preview", ...location, ...preview("yaw").slice(2)], initialPlan));
+    exercise("yaw", 2);
+    writeFileSync(join(cwd, plan), initialPlan);
+    run(["apply", ride, '[{"p":["initial","speed"],"od":2,"oi":2.5},{"p":["energy","target"],"od":2,"oi":2.5}]']);
+    diagnostic(["apply", ride, "--plan-file", plan], 1, /stale ride snapshot/);
+    exercise("yaw", 2.5);
+    write({ ...fixture, energy: { ...fixture.energy, target: 3, accel: 1 },
+        transitions: [{ lane: "pitch", quantity: "pitchRadPerSecond", start: end, end: end + 1,
+            shape: { id: "linear", params: null }, to: 0.2 }] });
+    exercise("pitch", 2, 1);
+    write(fixture);
+    exercise("pitch", 2, 0, 0.005, 0.006); // both seams occur inside one step
+    diagnostic(preview("yaw", start, start + 2), 1, /insufficient scope/);
+    diagnostic(preview("yaw", start, end, meters, -1), 1, /nonnegative offset/);
+    write({ ...fixture, initialLanes: { ...fixture.initialLanes, roll: { quantity: "rollRadPerSecond", value: 0.1 } } });
+    diagnostic(preview("yaw"), 1, /zero rates on the other lanes/);
+    write({ ...fixture, energy: { kind: "free" } });
+    diagnostic(["solve", ride], 2, /unsupported lane combination/);
+    write({ ...fixture, initialLanes: { ...fixture.initialLanes, pitch: { quantity: "normalG", value: 1 } } });
+    diagnostic(["solve", ride], 2, /unsupported lane combination/);
+}
+
 async function checkContract() {
     writeFileSync(join(cwd, file[0]), original);
     const discovery = (args: string[], status = 0) => text(args, cliExample(args), status);
@@ -653,6 +736,7 @@ try {
     if (!probe) {
         await checkDistance();
         await checkLevelPitch();
+        await checkRateArc();
     }
 } finally {
     if (host && !stopped) {

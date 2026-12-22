@@ -44,7 +44,7 @@ export const shapedCases: Record<string, LaneDocument> = {
     "overlap-before-combination": { ...overlap,
         initialLanes: { pitch: seams.initialLanes.pitch, yaw: seams.initialLanes.yaw } },
     "missing-roll": { ...seams, transitions: [], initialLanes: { pitch: seams.initialLanes.pitch, yaw: seams.initialLanes.yaw } },
-    "body-rates-rejected": { ...seams, transitions: [], initialLanes: {
+    "body-rates-rejected": { ...seams, energy: { kind: "free" }, transitions: [], initialLanes: {
         ...seams.initialLanes, pitch: { quantity: "pitchRadPerSecond", value: 0 },
         yaw: { quantity: "yawRadPerSecond", value: 0 },
     } },

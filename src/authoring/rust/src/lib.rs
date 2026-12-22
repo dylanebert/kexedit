@@ -39,7 +39,7 @@ pub use state::{InitialState, RideConstants, RideState, StateError, read_state};
 #[cfg(feature = "cli")]
 mod distance_edit;
 #[cfg(feature = "cli")]
-pub use distance_edit::{bake_scoped_level_pitch, bake_scoped_yaw};
+pub use distance_edit::{bake_scoped_level_pitch, bake_scoped_rate_arc, bake_scoped_yaw};
 #[cfg(feature = "motion")]
 mod driven_arc;
 #[cfg(feature = "motion")]

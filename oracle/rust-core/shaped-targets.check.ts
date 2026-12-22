@@ -13,6 +13,23 @@ for (const target of targets) {
     let run: Awaited<ReturnType<typeof loadShaped>>;
     beforeAll(async () => { run = await loadShaped(target); }, 30_000);
 
+    test(`${target}: driven v5 uses the existing rate intent at transport speed`, () => {
+        const base = shapedCases["body-rates-rejected"];
+        const doc = { ...base, length: 2, initial: { ...base.initial, speed: 2 },
+            energy: { kind: "driven", target: 2, accel: 2 } as const,
+            initialLanes: { pitch: { quantity: "pitchRadPerSecond", value: 0.25 },
+                yaw: { quantity: "yawRadPerSecond", value: -0.5 },
+                roll: { quantity: "rollRadPerSecond", value: 0.125 } } } as const;
+        const id = `${target}: driven v5 rates`;
+        const { rows, trace } = run(id, doc);
+        check(id, "typed pitch", rows.find(row => row.startsWith("region pitch ")), "region pitch 0 2 pitchRadPerSecond hold 0.25");
+        check(id, "typed yaw", rows.find(row => row.startsWith("region yaw ")), "region yaw 0 2 yawRadPerSecond hold -0.5");
+        check(id, "inputs", trace?.inputs, Array.from({ length: 2 }, () => ({ omega: [0.25, -0.5, 0.125], a: 0 })));
+        check(id, "verdict", trace?.verdict, "complete");
+        const mixed = run(id, { ...doc, initialLanes: { ...doc.initialLanes, pitch: { quantity: "normalG", value: 1 } } });
+        check(id, "mixed refusal", mixed.rows, ["error tick 0: unsupported lane combination (normalG, yawRadPerSecond, rollRadPerSecond, none)"]);
+    });
+
     test(`${target}: interior perturbation after refusal`, () => {
         const id = `${target} ${suffix}`;
         const doc = shapedCases[suffix];

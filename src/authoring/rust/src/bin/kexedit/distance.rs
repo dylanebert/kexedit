@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
 use kexedit_authoring::{
-    FileRevision, Json, SavedRide, Value, bake_scoped_level_pitch, bake_scoped_yaw,
-    parse_unique_json, save_lane_document,
+    FileRevision, Json, Lane, SavedRide, Value, bake_scoped_level_pitch, bake_scoped_rate_arc,
+    bake_scoped_yaw, parse_unique_json, save_lane_document,
 };
 use serde_json::{json, value::RawValue};
 
@@ -52,7 +52,46 @@ pub fn plan_ops(text: &str) -> Option<&str> {
         .filter(|values| matches!(values[3], Value::Number(k) if k.is_finite()));
     let pitch =
         || summary_fields("endPitchRad").filter(|values| matches!(values[3], Value::Number(0.0)));
-    let [scope, bake, Value::Number(length), _, Value::Number(0.0)] = yaw.or_else(pitch)? else {
+    let [scope, bake, length, duration] =
+        if let Some([scope, bake, length, _, duration]) = yaw.or_else(pitch) {
+            [scope, bake, length, duration]
+        } else {
+            let [
+                scope,
+                bake,
+                length,
+                duration,
+                Value::String(axis),
+                Value::Number(offset),
+                Value::Number(curvature),
+            ] = fields(
+                &plan,
+                summary,
+                [
+                    "scope",
+                    "bake",
+                    "lengthM",
+                    "durationChangeTicks",
+                    "axis",
+                    "offsetM",
+                    "curvatureRadPerM",
+                ],
+            )?
+            else {
+                return None;
+            };
+            if !["pitch", "yaw"]
+                .into_iter()
+                .any(|name| axis.iter().copied().eq(name.encode_utf16()))
+                || !offset.is_finite()
+                || *offset < 0.0
+                || !curvature.is_finite()
+            {
+                return None;
+            }
+            [scope, bake, length, duration]
+        };
+    let (Value::Number(length), Value::Number(0.0)) = (length, duration) else {
         return None;
     };
     let range = |value: &Value| {
@@ -95,15 +134,23 @@ pub struct Request {
 enum Profile {
     Yaw(f64),
     LevelPitch,
+    RateArc {
+        lane: Lane,
+        offset: f64,
+        curvature: f64,
+    },
 }
 
 impl Request {
     pub fn parse(args: &[&str]) -> Result<Self, String> {
-        let [start, end, length, curvature] = args else {
-            return Err(super::help::command("distance-preview")
+        let usage = || {
+            super::help::command("distance-preview")
                 .unwrap()
                 .trim_end()
-                .into());
+                .to_owned()
+        };
+        let [start, end, length, profile @ ..] = args else {
+            return Err(usage());
         };
         let index = |s| {
             usize::try_from(super::tick("distance-preview", Some(s))?)
@@ -119,10 +166,19 @@ impl Request {
             start: index(start)?,
             end: index(end)?,
             length_m: number(length, "meters")?,
-            profile: if *curvature == "--level-pitch" {
-                Profile::LevelPitch
-            } else {
-                Profile::Yaw(number(curvature, "curvature in rad/m")?)
+            profile: match profile {
+                ["--level-pitch"] => Profile::LevelPitch,
+                ["--rate", axis, offset, curvature] => Profile::RateArc {
+                    lane: match *axis {
+                        "pitch" => Lane::Pitch,
+                        "yaw" => Lane::Yaw,
+                        _ => return Err(usage()),
+                    },
+                    offset: number(offset, "offset in meters")?,
+                    curvature: number(curvature, "curvature in rad/m")?,
+                },
+                [curvature] => Profile::Yaw(number(curvature, "curvature in rad/m")?),
+                _ => return Err(usage()),
             },
         };
         if request.start >= request.end || request.length_m <= 0.0 {
@@ -133,16 +189,27 @@ impl Request {
 
     #[cfg(unix)]
     pub fn words(self) -> Vec<String> {
-        vec![
+        let mut words = vec![
             "distance-preview".into(),
             self.start.to_string(),
             self.end.to_string(),
             self.length_m.to_string(),
-            match self.profile {
-                Profile::Yaw(k) => k.to_string(),
-                Profile::LevelPitch => "--level-pitch".into(),
-            },
-        ]
+        ];
+        match self.profile {
+            Profile::Yaw(k) => words.push(k.to_string()),
+            Profile::LevelPitch => words.push("--level-pitch".into()),
+            Profile::RateArc {
+                lane,
+                offset,
+                curvature,
+            } => words.extend([
+                "--rate".into(),
+                lane.name().into(),
+                offset.to_string(),
+                curvature.to_string(),
+            ]),
+        }
+        words
     }
 }
 
@@ -159,6 +226,18 @@ pub fn preview(ride: &SavedRide, request: Request) -> Result<String, String> {
     let (baked, crossing) = match profile {
         Profile::Yaw(k) => bake_scoped_yaw(document.clone(), start..end, length_m, k),
         Profile::LevelPitch => bake_scoped_level_pitch(document.clone(), start..end, length_m),
+        Profile::RateArc {
+            lane,
+            offset,
+            curvature,
+        } => bake_scoped_rate_arc(
+            document.clone(),
+            start..end,
+            lane,
+            offset,
+            length_m,
+            curvature,
+        ),
     }
     .map_err(|error| format!("distance-preview: {error}"))?;
     let before = save_lane_document(document, FileRevision::Unmarked);
@@ -174,6 +253,15 @@ pub fn preview(ride: &SavedRide, request: Request) -> Result<String, String> {
     match profile {
         Profile::Yaw(k) => metadata["endCurvatureRadPerM"] = json!(k),
         Profile::LevelPitch => metadata["endPitchRad"] = json!(0),
+        Profile::RateArc {
+            lane,
+            offset,
+            curvature,
+        } => {
+            metadata["axis"] = json!(lane.name());
+            metadata["offsetM"] = json!(offset);
+            metadata["curvatureRadPerM"] = json!(curvature);
+        }
     }
     Ok(format!(
         "{{\"preview\":{metadata},\"ops\":[{{\"p\":[],\"od\":{},\"oi\":{}}}]}}\n",

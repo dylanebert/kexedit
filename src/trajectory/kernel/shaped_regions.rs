@@ -115,6 +115,7 @@ pub enum AngularSamples {
 }
 
 pub struct ShapedRegions {
+    angular_quantities: [Quantity; 3],
     pitch: Vec<Region<AngularSamples>>,
     yaw: Vec<Region<AngularSamples>>,
     roll: Vec<Region<AngularSamples>>,
@@ -124,10 +125,11 @@ pub struct ShapedRegions {
 impl ShapedRegions {
     /// Angular lanes in pitch, yaw, roll order, followed separately by ride-wide energy.
     pub fn angular(&self) -> [(Lane, Quantity, &[Region<AngularSamples>]); 3] {
+        let [pitch, yaw, roll] = self.angular_quantities;
         [
-            (Lane::Pitch, Quantity::NormalG, &self.pitch),
-            (Lane::Yaw, Quantity::LateralG, &self.yaw),
-            (Lane::Roll, Quantity::RollRadPerSecond, &self.roll),
+            (Lane::Pitch, pitch, &self.pitch),
+            (Lane::Yaw, yaw, &self.yaw),
+            (Lane::Roll, roll, &self.roll),
         ]
     }
 
@@ -206,9 +208,22 @@ pub fn build<'a>(
     let [Some(pitch), Some(yaw), Some(roll), None] = seeds else {
         return Err(Error::Unsupported(quantities));
     };
-    if quantities != ["normalG", "lateralG", "rollRadPerSecond", "none"] {
-        return Err(Error::Unsupported(quantities));
-    }
+    let angular_quantities = match (quantities, energy) {
+        (["normalG", "lateralG", "rollRadPerSecond", "none"], _) => [
+            Quantity::NormalG,
+            Quantity::LateralG,
+            Quantity::RollRadPerSecond,
+        ],
+        (
+            ["pitchRadPerSecond", "yawRadPerSecond", "rollRadPerSecond", "none"],
+            Energy::Driven { .. },
+        ) => [
+            Quantity::PitchRadPerSecond,
+            Quantity::YawRadPerSecond,
+            Quantity::RollRadPerSecond,
+        ],
+        _ => return Err(Error::Unsupported(quantities)),
+    };
     ordered
         .iter()
         .try_fold(MAX_SAMPLES, |remaining, (_, span)| {
@@ -228,6 +243,7 @@ pub fn build<'a>(
         )
     };
     Ok(ShapedRegions {
+        angular_quantities,
         pitch: regions(Lane::Pitch, pitch)?,
         yaw: regions(Lane::Yaw, yaw)?,
         roll: regions(Lane::Roll, roll)?,

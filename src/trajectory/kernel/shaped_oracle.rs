@@ -77,15 +77,17 @@ pub fn render(regions: &ShapedRegions, intents: &[Intent]) -> String {
         }
     }
     for (tick, Intent { shape, energy }) in intents.iter().copied().enumerate() {
-        let Shape::Forces {
-            normal,
-            lateral,
-            roll,
-        } = shape
-        else {
-            panic!("unexpected shape at tick {tick}");
-        };
-        write!(out, "intent {tick} forces {normal:?} {lateral:?} {roll:?} ").unwrap();
+        match shape {
+            Shape::Forces {
+                normal,
+                lateral,
+                roll,
+            } => write!(out, "intent {tick} forces {normal:?} {lateral:?} {roll:?} ").unwrap(),
+            Shape::Rates([pitch, yaw, roll]) => {
+                write!(out, "intent {tick} rates {pitch:?} {yaw:?} {roll:?} ").unwrap()
+            }
+            Shape::Geometry(_) => unreachable!("v5 has no geometric intents"),
+        }
         match energy {
             Energy::Free => writeln!(out, "free").unwrap(),
             Energy::Driven { target, accel } => {
