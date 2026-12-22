@@ -381,6 +381,8 @@ view_input tests/native-host-view.ts 'native-presentation'
 presentation_only=$previous
 
 # Shared editor and Unix-only capture/follow inputs route independently of the local plan.
+host_input src/authoring/view-module-headless.ts 'view-wasm application gpu' presentation-macos
+host_input src/authoring/view-module.ts 'view-wasm application gpu browser' "$presentation_hosts"
 host_input src/View.svelte 'application gpu browser' "$presentation_hosts"
 host_input src/capability.ts 'application gpu browser' "$presentation_hosts"
 host_input scripts/build-view-wasm.sh 'view-wasm application gpu browser' "$presentation_hosts"
@@ -390,7 +392,7 @@ host_input tests/headless-device.ts 'application gpu browser' "$presentation_hos
 host_input tests/headless-device.test.ts application ''
 host_input tests/check-host-browser.ts '' "$presentation_hosts"
 host_input src/path/path.ts 'kernel view-wasm application gpu browser' "$presentation_hosts"
-for path_module in placement segments view; do
+for path_module in segments view; do
     host_input "src/path/$path_module.ts" 'view-wasm application gpu browser' "$presentation_hosts"
 done
 for trajectory_module in trajectory transport; do

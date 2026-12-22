@@ -28,6 +28,7 @@ select_checks() {
         if [[ $hosted == true ]]; then
             case "$path" in
                 src/timeline/*.test.ts) ;; # application, not a shipped viewer input
+                src/authoring/view-module-headless.ts) mac_presentation=presentation-macos ;; # Dawn capture
                 index.html|vite.config.ts|package.json|bun.lock|.bun-version|playwright.config.ts|\
                 tests/editor.e2e.ts|tests/ride-fixture.ts|tests/headless-device.ts|tests/check-host-browser.ts|\
                 scripts/build-view-wasm.sh|src/authoring/view-*.ts|\
@@ -35,7 +36,7 @@ select_checks() {
                 src/authoring/first-drop.kex|src/*.svelte|src/*.css|\
                 src/main.ts|src/page-subject.ts|src/capability.ts|src/world.ts|src/ride.ts|\
                 src/ride-selection.ts|src/playback.ts|src/transport.ts|src/presentation.ts|src/rider-view.ts|\
-                src/path/path.ts|src/path/placement.ts|src/path/segments.ts|src/path/view.ts|src/timeline/*.ts|\
+                src/path/path.ts|src/path/segments.ts|src/path/view.ts|src/timeline/*.ts|\
                 src/trajectory/trajectory.ts|src/trajectory/transport.ts|src/authoring/prescriptions.ts)
                     mac_presentation=presentation-macos; windows_presentation=presentation-windows ;;
                 scripts/view-rustc.sh|scripts/build-native-cli.sh|scripts/kexedit-native.sh|scripts/native-inspection.ts|\
@@ -84,7 +85,7 @@ select_checks() {
             src/authoring/prescriptions.ts|\
             src/trajectory/motion-types.ts|src/trajectory/observation.fixture.ts|\
             src/trajectory/trajectory.ts|src/trajectory/transport.ts|\
-            src/path/path.ts|src/path/placement.ts|src/path/segments.ts|src/path/view.ts|\
+            src/path/path.ts|src/path/segments.ts|src/path/view.ts|\
             src/timeline/lanes.ts|src/timeline/observations.ts|src/playback.ts|src/presentation.ts|src/ride.ts|\
             src/rider-view.ts|src/transport.ts|src/view-scene.check.ts|src/world.ts|tests/preload.ts) view_wasm=view-wasm ;;
         esac
@@ -136,6 +137,7 @@ select_checks() {
             benchmarks/rust-core/release/src/*) release_benchmark=release-benchmark ;;
             benchmarks/*) ;; # benchmark data and manual tools do not qualify production code
             oracle/rust-core/view-wasm.check.ts|src/view-scene.check.ts) ;;
+            src/authoring/view-module-headless.ts) application=application; gpu=gpu ;;
             src/authoring/view-*.ts|scripts/build-view-wasm.sh|scripts/view-rustc.sh) application=application; gpu=gpu; browser=browser ;;
             src/testing/legacy-ride.ts|src/testing/sampled-ride.ts|src/testing/*-scene.ts) application=application; gpu=gpu ;;
             src/authoring/saved-input.ts|src/timeline/*.test.ts) application=application ;;
