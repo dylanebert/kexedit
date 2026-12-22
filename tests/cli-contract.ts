@@ -660,7 +660,8 @@ async function checkRateArc() {
     const tapered = [...preview("yaw"), "--taper", String(taper)];
     diagnostic([...preview("yaw"), "--taper", String(meters)], 1, /taper at most half/);
     const taperPlan = run(tapered).output;
-    assert.equal(JSON.parse(taperPlan).preview.taperM, taper);
+    const taperedPreview = JSON.parse(taperPlan).preview;
+    assert.equal(taperedPreview.taperM, taper);
     writeFileSync(join(cwd, plan), taperPlan);
     run(["apply", ride, "--plan-file", plan]);
     const positions = [0];
@@ -688,6 +689,8 @@ async function checkRateArc() {
     const endpoint = parseSolve(run(["solve", ride]).output).endpoint;
     assert(Math.abs(2 * Math.atan2(endpoint.rotation[1], endpoint.rotation[3]) - curvature * (meters - taper)) < 3e-9);
     assert(Math.abs(endpoint.distance - positions.at(-1)!) < 5e-8);
+    const arrival = positions.findIndex(s => s >= origin + meters);
+    assert.deepEqual(taperedPreview.bake, [start, arrival], "taper spans the full arc length");
     write({ ...fixture, energy: { kind: "free" } });
     diagnostic(["solve", ride], 2, /unsupported lane combination/);
     write({ ...fixture, initialLanes: { ...fixture.initialLanes, pitch: { quantity: "normalG", value: 1 } } });
