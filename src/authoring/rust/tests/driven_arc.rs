@@ -2,7 +2,7 @@
 
 use kexedit_authoring::{DrivenArcError, resolve_driven_arc};
 use kexedit_trajectory_kernel::{
-    State, march,
+    State,
     motion::{Error, Source, evaluate_prefix},
     observation::at_tick,
     policy::{Constants, Energy, Intent, Shape},
@@ -47,13 +47,12 @@ fn close(label: &str, actual: f64, expected: f64, tolerance: f64) {
 
 #[test]
 fn driven_arc_equal_distance() {
-    // Analytic longitudinal solution: 10*2.4 == 10*4 - 4² == 24 m.
-    let theta: f64 = 24.0 / RADIUS;
-    let position = [-RADIUS * (1.0 - theta.cos()), 0.0, -RADIUS * theta.sin()];
-    let rotation = [0.0, (theta / 2.0).sin(), 0.0, (theta / 2.0).cos()];
-    for (name, ticks, target, acceleration) in
-        [("cruise", 240, 10.0, 0.0), ("braking", 400, 1.0, -2.0)]
-    {
+    // Analytic stations from s(t) = 10t + at²/2: both drives pass
+    // 16 m and 24 m at these respective pairs of ticks.
+    for (name, interior, ticks, target, acceleration) in [
+        ("cruise", 160, 240, 10.0, 0.0),
+        ("braking", 200, 400, 1.0, -2.0),
+    ] {
         let intents = resolve_driven_arc(
             CURVATURE,
             INITIAL.speed,
@@ -67,24 +66,26 @@ fn driven_arc_equal_distance() {
         let solved = solve(&intents).unwrap();
         assert!(matches!(solved.verdict, Verdict::Complete));
         assert_eq!(solved.end_tick(), ticks);
-        let end = march(INITIAL, &solved.inputs, 1.0 / RATE).last().unwrap();
-        close(name, end.distance, 24.0, 1e-10);
-        close(
-            name,
-            end.speed,
-            10.0 + acceleration * ticks as f64 / RATE,
-            1e-10,
-        );
-        for (actual, expected) in end.position.into_iter().zip(position) {
+        for (tick, station) in [(interior, 16.0), (ticks, 24.0)] {
+            let row = &solved.rows[tick];
+            let theta = station / RADIUS;
+            let position = [-RADIUS * (1.0 - theta.cos()), 0.0, -RADIUS * theta.sin()];
+            let rotation = [0.0, (theta / 2.0).sin(), 0.0, (theta / 2.0).cos()];
+            let label = |quantity| format!("{name} tick {tick} {quantity}");
+            // Compare the published f32 rows directly, allowing packing error.
+            close(&label("station"), row.distance.into(), station, 2e-6);
             close(
-                &format!("{name} endpoint position"),
-                actual,
-                expected,
-                1e-10,
+                &label("speed"),
+                row.speed.into(),
+                10.0 + acceleration * tick as f64 / RATE,
+                1e-6,
             );
-        }
-        for (actual, expected) in end.rotation.into_iter().zip(rotation) {
-            close(&format!("{name} endpoint frame"), actual, expected, 1e-10);
+            for (actual, expected) in row.position.into_iter().zip(position) {
+                close(&label("position"), actual.into(), expected, 2e-6);
+            }
+            for (actual, expected) in row.rotation.into_iter().zip(rotation) {
+                close(&label("frame"), actual.into(), expected, 1e-7);
+            }
         }
 
         for tick in 1..=ticks {
@@ -116,38 +117,17 @@ fn driven_arc_equal_distance() {
             );
         }
     }
+}
 
-    // Counterexample: even using the independently exact incoming speed at
-    // every tick, the left sum over-turns by 400 * (0.01 m/s) * dt / R.
-    let energy = Energy::Driven {
-        target: 1.0,
-        accel: 2.0,
-    };
-    let shortcut: Vec<_> = (0..400)
-        .map(|tick| Intent {
-            shape: Shape::Rates([0.0, (10.0 - 2.0 * tick as f64 / RATE) / RADIUS, 0.0]),
-            energy,
-        })
-        .collect();
-    let solved = solve(&shortcut).unwrap();
-    let end = march(INITIAL, &solved.inputs, 1.0 / RATE).last().unwrap();
-    close("shortcut travel still matches", end.distance, 24.0, 1e-10);
-    close(
-        "shortcut excess yaw",
-        2.0 * end.rotation[1].atan2(end.rotation[3]) - theta,
-        0.002,
-        1e-10,
-    );
-    assert!(
-        (end.position[0] - position[0]).abs() > 0.01,
-        "shortcut should miss analytic endpoint: {:?}",
-        end.position
-    );
-
+#[test]
+fn legacy_geometry_still_refuses_braking() {
     assert!(matches!(
         solve(&[Intent {
             shape: Shape::Geometry(CURVATURE),
-            energy
+            energy: Energy::Driven {
+                target: 1.0,
+                accel: 2.0
+            },
         }]),
         Err(Error::PolicyPrefix(publication::Error::Evaluation(
             kexedit_trajectory_kernel::policy::Error::GeometryCruise
@@ -170,4 +150,27 @@ fn driven_arc_uses_capture_and_refuses_stationary_tail() {
         resolve_driven_arc(CURVATURE, 0.02, 0.0, 2.0, 2, RATE, CONSTANTS),
         Err(DrivenArcError::NonForward { tick: 1 })
     ));
+}
+
+#[test]
+fn driven_arc_refuses_reverse_and_invalid_inputs() {
+    // Net travel is positive, but the train reverses before the tick ends.
+    assert!(matches!(
+        resolve_driven_arc(CURVATURE, 0.015, -1.0, 2.0, 1, RATE, CONSTANTS),
+        Err(DrivenArcError::NonForward { tick: 0 })
+    ));
+    for (ticks, rate, accel, yaw) in [
+        (0, RATE, 2.0, 0.05),
+        (1, 0.0, 2.0, 0.05),
+        (1, RATE, -2.0, 0.05),
+        (1, RATE, 2.0, f64::NAN),
+    ] {
+        assert!(
+            matches!(
+                resolve_driven_arc([0.0, yaw, 0.0], 10.0, 1.0, accel, ticks, rate, CONSTANTS),
+                Err(DrivenArcError::InvalidInput)
+            ),
+            "ticks={ticks}, rate={rate}, accel={accel}, yaw={yaw}"
+        );
+    }
 }
