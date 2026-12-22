@@ -381,6 +381,13 @@ fn driven_profile_force_handoff() {
 
 #[test]
 fn driven_profile_aligned_extent_needs_no_extra_tick() {
+    // Eleven rounded 0.06 m steps sum to one ULP below 0.66 m.
+    for scope in [11, 12] {
+        let transitions =
+            bake_driven_yaw_smoothstep(0.66, 1.0 / RADIUS, 6.0, (6.0, 2.0), scope, CONSTANTS)
+                .unwrap();
+        assert_eq!(transitions.len(), 11, "0.66 m at 6 m/s with scope {scope}");
+    }
     for scope in [51, 50] {
         let transitions =
             bake_driven_yaw_smoothstep(EXTENT, 1.0 / RADIUS, 10.0, (10.0, 2.0), scope, CONSTANTS)
