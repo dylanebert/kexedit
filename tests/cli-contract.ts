@@ -397,6 +397,29 @@ async function checkDistance() {
         makePlan(58);
         if (live) text(preview(location), run(preview([turn])).output);
         bytes(turn, baseBytes);
+        const planPath = join(cwd, plan);
+        const generated = readFileSync(planPath, "utf8");
+        const { preview: summary } = JSON.parse(generated);
+        const unguarded = [{ p: ["transitions", 2], li: span("yaw", "lateralG", 61, 62, 0.2) }];
+        for (const invalid of [
+            JSON.stringify({ preview: null, ops: unguarded }),
+            JSON.stringify({ preview: summary, ops: unguarded }),
+            generated.replace('"lengthM":5', '"lengthM":0'),
+            JSON.stringify({ preview: summary, ops: [{ p: [], od: null, oi: canonical }] }),
+            generated.replace('"bake":[5,58]', '"bake":[5,63]'),
+            generated.replace(/\}\]\}\n$/, `},${speed.slice(1, -1)}]}\n`),
+        ]) {
+            assert.notEqual(invalid, generated, "malformed plan fixture must differ from generated plan");
+            writeFileSync(planPath, invalid);
+            diagnostic(commit, 1, /one guarded ride replacement/);
+            bytes(turn, baseBytes);
+            if (live) diagnostic(["undo", ...location], 1, /no edit in history/);
+        }
+        writeFileSync(join(cwd, "ordinary.json"), JSON.stringify(unguarded));
+        const ordinaryInverse = run(["apply", ...location, "--ops-file", "ordinary.json"]).output;
+        assert.deepEqual(JSON.parse(get(location)).transitions.at(-1), unguarded[0].li);
+        undo(ordinaryInverse, base);
+        writeFileSync(planPath, generated);
         for (const edit of [speed, '[{"p":["constants","mass"],"od":1,"oi":2}]']) {
             const inverse = apply(edit);
             const changed = get(location);

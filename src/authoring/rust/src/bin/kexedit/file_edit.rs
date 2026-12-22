@@ -186,18 +186,13 @@ impl<'a> Ops<'a> {
                 .map(Into::into)
                 .map_err(|err| format!("{path}: {err}")),
             Self::Plan(path) => {
-                use serde_json::value::RawValue;
-                use std::collections::BTreeMap;
                 let text = fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
-                let invalid = || format!("{path}: expected distance-preview JSON with ops");
-                kexedit_authoring::parse_unique_json(&text).map_err(|_| invalid())?;
-                let fields: BTreeMap<String, &RawValue> =
-                    serde_json::from_str(&text).map_err(|_| invalid())?;
-                let ops = fields
-                    .get("ops")
-                    .filter(|_| fields.contains_key("preview"))
-                    .ok_or_else(invalid)?;
-                Ok(ops.get().to_owned().into())
+                let ops = super::distance::plan_ops(&text).ok_or_else(|| {
+                    format!(
+                        "{path}: expected distance-preview JSON with one guarded ride replacement"
+                    )
+                })?;
+                Ok(ops.to_owned().into())
             }
         }
     }

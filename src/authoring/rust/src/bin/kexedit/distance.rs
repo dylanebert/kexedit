@@ -1,5 +1,97 @@
-use kexedit_authoring::{FileRevision, SavedRide, bake_scoped_yaw, save_lane_document};
-use serde_json::json;
+use std::collections::BTreeMap;
+
+use kexedit_authoring::{
+    FileRevision, Json, SavedRide, Value, bake_scoped_yaw, parse_unique_json, save_lane_document,
+};
+use serde_json::{json, value::RawValue};
+
+/// Accept only the preview artifact's guarded batch. The ordinary transaction
+/// checks the old ride and validates the replacement; the summary is not replayed.
+pub fn plan_ops(text: &str) -> Option<&str> {
+    fn fields<'a, const N: usize>(
+        plan: &'a Json,
+        value: &Value,
+        keys: [&str; N],
+    ) -> Option<[&'a Value; N]> {
+        let Value::Object(entries) = value else {
+            return None;
+        };
+        if entries.len() != N {
+            return None;
+        }
+        let mut fields = [&Value::Null; N];
+        for (slot, key) in fields.iter_mut().zip(keys) {
+            let (_, node) = entries
+                .iter()
+                .find(|(name, _)| name.iter().copied().eq(key.encode_utf16()))?;
+            *slot = plan.get(*node);
+        }
+        Some(fields)
+    }
+
+    let plan = parse_unique_json(text).ok()?;
+    let [summary, Value::Array(ops)] = fields(&plan, plan.get(plan.root()), ["preview", "ops"])?
+    else {
+        return None;
+    };
+    let [op] = ops.as_slice() else { return None };
+    let [Value::Array(path), Value::Object(_), Value::Object(_)] =
+        fields(&plan, plan.get(*op), ["p", "od", "oi"])?
+    else {
+        return None;
+    };
+    let [
+        scope,
+        bake,
+        Value::Number(length),
+        Value::Number(curvature),
+        Value::Number(0.0),
+    ] = fields(
+        &plan,
+        summary,
+        [
+            "scope",
+            "bake",
+            "lengthM",
+            "endCurvatureRadPerM",
+            "durationChangeTicks",
+        ],
+    )?
+    else {
+        return None;
+    };
+    let range = |value: &Value| {
+        let Value::Array(items) = value else {
+            return None;
+        };
+        let [a, b] = items.as_slice() else {
+            return None;
+        };
+        let (Value::Number(a), Value::Number(b)) = (plan.get(*a), plan.get(*b)) else {
+            return None;
+        };
+        (0.0 <= *a
+            && a < b
+            && *b <= 9_007_199_254_740_991.0
+            && a.fract() == 0.0
+            && b.fract() == 0.0)
+            .then_some((*a, *b))
+    };
+    let (start, end) = range(scope)?;
+    let (from, crossing) = range(bake)?;
+    if !path.is_empty()
+        || from != start
+        || crossing > end
+        || !length.is_finite()
+        || *length <= 0.0
+        || !curvature.is_finite()
+    {
+        return None;
+    }
+    // Keep the original numbers, including the sign of zero.
+    let raw: BTreeMap<String, &RawValue> = serde_json::from_str(text).ok()?;
+    Some(raw.get("ops")?.get())
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Request {
