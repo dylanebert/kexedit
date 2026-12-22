@@ -62,12 +62,12 @@ impl Writer {
 
     #[cfg(unix)]
     fn acquire(file: PathBuf) -> io::Result<Self> {
-        let parent = Arc::new(Directory::open(
-            file.parent().expect("canonical file has a parent"),
-        )?);
         let leaf = file
             .file_name()
             .ok_or_else(|| io::Error::other("expected a ride filename"))?;
+        let parent = Arc::new(Directory::open(
+            file.parent().expect("canonical file has a parent"),
+        )?);
         let mut lock_name = leaf.to_os_string();
         lock_name.push(".kexedit-lock");
         let lock = OwnedDir::create(parent.clone(), name(&lock_name)?)?;
