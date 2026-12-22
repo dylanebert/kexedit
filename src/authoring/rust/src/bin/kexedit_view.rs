@@ -6,9 +6,8 @@ fn main() {}
 mod binding {
     use kexedit_authoring::open_saved_ride;
     use kexedit_trajectory_kernel::{
-        motion::Evaluation,
         observation::StationReader,
-        path_execution::PublishedPath,
+        path_execution::{PathExecution, PublishedPath},
         placement::{TickStations, place_asset},
         policy::Lane,
         prescriptions::{Lanes, Samples, Speed},
@@ -20,15 +19,19 @@ mod binding {
     struct Published {
         header: Vec<u8>,
         lanes: Vec<u8>,
-        solved: Evaluation,
+        execution: Option<PathExecution>,
+        initial: Vec<Row>,
+        verdict: Verdict,
+        gravity: f64,
+        rate: f64,
         stations: Option<TickStations>,
         car_pose: [f64; 7],
     }
 
     impl Published {
         fn ticks(&self) -> &[Row] {
-            self.solved.execution.as_ref().map_or_else(
-                || self.solved.prefix.trajectory.rows.as_slice(),
+            self.execution.as_ref().map_or_else(
+                || self.initial.as_slice(),
                 |execution| execution.execution().ticks(),
             )
         }
@@ -196,7 +199,16 @@ mod binding {
         Ok(Published {
             header: serde_json::to_vec(&header).unwrap(),
             lanes,
-            solved,
+            // Only an immediate refusal has no execution ticks to publish.
+            initial: if solved.execution.is_none() {
+                solved.prefix.trajectory.rows
+            } else {
+                Vec::new()
+            },
+            execution: solved.execution,
+            verdict: solved.prefix.trajectory.verdict,
+            gravity: solved.prefix.trajectory.constants.g,
+            rate: solved.prefix.trajectory.rate,
             stations,
             car_pose: [0.0; 7],
         })
@@ -242,7 +254,7 @@ mod binding {
         match (unsafe { &*response }, stream) {
             (Ok(result), 0) => span(&result.header),
             (Ok(result), 1) => span(result.ticks()),
-            (Ok(result), 2) => result.solved.execution.as_ref().map_or(0, |execution| {
+            (Ok(result), 2) => result.execution.as_ref().map_or(0, |execution| {
                 // Validated before the handle was published; no mutation API.
                 span(&execution.raw_path().unwrap().poses)
             }),
@@ -270,13 +282,7 @@ mod binding {
             return std::ptr::null();
         };
         // Already validated at publication; do not scan the packed frames again.
-        let path = result
-            .solved
-            .execution
-            .as_ref()
-            .unwrap()
-            .raw_path()
-            .unwrap();
+        let path = result.execution.as_ref().unwrap().raw_path().unwrap();
         let (p, q) = place_asset(
             &path.poses,
             path.header.spacing,
@@ -302,12 +308,12 @@ mod binding {
         // SAFETY: the caller supplies a successful live response and space for
         // one output row per retained tick. The byte allocation need not be aligned.
         let result = unsafe { &*response }.as_ref().unwrap();
-        let t = &result.solved.prefix.trajectory;
         let rows = result.ticks();
-        let reader = match StationReader::new(rows, &t.verdict, t.constants.g, t.rate, offset) {
-            Ok(reader) => reader,
-            Err(error) => return span(error.message().as_bytes()),
-        };
+        let reader =
+            match StationReader::new(rows, &result.verdict, result.gravity, result.rate, offset) {
+                Ok(reader) => reader,
+                Err(error) => return span(error.message().as_bytes()),
+            };
         for tick in 0..rows.len() {
             let row = reader
                 .read(tick as f64)
