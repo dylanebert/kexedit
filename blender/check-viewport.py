@@ -40,7 +40,8 @@ def scenario():
     window = bpy.context.window_manager.windows[0]
     area = next(a for a in window.screen.areas if a.type == 'VIEW_3D')
     # A second viewport on the same screen must not be framed.
-    other = next(a for a in window.screen.areas if a.type == 'OUTLINER')
+    outliner = next(a for a in window.screen.areas if a.type == 'OUTLINER')
+    other = next(a for a in window.screen.areas if a.type == 'PROPERTIES')
     other.type = 'VIEW_3D'
     other_view = other.spaces.active.region_3d
     other_view.view_location = (41, 42, 43)
@@ -100,7 +101,11 @@ def scenario():
     projected = [location_3d_to_region_2d(region, view, Vector(point))
                  for points in first.values() for point in struct.iter_unpack('=3f', points)]
     assert all(p is not None and 0 < p.x < region.width and 0 < p.y < region.height for p in projected)
+    anchor = addon.anchor.object()
+    assert bpy.context.view_layer.objects.active == anchor and bpy.context.selected_objects == [anchor]
+    other.type = 'PROPERTIES'
     yield from capture('01-open')
+    other.type = 'VIEW_3D'
     state['01-open']['projected_bounds'] = [min(p.x for p in projected), min(p.y for p in projected),
                                              max(p.x for p in projected), max(p.y for p in projected)]
     state['01-open']['region_size'] = [region.width, region.height]
@@ -109,11 +114,7 @@ def scenario():
     assert anchor.name == 'First Drop — Anchor' and anchor.type == 'EMPTY'
     assert anchor.empty_display_type == 'PLAIN_AXES' and anchor.mode == 'OBJECT'
     assert {obj.name for obj in bpy.context.scene.objects} == {'Camera', 'Cube', 'Light', anchor.name}
-    cube = bpy.data.objects['Cube']
-    cube.hide_set(True)
-    for obj in bpy.context.selected_objects:
-        obj.select_set(False)
-    # Pick the Empty through the viewport's native selection pass.
+    # Pick away from the origin, where the default cube and cursor overlap.
     projected_anchor = location_3d_to_region_2d(region, view, Vector((1.75, 0, 0)))
     ax, ay = round(region.x + projected_anchor.x), round(region.y + projected_anchor.y)
 
@@ -135,10 +136,7 @@ def scenario():
         return any(op.bl_idname.startswith('TRANSFORM_OT_') for op in window.modal_operators)
 
     event('MOUSEMOVE')
-    event('LEFTMOUSE')
-    yield lambda: bpy.context.view_layer.objects.active == addon.anchor.object() and addon.anchor.object().select_get()
-
-    # Move the Empty while the file is still unchanged, then cancel.
+    # The first G must move the Empty without a manual click, then cancel.
     original_revision = revision()
     event('G')
     yield native_active
@@ -149,6 +147,10 @@ def scenario():
     yield lambda: not native_active() and not addon.anchor.object().location.length
     yield lambda: True
     assert revision() == original_revision, 'Cancelled grab wrote the file'
+    bpy.data.objects['Cube'].hide_set(True)
+    addon.anchor.object().select_set(False)
+    event('LEFTMOUSE')
+    yield lambda: bpy.context.view_layer.objects.active == addon.anchor.object() and addon.anchor.object().select_get()
 
     # Confirm one native grab and follow the newly integrated world-space line.
     event('G')
@@ -188,10 +190,8 @@ def scenario():
     yield lambda: live() and file_pose() == ([0, 0, 0], original_rotation)
     assert addon.overlay.lines == first
     bpy.data.objects['Cube'].hide_set(False)
-    other.type = 'OUTLINER'
-    yield lambda: True
-    outliner_region = next(r for r in other.regions if r.type == 'WINDOW')
-    with bpy.context.temp_override(window=window, area=other, region=outliner_region):
+    outliner_region = next(r for r in outliner.regions if r.type == 'WINDOW')
+    with bpy.context.temp_override(window=window, area=outliner, region=outliner_region):
         assert bpy.ops.outliner.show_active() == {'FINISHED'}
     yield from capture('anchor-outliner')
     # Factory-startup View Layer tree: Scene Collection, Collection, the
@@ -204,7 +204,6 @@ def scenario():
     event('MOUSEMOVE', out_x, out_y)
     event('LEFTMOUSE', out_x, out_y)
     yield lambda: bpy.context.view_layer.objects.active == anchor and anchor.select_get()
-    other.type = 'VIEW_3D'
 
     view.view_location.x += .5
     view.view_distance *= 1.07

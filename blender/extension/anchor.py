@@ -24,12 +24,24 @@ def object_pose(obj):
     return tuple(obj.location), tuple(obj.rotation_quaternion)
 
 
+def selection(window_id):
+    window = next((w for w in bpy.context.window_manager.windows if w.as_pointer() == window_id), None)
+    if window is None:
+        return None
+    layer = window.view_layer
+    active = layer.objects.active
+    if active and active.mode != 'OBJECT':
+        return None
+    selected = [obj for obj in layer.objects if obj.select_get(view_layer=layer)]
+    return layer, active, selected
+
+
 def remove_proxy(obj):
     bpy.data.objects.remove(obj, do_unlink=True)
 
 
 class Anchor:
-    def __init__(self, path, scene):
+    def __init__(self, path, scene, window_id):
         self.path = path
         self.scene = scene.name
         self.token = uuid4().hex
@@ -40,6 +52,26 @@ class Anchor:
         self.changes = []
         self.revision = self.observed_revision = ''
         self.error = None
+        self.window_id = window_id
+        self.open_selection = selection(window_id)
+
+    def check_selection(self):
+        if self.open_selection is not None and selection(self.window_id) != self.open_selection:
+            self.open_selection = None
+
+    def select_on_open(self, obj, editable):
+        self.check_selection()
+        initial, self.open_selection = self.open_selection, None
+        if not editable or initial is None:
+            return
+        layer, _, selected = initial
+        layer.update()
+        if layer.objects.get(obj.name) != obj or not obj.visible_get(view_layer=layer):
+            return
+        for previous in selected:
+            previous.select_set(False, view_layer=layer)
+        obj.select_set(True, view_layer=layer)
+        layer.objects.active = obj
 
     def object(self):
         obj = bpy.data.objects.get(self.name) if self.name else None
@@ -57,6 +89,7 @@ class Anchor:
     def sync(self, overlay):
         obj = self.object()
         if overlay is None:
+            self.open_selection = None
             self.editable = False
             if obj:
                 obj.hide_viewport = True
@@ -67,6 +100,7 @@ class Anchor:
             self.undone.clear()
             self.edit_path = edit_path
         if pose is None:
+            self.open_selection = None
             return
         scene = bpy.data.scenes.get(self.scene)
         if scene is None:
@@ -97,8 +131,10 @@ class Anchor:
         obj.lock_rotations_4d = not editable
         obj.location, obj.rotation_quaternion = to_blender(self.authored)
         self.baseline = object_pose(obj)
-        if created and not bpy.app.background and bpy.ops.ed.undo_push.poll():
-            bpy.ops.ed.undo_push(message='Open KexEdit Anchor')
+        if created:
+            self.select_on_open(obj, editable)
+            if not bpy.app.background and bpy.ops.ed.undo_push.poll():
+                bpy.ops.ed.undo_push(message='Open KexEdit Anchor')
 
     def sample(self):
         obj = self.object()

@@ -201,14 +201,17 @@ def remove_stale_proxies(_):
 
 @persistent
 def sample_transform(_scene, _depsgraph):
-    if anchor and not restoring_history and not transform_active():
-        anchor.sample()
+    if anchor and not restoring_history:
+        anchor.check_selection()
+        if not transform_active():
+            anchor.sample()
 
 
 @persistent
 def history_pre(_):
     global history_previous, restoring_history
     if anchor:
+        anchor.open_selection = None
         if anchor.commit():
             restart_watch()
         history_previous = undo_step()
@@ -254,6 +257,7 @@ class KEXEDIT_OT_open(bpy.types.Operator, ImportHelper):
     def invoke(self, context, event):
         # Capture before ImportHelper switches context to the file browser.
         self.target = viewport_target(context)
+        self.window_id = context.window.as_pointer()
         return ImportHelper.invoke(self, context, event)
 
     def execute(self, context):
@@ -261,7 +265,8 @@ class KEXEDIT_OT_open(bpy.types.Operator, ImportHelper):
         path = Path(bpy.path.abspath(self.filepath)).absolute()
         reset(None)
         frame_target = getattr(self, 'target', viewport_target(context))
-        anchor = Anchor(path, context.scene)
+        window_id = getattr(self, 'window_id', context.window.as_pointer() if context.window else None)
+        anchor = Anchor(path, context.scene, window_id)
         watch = Watch(path)
         watch_status = 'Updating'
         bpy.app.timers.register(poll_watch)

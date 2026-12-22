@@ -555,11 +555,40 @@ def blender(archive):
         assert json.loads(path.read_bytes())['initial']['position'] == [1, 3, -2]
         assert bpy.ops.kexedit.clear_path() == {'FINISHED'}
 
+    with saved_ride() as path:
+        layer = bpy.context.view_layer
+        cube, light = (bpy.data.objects[name] for name in ('Cube', 'Light'))
+        for obj in bpy.context.selected_objects:
+            obj.select_set(False)
+        cube.select_set(True)
+        layer.objects.active = cube
+        open_watch(path)
+        cube.select_set(False)
+        light.select_set(True)
+        layer.objects.active = light
+        status('Live')
+        assert layer.objects.active == light and bpy.context.selected_objects == [light], 'Delayed open stole selection'
+        replace(path, before)
+        status('Updating')
+        status('Live')
+        assert layer.objects.active == light and bpy.context.selected_objects == [light], 'Refresh stole selection'
+        bpy.ops.kexedit.clear_path()
+        light.select_set(False)
+        cube.select_set(True)
+        layer.objects.active = cube
+        bpy.ops.object.mode_set(mode='EDIT')
+        open_watch(path)
+        status('Live')
+        assert bpy.context.mode == 'EDIT_MESH' and layer.objects.active == cube
+        bpy.ops.object.mode_set(mode='OBJECT')
+        bpy.ops.kexedit.clear_path()
+
     cli = Path(addon.__file__).with_name('kexedit')
     with saved_ride() as path, hosted(path, cli) as target:
         open_watch(path)
         status('Live')
         obj = addon.anchor.object()
+        assert bpy.context.view_layer.objects.active == obj and bpy.context.selected_objects == [obj], 'Explicit editable open did not select only the anchor'
         assert obj.type == 'EMPTY' and obj.empty_display_type == 'PLAIN_AXES' and all(obj.lock_scale)
         assert len(bpy.data.objects) == len(original[0]) + 1 and list(bpy.data.meshes) == original[1]
         obj.location = (1, 2, 3)
