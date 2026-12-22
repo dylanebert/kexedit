@@ -196,7 +196,6 @@ for (const isolated of [false, true]) test(`host view follows apply, undo and pl
                 await page.goto(new URL("/view", newURL).href);
                 expect((await refused).status()).toBe(403);
                 await expect.soft(alert.getByRole("heading")).toHaveText("Could not open the ride link", { timeout: 2000 });
-                await expect.soft(alert.locator("p")).toHaveText("Run your kexedit host command again for a new link.", { timeout: 2000 });
                 await page.goto("about:blank");
                 await page.goto(newURL);
                 await assertLength("651");
@@ -233,7 +232,7 @@ test("a ride read failure offers copyable diagnostics", async ({ page, context }
             await page.goto(url);
             const alert = page.getByRole("alert");
             await expect.soft(alert.getByRole("heading")).toHaveText("The shared ride is unavailable", { timeout: 2000 });
-            await expect(alert.locator("p")).toHaveText("Run your kexedit host command again, then open the new link.");
+            await expect(alert.locator("p")).toHaveCount(0);
             const detail = alert.locator("pre");
             await expect.soft(detail).toContainText("HTTP 503", { timeout: 2000 });
             await page.evaluate(() => navigator.clipboard.writeText("Not yet copied"));

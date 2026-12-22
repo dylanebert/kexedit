@@ -30,21 +30,12 @@
     let reader: ReturnType<typeof loadSavedRideReader> | undefined;
     const hosted = location.pathname === hostViewPage;
     const sessionKey = "kexedit-host-view-session";
-    const hostViewMessages = {
-        join: {
-            heading: "Could not open the ride link",
-            action: "Run your kexedit host command again for a new link.",
-        },
-        read: {
-            heading: "The shared ride is unavailable",
-            action: "Run your kexedit host command again, then open the new link.",
-        },
-        show: {
-            heading: "The ride could not be displayed",
-            action: "Copy the details below and share them when asking for help.",
-        },
+    const hostViewHeadings = {
+        join: "Could not open the ride link",
+        read: "The shared ride is unavailable",
+        show: "The ride could not be displayed",
     };
-    type HostViewFailure = { heading: string; action: string; detail: string };
+    type HostViewFailure = { heading: string; detail: string };
     let token = hosted ? location.hash.slice(1) : "";
     if (token) history.replaceState(history.state, "", hostViewPage);
     const lifetime = new AbortController();
@@ -55,12 +46,12 @@
     let savedError = $state.raw<HostViewFailure>();
     let copyFeedback = $state<string>();
 
-    function failHostView(step: keyof typeof hostViewMessages, route: string, cause: unknown) {
+    function failHostView(step: keyof typeof hostViewHeadings, route: string, cause: unknown) {
         if (lifetime.signal.aborted) return;
         const reason = cause instanceof Response ? `HTTP ${cause.status}`
             : cause instanceof Error ? `${cause.name}: ${cause.message}` : `Error: ${String(cause)}`;
         savedError = {
-            ...hostViewMessages[step],
+            heading: hostViewHeadings[step],
             detail: `Step: ${step} (${route})\n${reason}\nTime: ${new Date().toISOString()}`,
         };
         copyFeedback = undefined;
@@ -247,7 +238,6 @@
     <div class="startup-capability" role="alert">
         <div class="startup-capability-card">
             <h1>{savedError.heading}</h1>
-            <p class="startup-capability-action">{savedError.action}</p>
             <pre class="startup-capability-detail">{savedError.detail}</pre>
             <button class="startup-capability-copy" type="button" onclick={() => savedError && copyDetails(savedError)}>
                 {copyFeedback ?? "Copy details"}
