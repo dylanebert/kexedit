@@ -59,12 +59,12 @@ angle. Keep lateralG zero throughout the scope. After the arc, normalG holds
 at 1. If the arc ends within a tick, one rate spreads the remaining turn
 over that tick, preserving the exit angle but approximating position and load.
 
---rate <pitch|yaw> <offset-m> <rad/m> previews constant body curvature over
-an interval. Measure the offset in heartline meters from the scope start.
-Use driven v5 pitch, yaw and roll rate lanes, with zero incoming rate on the
-edited lane and zero rate on the other lanes throughout the scope. The edited
-rate is zero before and after the arc. Each crossing tick preserves the angle
-of the covered arc, not the exact within-tick position or load.
+--rate <pitch|yaw> <offset-m> <rad/m> starts a constant-curvature arc at a
+nonnegative offset from the scope start. Both offset and arc length measure
+heartline travel. Use three body-rate lanes. Start the edited lane at zero
+and keep the other rates zero throughout the scope. Within the scope, only
+steps that overlap the arc turn. Each preserves the angle covered on the
+arc, not the exact within-step position or load.
 
 Example: kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
          kexedit apply turn.kex --plan-file plan.json > inverse.json

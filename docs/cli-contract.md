@@ -322,7 +322,8 @@ kexedit distance-preview transport.kex 0 200 2 --rate yaw 1.25 -0.15 > plan.json
 Use `pitch` or `yaw`, a nonnegative heartline offset from the scope start,
 and signed body curvature in rad/m. The selected lane starts at zero, and
 the other two rates must stay zero within the scope. The bake writes timed
-rate transitions and holds; the edited rate is zero outside the arc within
-the scope. The preview reports `axis`, `offsetM`, and `curvatureRadPerM`.
-A seam inside a tick uses one held rate for the angle covered on the arc,
-not a split position or load. Preview again after changing speed.
+rate transitions and holds. Within the scope, only steps overlapping the
+arc turn. A step that crosses either boundary spreads the covered angle
+over the whole step, approximating position and load. The preview reports
+`axis`, `offsetM`, and `curvatureRadPerM`. After changing speed, preview
+and apply again to preserve the arc.
