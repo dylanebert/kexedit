@@ -300,12 +300,12 @@ kexedit distance-preview grade.kex 0 40 2 --level-pitch > plan.json
 This uses constant pitch curvature from the incoming grade to level over
 2 m of **heartline** travel. Convert any rail distance before previewing.
 Select whole pitch transitions in a driven v5 ride with an upright,
-unbanked start, straight-running incoming Normal, and zero lateral force
-and roll rate throughout the scope. The preview reports `endPitchRad` (zero)
+unbanked start. Set incoming `normalG` to the cosine of the pitch angle
+for a straight approach. Keep lateral force and roll rate zero throughout
+the scope. The preview reports `endPitchRad` (zero)
 instead of `endCurvatureRadPerM`. Apply writes ordinary `normalG` transitions,
 then holds 1 g. It refuses an incompatible unselected pitch prescription.
 
 When the arc ends inside a tick, the bake turns by only the angle covered on
 the arc. That tick uses one held rate, so its translation and load differ
-from an exact arc followed by a straight within the same tick. The next
-step uses the level 1 g hold, with no remaining turn.
+from an exact arc followed by a straight within the same tick. The 1 g hold lasts until the next pitch transition.

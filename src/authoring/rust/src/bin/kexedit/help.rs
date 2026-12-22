@@ -53,11 +53,11 @@ rate in the scope. Duration and unselected prescriptions stay fixed.
 unbanked start, zero incoming lateralG, and normalG 1 throughout the scope.
 The result holds lateral force, not curvature, after the ramp.
 
---level-pitch previews a constant pitch curvature from the incoming grade to
-level. Requires an upright, unbanked frame, straight-running incoming normalG,
-and zero lateralG throughout the scope. The result holds normalG 1 after the
-arc. A crossing tick uses one held rate for the angle covered on the arc;
-its position and load do not reproduce a split tick.
+--level-pitch turns the incoming grade to level at constant curvature.
+Start upright and unbanked with normalG equal to the cosine of the pitch
+angle. Keep lateralG zero throughout the scope. After the arc, normalG holds
+at 1. If the arc ends within a tick, one rate spreads the remaining turn
+over that tick, preserving the exit angle but approximating position and load.
 
 Example: kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
          kexedit apply turn.kex --plan-file plan.json > inverse.json
