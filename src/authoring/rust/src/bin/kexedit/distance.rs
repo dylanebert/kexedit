@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use kexedit_authoring::{
-    FileRevision, Json, Lane, SavedRide, Value, bake_scoped_level_pitch, bake_scoped_rate_arc,
+    FileRevision, Lane, Node, SavedRide, Value, bake_scoped_level_pitch, bake_scoped_rate_arc,
     bake_scoped_yaw, parse_unique_json, save_lane_document,
 };
 use serde_json::{json, value::RawValue};
@@ -9,105 +9,60 @@ use serde_json::{json, value::RawValue};
 /// Accept only the preview artifact's guarded batch. The ordinary transaction
 /// checks the old ride and validates the replacement; the summary is not replayed.
 pub fn plan_ops(text: &str) -> Option<&str> {
-    fn fields<'a, const N: usize>(
-        plan: &'a Json,
-        value: &Value,
-        keys: [&str; N],
-    ) -> Option<[&'a Value; N]> {
-        let Value::Object(entries) = value else {
-            return None;
-        };
-        if entries.len() != N {
-            return None;
-        }
-        let mut fields = [&Value::Null; N];
-        for (slot, key) in fields.iter_mut().zip(keys) {
-            let (_, node) = entries
-                .iter()
-                .find(|(name, _)| name.iter().copied().eq(key.encode_utf16()))?;
-            *slot = plan.get(*node);
-        }
-        Some(fields)
-    }
-
     let plan = parse_unique_json(text).ok()?;
-    let [summary, Value::Array(ops)] = fields(&plan, plan.get(plan.root()), ["preview", "ops"])?
+    let field = |entries: &[(Vec<u16>, Node)], key: &str| {
+        let (_, node) = entries
+            .iter()
+            .find(|(name, _)| name.iter().copied().eq(key.encode_utf16()))?;
+        Some(plan.get(*node))
+    };
+    let Value::Object(root) = plan.get(plan.root()) else {
+        return None;
+    };
+    let (Value::Object(summary), Value::Array(ops)) =
+        (field(root, "preview")?, field(root, "ops")?)
     else {
         return None;
     };
     let [op] = ops.as_slice() else { return None };
-    let [Value::Array(path), Value::Object(_), Value::Object(_)] =
-        fields(&plan, plan.get(*op), ["p", "od", "oi"])?
+    let Value::Object(op) = plan.get(*op) else {
+        return None;
+    };
+    let (Value::Array(path), Value::Object(_), Value::Object(_)) =
+        (field(op, "p")?, field(op, "od")?, field(op, "oi")?)
     else {
         return None;
     };
-    let summary_fields = |key| {
-        fields(
-            &plan,
-            summary,
-            ["scope", "bake", "lengthM", key, "durationChangeTicks"],
-        )
+    if root.len() != 2 || op.len() != 3 {
+        return None;
+    }
+
+    let get = |key| field(summary, key);
+    let scope = get("scope")?;
+    let bake = get("bake")?;
+    let (Value::Number(length), Value::Number(0.0)) =
+        (get("lengthM")?, get("durationChangeTicks")?)
+    else {
+        return None;
     };
-    let yaw = summary_fields("endCurvatureRadPerM")
-        .filter(|values| matches!(values[3], Value::Number(k) if k.is_finite()));
-    let pitch =
-        || summary_fields("endPitchRad").filter(|values| matches!(values[3], Value::Number(0.0)));
-    let [scope, bake, length, duration] =
-        if let Some([scope, bake, length, _, duration]) = yaw.or_else(pitch) {
-            [scope, bake, length, duration]
-        } else {
-            let [
-                scope,
-                bake,
-                length @ Value::Number(meters),
-                duration,
-                Value::String(axis),
-                Value::Number(offset),
-                Value::Number(curvature),
-                Value::Number(taper),
-            ] = fields(
-                &plan,
-                summary,
-                [
-                    "scope",
-                    "bake",
-                    "lengthM",
-                    "durationChangeTicks",
-                    "axis",
-                    "offsetM",
-                    "curvatureRadPerM",
-                    "taperM",
-                ],
-            )
-            .or_else(|| {
-                fields(
-                    &plan,
-                    summary,
-                    [
-                        "scope",
-                        "bake",
-                        "lengthM",
-                        "durationChangeTicks",
-                        "axis",
-                        "offsetM",
-                        "curvatureRadPerM",
-                    ],
-                )
-                .map(|[scope, bake, length, duration, axis, offset, curvature]| {
-                    [
-                        scope,
-                        bake,
-                        length,
-                        duration,
-                        axis,
-                        offset,
-                        curvature,
-                        &Value::Number(0.0),
-                    ]
-                })
-            })?
+    match summary.len() {
+        5 => {
+            if !matches!(get("endCurvatureRadPerM"), Some(Value::Number(k)) if k.is_finite())
+                && !matches!(get("endPitchRad"), Some(Value::Number(0.0)))
+            {
+                return None;
+            }
+        }
+        7 | 8 => {
+            let (Value::String(axis), Value::Number(offset), Value::Number(curvature)) =
+                (get("axis")?, get("offsetM")?, get("curvatureRadPerM")?)
             else {
                 return None;
+            };
+            let taper = match get("taperM") {
+                None if summary.len() == 7 => 0.0,
+                Some(Value::Number(taper)) if summary.len() == 8 => *taper,
+                _ => return None,
             };
             if !["pitch", "yaw"]
                 .into_iter()
@@ -115,15 +70,13 @@ pub fn plan_ops(text: &str) -> Option<&str> {
                 || !offset.is_finite()
                 || *offset < 0.0
                 || !curvature.is_finite()
-                || !(*taper >= 0.0 && *taper <= *meters / 2.0)
+                || !(taper >= 0.0 && taper <= *length / 2.0)
             {
                 return None;
             }
-            [scope, bake, length, duration]
-        };
-    let (Value::Number(length), Value::Number(0.0)) = (length, duration) else {
-        return None;
-    };
+        }
+        _ => return None,
+    }
     let range = |value: &Value| {
         let Value::Array(items) = value else {
             return None;
