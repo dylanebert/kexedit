@@ -143,9 +143,15 @@ if (controls) test("release reader selects execution ticks, falling back only fo
     published.dispose();
     verify(sentinel(refused.text), refused);
 
-    replaceOnce(join(source, authoring, "src/bin/kexedit_view.rs"),
-        "|execution| execution.execution().ticks(),",
-        "|_| self.solved.prefix.trajectory.rows.as_slice(),");
+    // Only the wrong-source mutant needs policy rows alongside execution.
+    const binding = join(source, authoring, "src/bin/kexedit_view.rs");
+    replaceOnce(binding, "struct Published {", "struct Published { policy: Vec<Row>,");
+    replaceOnce(binding, "Ok(Published {", `let mut solved = solved;
+        let policy = if solved.execution.is_some() {
+            std::mem::take(&mut solved.prefix.trajectory.rows)
+        } else { Vec::new() };
+        Ok(Published { policy,`);
+    replaceOnce(binding, "|execution| execution.execution().ticks(),", "|_| self.policy.as_slice(),");
     const policy = createSavedRideReader(build(source, join(dir, "policy"), 9_000));
     rejects(() => verify(policy(complete.text), marked), "v1 endpoint ticks row 0 speed: expected 16, got 15");
     verify(policy(refused.text), refused);
