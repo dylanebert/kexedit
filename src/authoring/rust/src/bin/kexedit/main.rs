@@ -268,7 +268,7 @@ fn main() -> ExitCode {
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err((code, message)) => {
-            eprintln!("{message}");
+            let _ = writeln!(io::stderr().lock(), "{message}");
             ExitCode::from(code)
         }
     }
