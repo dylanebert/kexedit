@@ -39,7 +39,7 @@ pub use state::{InitialState, RideConstants, RideState, StateError, read_state};
 #[cfg(feature = "motion")]
 mod driven_arc;
 #[cfg(feature = "motion")]
-pub use driven_arc::{DrivenArcError, resolve_driven_arc};
+pub use driven_arc::{DrivenArcError, bake_driven_yaw_smoothstep, resolve_driven_arc};
 #[cfg(feature = "motion")]
 mod legacy_ride;
 #[cfg(feature = "motion")]
