@@ -138,6 +138,29 @@ impl Writer {
 
 #[cfg(unix)]
 impl Writer {
+    fn revision(&self) -> io::Result<String> {
+        use std::os::unix::fs::MetadataExt;
+        let info = self.ride.metadata()?;
+        let ns = |seconds, nanos| i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+        Ok(format!(
+            "{}:{}:{}:{}:{}",
+            info.dev(),
+            info.ino(),
+            info.size(),
+            ns(info.mtime(), info.mtime_nsec()),
+            ns(info.ctime(), info.ctime_nsec())
+        ))
+    }
+
+    fn ensure_revision(&self, expected: &str) -> io::Result<()> {
+        if self.revision()? != expected {
+            return Err(io::Error::other(
+                "The ride was saved again; Blender did not apply this edit.",
+            ));
+        }
+        Ok(())
+    }
+
     fn unpublish_host(&mut self) -> io::Result<()> {
         if self.host_published {
             self._lock.directory.remove_file(c"host-target")?;
@@ -224,35 +247,37 @@ impl Session {
         expected: &str,
         ops: &str,
     ) -> Result<String, String> {
+        self.apply_for_file_with(path, expected, ops, || Ok(()))
+    }
+
+    #[cfg(unix)]
+    fn apply_for_file_with(
+        &mut self,
+        path: &str,
+        expected: &str,
+        ops: &str,
+        before_rename: impl FnOnce() -> io::Result<()>,
+    ) -> Result<String, String> {
         if self.writer.file != std::path::Path::new(path) {
             return Err("writer owns a different ride".into());
         }
         self.writer
             .ensure_current()
             .map_err(|err| err.to_string())?;
-        if self.revision()? != expected {
-            return Err("The ride was saved again; Blender did not apply this edit.".into());
-        }
-        self.edit(Edit::Apply, Some(Ops::Inline(ops)))?;
+        self.writer
+            .ensure_revision(expected)
+            .map_err(|err| err.to_string())?;
+        self.edit_with(Edit::Apply, Some(Ops::Inline(ops)), |writer, bytes| {
+            replace_guarded(writer, bytes, fs::File::sync_all, |writer| {
+                before_rename()?;
+                writer.ensure_revision(expected)
+            })
+        })?;
         let after = self
+            .writer
             .revision()
             .map_err(|err| format!("Edit saved; cannot read its revision: {err}"))?;
         Ok(serde_json::json!(after).to_string())
-    }
-
-    #[cfg(unix)]
-    fn revision(&self) -> Result<String, String> {
-        use std::os::unix::fs::MetadataExt;
-        let info = self.writer.ride.metadata().map_err(|err| err.to_string())?;
-        let ns = |seconds, nanos| i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
-        Ok(format!(
-            "{}:{}:{}:{}:{}",
-            info.dev(),
-            info.ino(),
-            info.size(),
-            ns(info.mtime(), info.mtime_nsec()),
-            ns(info.ctime(), info.ctime_nsec())
-        ))
     }
 
     #[cfg(unix)]
@@ -442,6 +467,16 @@ fn replace_with_sync(
     bytes: &str,
     sync: impl FnOnce(&fs::File) -> io::Result<()>,
 ) -> Result<(), ReplaceError> {
+    replace_guarded(writer, bytes, sync, |_| Ok(()))
+}
+
+#[cfg(unix)]
+fn replace_guarded(
+    writer: &mut Writer,
+    bytes: &str,
+    sync: impl FnOnce(&fs::File) -> io::Result<()>,
+    guard: impl FnOnce(&Writer) -> io::Result<()>,
+) -> Result<(), ReplaceError> {
     writer.ensure_current().map_err(ReplaceError::NotReplaced)?;
     let permissions = writer
         .ride
@@ -449,7 +484,10 @@ fn replace_with_sync(
         .map_err(ReplaceError::NotReplaced)?
         .permissions();
     writer.ride = stage_and_rename(&writer.parent, &writer.name, bytes, permissions, || {
-        writer.ensure_current()
+        writer.ensure_current()?;
+        // The writer lock coordinates KexEdit clients only. An outside writer
+        // can still race between this last check and rename.
+        guard(writer)
     })
     .map_err(ReplaceError::NotReplaced)?;
     sync(writer.parent.file()).map_err(ReplaceError::Replaced)
@@ -526,6 +564,26 @@ mod tests {
 
     const RIDE: &str = include_str!("../../../../first-drop.kex");
     const EDIT: &str = r#"[{"p":["initial","speed"],"od":6.7,"oi":0}]"#;
+    #[cfg(unix)]
+    #[test]
+    fn conditional_edit_refuses_in_place_save_during_staging() {
+        let scratch = Scratch::new("conditional-staging");
+        let path = scratch.0.0.join("ride.kex");
+        fs::write(&path, RIDE).unwrap();
+        let path = path.canonicalize().unwrap();
+        let mut session = Session::open(path.to_str().unwrap()).unwrap();
+        let expected = session.writer.revision().unwrap();
+        let intervening = RIDE.replace("6.7", "7.1 ");
+        let error = session
+            .apply_for_file_with(path.to_str().unwrap(), &expected, EDIT, || {
+                fs::write(&path, &intervening)
+            })
+            .unwrap_err();
+        assert!(error.contains("saved again"), "{error}");
+        assert_eq!(fs::read_to_string(path).unwrap(), intervening);
+        assert!(session.history.is_empty());
+    }
+
     const INVERSE: &str = "[{\"p\":[\"initial\",\"speed\"],\"od\":0,\"oi\":6.7}]\n";
 
     struct Scratch(PrivateDir);

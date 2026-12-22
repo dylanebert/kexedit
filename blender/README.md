@@ -10,7 +10,7 @@ Leave **Show Overlays** on. Each Blender unit represents one meter: +Y forward, 
 
 In Object Mode, select the Plain Axes anchor in the viewport or Outliner. For an editable v5 ride, use **G** to move the starting frame, **R** to rotate it, or **R**, **R** for trackball rotation. Confirm to save and re-solve with gravity unchanged; **Esc** cancels without saving. Blender Undo restores the pose unless another client has saved the ride since the Blender edit. The heartline and ticks are an overlay, not selectable geometry. Other ride versions are read-only.
 
-The panel reports where the solve ended. A stalled or unsatisfiable ride shows only its solved prefix. External saves refresh the anchor and overlay. **Clear** stops following the file and removes both. The overlay isn't stored in the blend file.
+The panel reports where the solve ended. A stalled or unsatisfiable ride shows only its solved prefix. External saves refresh the anchor and overlay. Use KexEdit to write while Blender is editing: the add-on checks the file again just before replacement, but a writer that ignores KexEdit’s lock can still race with that replacement. **Clear** stops following the file and removes both. The overlay isn't stored in the blend file.
 
 ## Build and check from the repository root
 
