@@ -1,6 +1,10 @@
 #![cfg(feature = "motion")]
 
-use kexedit_authoring::{DrivenArcError, bake_driven_yaw_smoothstep, resolve_driven_arc};
+use kexedit_authoring::{
+    DrivenArcError, Energy as LaneEnergy, FileRevision, Lane, Shape as LaneShape, Transition,
+    bake_driven_yaw_smoothstep, read_lane_document, read_ride_envelope, resolve_driven_arc,
+    save_lane_document, solve_shaped_ride,
+};
 use kexedit_trajectory_kernel::{
     State,
     motion::{Error, Source, evaluate_prefix},
@@ -122,7 +126,37 @@ fn driven_arc_equal_distance() {
 const EXTENT: f64 = 5.0;
 const CROSSING_TICK: usize = 53;
 
-fn bake(scope: usize) -> Result<Vec<Intent>, DrivenArcError> {
+fn solve_baked(
+    transitions: Vec<Transition>,
+    length: usize,
+    speed: f64,
+    target: f64,
+) -> Publication {
+    // Start with an ordinary editable force document, then save and reopen
+    // the generated transitions through the same v5 reader as the CLI.
+    let source = r#"{
+        "version":5,"length":1,
+        "initial":{"position":[0,0,0],"rotation":[0,0,0,1],"speed":10},
+        "constants":{"g":9.81,"heartToCom":0,"heartToRail":-1.2,"mass":1,"friction":0,"drag":0},
+        "initialLanes":{"pitch":{"quantity":"normalG","value":1},
+            "yaw":{"quantity":"lateralG","value":0},
+            "roll":{"quantity":"rollRadPerSecond","value":0}},
+        "transitions":[],"energy":{"kind":"driven","target":1,"accel":2}
+    }"#;
+    let read = |bytes| read_lane_document(&read_ride_envelope(bytes).unwrap().fields).unwrap();
+    let mut doc = read(source);
+    doc.length = length as f64;
+    doc.state.initial.speed = speed;
+    doc.energy = LaneEnergy::Driven { target, accel: 2.0 };
+    doc.transitions = transitions;
+    let saved = save_lane_document(&doc, FileRevision::Stamped);
+    let solved = solve_shaped_ride(&read(&saved)).unwrap().prefix.trajectory;
+    assert!(matches!(solved.verdict, Verdict::Complete));
+    assert_eq!(solved.end_tick(), length);
+    solved
+}
+
+fn bake(scope: usize) -> Result<Vec<Transition>, DrivenArcError> {
     bake_driven_yaw_smoothstep(
         EXTENT,
         1.0 / RADIUS,
@@ -135,22 +169,21 @@ fn bake(scope: usize) -> Result<Vec<Intent>, DrivenArcError> {
 }
 
 // Analytic braking and antiderivative of the spatial curvature. Beyond
-// the spatial endpoint the reference moves along the endpoint tangent.
+// the spatial endpoint the reference holds the destination curvature.
 fn station(t: f64) -> f64 {
     t * (10.0 - t)
 }
 
 fn heading(s: f64) -> f64 {
     let u = (s / EXTENT).min(1.0);
-    EXTENT / RADIUS * (u.powi(3) - 0.5 * u.powi(4))
+    (EXTENT * (u.powi(3) - 0.5 * u.powi(4)) + (s - EXTENT).max(0.0)) / RADIUS
 }
 
 #[test]
 fn driven_profile_interior_extent_and_loads() {
-    let intents = bake(54).unwrap();
-    assert_eq!(intents.len(), CROSSING_TICK);
-    let solved = solve(&intents).unwrap();
-    assert!(matches!(solved.verdict, Verdict::Complete));
+    let transitions = bake(54).unwrap();
+    assert_eq!(transitions.len(), CROSSING_TICK);
+    let solved = solve_baked(transitions, CROSSING_TICK, 10.0, 1.0);
     let mut position = [0.0; 3];
     let mut max_pose_error: f64 = 0.0;
     let mut max_load_error: f64 = 0.0;
@@ -170,7 +203,7 @@ fn driven_profile_interior_extent_and_loads() {
         let yaw = 2.0 * f64::from(row.rotation[1]).atan2(row.rotation[3].into());
         close(&format!("heading at tick {tick}"), yaw, theta, 2e-8);
         // Independent midpoint quadrature in space, ~1.6 mm panels. Split
-        // exactly at 5 m so the entire remainder uses the endpoint tangent.
+        // exactly at 5 m to integrate the destination-curvature remainder.
         for (from, to) in [(prev, s.min(EXTENT)), (s.min(EXTENT), s)] {
             let ds = (to - from) / 64.0;
             for j in 0..64 {
@@ -219,54 +252,90 @@ fn driven_profile_interior_extent_and_loads() {
             -2.0 / CONSTANTS.g,
             1e-7,
         );
-        if tick < CROSSING_TICK {
-            let u = s / EXTENT;
-            let instantaneous = -v * v * u * u * (3.0 - 2.0 * u) / (RADIUS * CONSTANTS.g);
-            max_instant_error = max_instant_error.max((observed.lateral - instantaneous).abs());
+        let u = (s / EXTENT).min(1.0);
+        let instantaneous = -v * v * u * u * (3.0 - 2.0 * u) / (RADIUS * CONSTANTS.g);
+        max_instant_error = max_instant_error.max((observed.lateral - instantaneous).abs());
+        close(
+            &format!("instantaneous lateral g at tick {tick}"),
+            observed.lateral,
+            instantaneous,
+            0.008,
+        );
+        if tick == CROSSING_TICK {
+            // A truncated ramp would unload by ~0.087 g, not the small
+            // end-versus-midpoint difference on a driven tick.
             close(
-                &format!("instantaneous lateral g at tick {tick}"),
+                "crossing load against destination",
                 observed.lateral,
                 instantaneous,
-                0.008,
+                0.0005,
             );
         }
     }
     close("remainder travel", station(0.53) - EXTENT, 0.0191, 1e-14);
     eprintln!(
-        "profile maxima: {max_pose_error:.8} m/component, {max_load_error:.9} g held, {max_instant_error:.7} g vs instantaneous before crossing"
+        "profile maxima: {max_pose_error:.8} m/component, {max_load_error:.9} g held, {max_instant_error:.7} g vs instantaneous"
     );
 }
 
 #[test]
 fn driven_profile_force_handoff() {
-    let mut intents = bake(CROSSING_TICK).unwrap();
+    let mut transitions = bake(CROSSING_TICK).unwrap();
+    // A preceding straight, zero-lateral-force tick arrives at 10 m/s.
+    let start = 1;
+    for span in &mut transitions {
+        span.start += start as f64;
+        span.end += start as f64;
+    }
+    let crossing_tick = start + CROSSING_TICK;
     let t = CROSSING_TICK as f64 / RATE;
-    let theta = heading(EXTENT);
-    let yaw = RATE * (theta - heading(station(t - 1.0 / RATE)));
-    let handoff_load = -(10.0 - 2.0 * t) * yaw / CONSTANTS.g;
-    intents.push(Intent {
-        shape: Shape::Forces {
-            normal: 1.0,
-            lateral: handoff_load,
-            roll: 0.0,
-        },
-        energy: Energy::Driven {
-            target: 1.0,
-            accel: 2.0,
-        },
+    let theta = heading(station(t));
+    let v = 10.0 - 2.0 * t;
+    let handoff_yaw = RATE * (theta - heading(station(t - 1.0 / RATE)));
+    let handoff_load = -v * handoff_yaw / CONSTANTS.g;
+    let next = crossing_tick + 1;
+    let held_force = -v * v / (RADIUS * CONSTANTS.g);
+    close(
+        "authored destination",
+        transitions.last().unwrap().to,
+        held_force,
+        1e-12,
+    );
+    // Leave a gap after the bake, then let an ordinary timed force
+    // transition take its incoming value from the baked destination.
+    let following_to = -0.2;
+    transitions.push(Transition {
+        lane: Lane::Yaw,
+        quantity: "lateralG",
+        start: next as f64,
+        end: (next + 1) as f64,
+        to: following_to,
+        shape: LaneShape::Preset("linear"),
     });
-    let solved = solve(&intents).unwrap();
-    assert!(matches!(solved.verdict, Verdict::Complete));
-    let next = CROSSING_TICK + 1;
+    let solved = solve_baked(transitions, next + 1, 10.02, 1.0);
+    let yaw = v / RADIUS;
     let observe = |tick| at_tick(&solved.rows, &solved.verdict, CONSTANTS.g, tick as f64).unwrap();
     close(
+        "initial yaw rate",
+        solved.inputs[start].omega[1],
+        RATE * heading(station(1.0 / RATE)),
+        1e-12,
+    );
+    close("incoming lateral g", observe(start).lateral, 0.0, 1e-7);
+    close(
+        "first tick lateral g",
+        observe(start + 1).lateral,
+        -9.98 * RATE * heading(station(1.0 / RATE)) / CONSTANTS.g,
+        1e-7,
+    );
+    close(
         "handoff incoming lateral g",
-        observe(CROSSING_TICK).lateral,
+        observe(crossing_tick).lateral,
         handoff_load,
         1e-7,
     );
     // Force inversion uses incoming speed; observation uses arrival speed.
-    let end_speed = 10.0 - 2.0 * next as f64 / RATE;
+    let end_speed = v - 2.0 / RATE;
     let end_load = -end_speed * yaw / CONSTANTS.g;
     close(
         "handoff outgoing lateral g",
@@ -276,18 +345,18 @@ fn driven_profile_force_handoff() {
     );
     close(
         "handoff resolved yaw rate",
-        solved.inputs[CROSSING_TICK].omega[1],
+        solved.inputs[crossing_tick].omega[1],
         yaw,
         1e-12,
     );
     let end = &solved.rows[next];
     let end_heading = 2.0 * f64::from(end.rotation[1]).atan2(end.rotation[3].into());
     close("handoff heading", end_heading, theta + yaw / RATE, 2e-8);
-    let ds = station(next as f64 / RATE) - station(t);
+    let ds = station(t + 1.0 / RATE) - station(t);
     let middle = theta + yaw / (2.0 * RATE);
     let half_turn = yaw / (2.0 * RATE);
     let chord = ds * half_turn.sin() / half_turn;
-    let crossing = &solved.rows[CROSSING_TICK];
+    let crossing = &solved.rows[crossing_tick];
     close(
         "handoff displacement x",
         f64::from(end.position[0]) - f64::from(crossing.position[0]),
@@ -300,62 +369,48 @@ fn driven_profile_force_handoff() {
         -chord * middle.cos(),
         5e-7,
     );
-    eprintln!("force handoff: {handoff_load:.8} g incoming, {end_load:.8} g next arrival");
+    let following_sample = (held_force + following_to) / 2.0;
+    close(
+        "timed force starts from the baked destination",
+        solved.inputs[next].omega[1],
+        -CONSTANTS.g * following_sample / end_speed,
+        1e-12,
+    );
+    close(
+        "handoff lateral load continuity",
+        observe(next).lateral,
+        observe(crossing_tick).lateral,
+        0.002,
+    );
+    eprintln!(
+        "force handoff: {handoff_load:.8} g arriving, {held_force:.8} g destination, {end_load:.8} g after one held tick"
+    );
 }
 
 #[test]
-fn driven_profile_v5_rate_encoding_and_handoff_blocker() {
-    use kexedit_authoring::{parse_unique_json, read_lane_document, read_shaped_prescriptions};
-    use serde_json::json;
-
-    let intents = bake(CROSSING_TICK).unwrap();
-    // With a fixed seed, one linear destination per tick is sufficient
-    // to encode every rate at its tick center, without any shape controls.
-    // This covers the timing syntax, not the supported lane combinations.
-    let mut from = 0.0;
-    let mut transitions = Vec::new();
-    for (start, intent) in intents.iter().enumerate() {
-        let Shape::Rates([_, yaw, _]) = intent.shape else {
-            panic!("not timed rates")
-        };
-        let to = 2.0 * yaw - from;
-        transitions.push(json!({
-            "lane": "yaw", "quantity": "yawRadPerSecond", "start": start,
-            "end": start + 1, "to": to, "shape": {"id": "linear", "params": null}
-        }));
-        from = to;
+fn driven_profile_aligned_extent_needs_no_extra_tick() {
+    for scope in [51, 50] {
+        let transitions = bake_driven_yaw_smoothstep(
+            EXTENT,
+            1.0 / RADIUS,
+            10.0,
+            (10.0, 2.0),
+            scope,
+            RATE,
+            CONSTANTS,
+        )
+        .unwrap();
+        assert_eq!(transitions.len(), 50, "5 m at 10 m/s with scope {scope}");
+        let solved = solve_baked(transitions, 50, 10.0, 10.0);
+        let end = &solved.rows[50];
+        close("aligned station", end.distance.into(), EXTENT, 1e-7);
+        close(
+            "aligned heading",
+            2.0 * f64::from(end.rotation[1]).atan2(end.rotation[3].into()),
+            heading(EXTENT),
+            2e-8,
+        );
     }
-    let mut fields = json!({
-        "version": 5, "length": CROSSING_TICK,
-        "initial": {"position": [0,0,0], "rotation": [0,0,0,1], "speed": 10},
-        "constants": {"g": 9.81, "heartToCom": 0, "mass": 1, "friction": 0, "drag": 0},
-        "initialLanes": {
-            "pitch": {"quantity": "pitchRadPerSecond", "value": 0},
-            "yaw": {"quantity": "yawRadPerSecond", "value": 0},
-            "roll": {"quantity": "rollRadPerSecond", "value": 0}
-        },
-        "transitions": transitions,
-        "energy": {"kind": "driven", "target": 1, "accel": 2}
-    });
-    let read = |fields: &serde_json::Value| {
-        read_lane_document(&parse_unique_json(&fields.to_string()).unwrap())
-    };
-    let doc = read(&fields).expect("v5 accepts the timed rate parameter syntax");
-    let Err(error) = read_shaped_prescriptions(&doc) else {
-        panic!("v5 unexpectedly supports body rates");
-    };
-    assert!(error.contains("unsupported lane combination (pitchRadPerSecond, yawRadPerSecond, rollRadPerSecond, none)"), "{error}");
-
-    fields["length"] = json!(CROSSING_TICK + 1);
-    fields["transitions"].as_array_mut().unwrap().push(json!({
-        "lane": "yaw", "quantity": "lateralG", "start": CROSSING_TICK,
-        "end": CROSSING_TICK + 1, "to": -0.32072, "shape": {"id": "linear", "params": null}
-    }));
-    let error = String::from_utf16_lossy(read(&fields).unwrap_err().diagnostic());
-    assert!(
-        error.contains("unsupported handoff from yawRadPerSecond to lateralG"),
-        "{error}"
-    );
 }
 
 #[test]
@@ -365,7 +420,15 @@ fn driven_profile_refuses_scope_and_stall() {
     };
     close("missing scope", remaining_m, EXTENT - station(0.52), 1e-12);
     assert!(matches!(
-        bake_driven_yaw_smoothstep(EXTENT, 1.0 / RADIUS, 0.02, (0.0, 2.0), 2, RATE, CONSTANTS),
+        bake_driven_yaw_smoothstep(
+            EXTENT,
+            1.0 / RADIUS,
+            10.0,
+            (0.0, 1000.0),
+            2,
+            RATE,
+            CONSTANTS
+        ),
         Err(DrivenArcError::NonForward { tick: 1 })
     ));
 }

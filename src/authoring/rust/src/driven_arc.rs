@@ -1,3 +1,4 @@
+use crate::{Lane, Shape as LaneShape, Transition};
 use kexedit_trajectory_kernel::{
     State,
     policy::{self, Constants, Energy, Intent, Shape, Stop},
@@ -31,29 +32,40 @@ pub fn resolve_driven_arc(
     if !per_meter.into_iter().all(f64::is_finite) {
         return Err(DrivenArcError::InvalidInput);
     }
-    resolve_driven(
+    let energy = Energy::Driven { target, accel };
+    let mut intents = Vec::new();
+    probe_driven(
         incoming_speed,
         target,
         accel,
         ticks,
         rate,
         constants,
-        |travel| {
-            (
-                per_meter.map(|curvature| curvature * (travel * rate)),
-                false,
-            )
+        |_, next, tick| {
+            let omega = per_meter.map(|curvature| curvature * (next.distance * rate));
+            if !omega.into_iter().all(f64::is_finite) {
+                return Err(DrivenArcError::NonFinite { tick });
+            }
+            intents.push(Intent {
+                shape: Shape::Rates(omega),
+                energy,
+            });
+            Ok(false)
         },
-    )
+    )?;
+    Ok(intents)
 }
 
-/// Bake a planar yaw curvature ramp from zero to `end_curvature` (rad/m)
-/// over `length_m` meters of heartline travel. The crossing tick integrates
-/// curvature only through the spatial endpoint: its remaining travel adds
-/// no angle. The resulting angular increment is spread over the full tick
-/// by the ordinary timed rate. The caller owns any following prescription.
-/// `drive` is (target speed in m/s, acceleration limit in m/s²).
-/// Returns the shortest whole-tick prefix that covers the requested extent.
+/// Bake a level, zero-bank yaw curvature ramp from zero to `end_curvature`
+/// (rad/m) over `length_m` meters of heartline travel into v5 lateral force
+/// transitions. The crossing tick uses destination curvature after the
+/// spatial endpoint. The returned transitions start at local tick zero,
+/// take incoming lateral force zero, and require normal 1 g and roll rate
+/// zero throughout. The final destination is the force for destination
+/// curvature at the final tick's arrival speed; v5 holds that force, not
+/// curvature, after the bake. `drive` is (target m/s, acceleration limit m/s²).
+/// Returns the shortest whole-tick prefix covering the ramp, or refuses if
+/// it does not fit `scope_ticks`.
 pub fn bake_driven_yaw_smoothstep(
     length_m: f64,
     end_curvature: f64,
@@ -62,49 +74,103 @@ pub fn bake_driven_yaw_smoothstep(
     scope_ticks: usize,
     rate: f64,
     constants: Constants,
-) -> Result<Vec<Intent>, DrivenArcError> {
+) -> Result<Vec<Transition>, DrivenArcError> {
     if !(length_m > 0.0 && length_m.is_finite() && end_curvature.is_finite()) {
         return Err(DrivenArcError::InvalidInput);
     }
     let (target, accel) = drive;
-    let mut remaining_m = length_m;
-    let intents = resolve_driven(
+    let energy = Energy::Driven { target, accel };
+    let mut station = 0.0;
+    let mut correction = 0.0;
+    let mut from_force = 0.0;
+    let mut transitions = Vec::new();
+    probe_driven(
         incoming_speed,
         target,
         accel,
         scope_ticks,
         rate,
         constants,
-        |travel| {
-            let covered = travel.min(remaining_m);
-            let from = (length_m - remaining_m) / length_m;
-            remaining_m -= covered;
-            let to = (length_m - remaining_m) / length_m;
+        |incoming, next, tick| {
+            let travel = next.distance;
+            let remaining = length_m - station;
+            let from = station / length_m;
+            // Compensated addition keeps an aligned endpoint from acquiring a
+            // spurious extra tick through repeatedly subtracting travel.
+            let corrected = travel - correction;
+            let end = station + corrected;
+            correction = (end - station) - corrected;
+            station = end;
+            let done = station >= length_m;
+            let covered = if done { remaining.min(travel) } else { travel };
+            let to = station.min(length_m) / length_m;
             let smoothstep = |u: f64| u * u * (3.0 - 2.0 * u);
-            // Simpson is exact for the cubic curvature on this interval.
+            // Simpson is exact for the cubic curvature on the ramp portion.
             let mean =
                 (smoothstep(from) + 4.0 * smoothstep((from + to) / 2.0) + smoothstep(to)) / 6.0;
-            (
-                [0.0, mean * end_curvature * covered * rate, 0.0],
-                remaining_m == 0.0,
+            let yaw = end_curvature * (mean * covered + (travel - covered)) * rate;
+            // On a level planar path gravity is all normal, pitch is zero,
+            // and the force policy resolves yaw as -g * lateral / incoming speed.
+            let lateral = -yaw * incoming.speed / constants.g;
+            let (to, shape) = if done {
+                let to = -end_curvature * next.speed * next.speed / constants.g;
+                // Pin both ends and the center sample. Equal cubic controls
+                // each contribute 3/8 at the center; the ends contribute 1/8.
+                let control = (lateral - (from_force + to) / 8.0) * (4.0 / 3.0);
+                (to, LaneShape::Bezier([control; 2]))
+            } else {
+                // One linear destination puts the requested force at the tick center.
+                (2.0 * lateral - from_force, LaneShape::Preset("linear"))
+            };
+            if ![lateral, to].into_iter().all(f64::is_finite)
+                || matches!(shape, LaneShape::Bezier([control, _]) if !control.is_finite())
+            {
+                return Err(DrivenArcError::NonFinite { tick });
+            }
+            // Enforce the ordinary force policy's domain without duplicating
+            // its incoming-speed floor or other refusal thresholds.
+            policy::advance(
+                incoming,
+                Shape::Forces {
+                    normal: 1.0,
+                    lateral,
+                    roll: 0.0,
+                },
+                energy,
+                rate,
+                constants,
+                tick,
             )
+            .map_err(DrivenArcError::Motion)?;
+            transitions.push(Transition {
+                lane: Lane::Yaw,
+                quantity: "lateralG",
+                start: tick as f64,
+                end: (tick + 1) as f64,
+                to,
+                shape,
+            });
+            from_force = to;
+            Ok(done)
         },
     )?;
-    if remaining_m > 0.0 {
-        return Err(DrivenArcError::InsufficientScope { remaining_m });
+    if station < length_m {
+        return Err(DrivenArcError::InsufficientScope {
+            remaining_m: length_m - station,
+        });
     }
-    Ok(intents)
+    Ok(transitions)
 }
 
-fn resolve_driven(
+fn probe_driven(
     incoming_speed: f64,
     target: f64,
     accel: f64,
     ticks: usize,
     rate: f64,
     constants: Constants,
-    mut rates: impl FnMut(f64) -> ([f64; 3], bool),
-) -> Result<Vec<Intent>, DrivenArcError> {
+    mut visit: impl FnMut(&State, &State, usize) -> Result<bool, DrivenArcError>,
+) -> Result<(), DrivenArcError> {
     if ticks == 0
         || !(rate > 0.0 && rate.is_finite())
         || !(accel >= 0.0 && accel.is_finite())
@@ -119,7 +185,6 @@ fn resolve_driven(
         speed: incoming_speed,
         distance: 0.0,
     };
-    let mut intents = Vec::new();
     for tick in 0..ticks {
         // For driven timed rates, longitudinal motion is independent of pose
         // and rates. Probe one straight tick from distance zero to read the
@@ -139,18 +204,10 @@ fn resolve_driven(
         if probe.speed < 0.0 || next.speed < 0.0 || next.distance <= 0.0 {
             return Err(DrivenArcError::NonForward { tick });
         }
-        let (omega, done) = rates(next.distance);
-        if !omega.into_iter().all(f64::is_finite) {
-            return Err(DrivenArcError::NonFinite { tick });
-        }
-        intents.push(Intent {
-            shape: Shape::Rates(omega),
-            energy,
-        });
-        if done {
+        if visit(&probe, &next, tick)? {
             break;
         }
         probe.speed = next.speed;
     }
-    Ok(intents)
+    Ok(())
 }
