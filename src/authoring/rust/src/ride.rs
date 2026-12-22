@@ -14,33 +14,38 @@ impl From<&Energy> for policy::Energy {
     }
 }
 
+pub(crate) fn source<'a>(
+    state: &RideState,
+    length: f64,
+    intents: &'a [policy::Intent],
+) -> motion::Source<'a> {
+    let c = &state.constants;
+    motion::Source {
+        length,
+        intents,
+        initial: State {
+            position: state.initial.position,
+            rotation: state.initial.rotation,
+            speed: state.initial.speed,
+            distance: 0.0,
+        },
+        rate: SAVED_RIDE_RATE,
+        constants: policy::Constants {
+            g: c.g,
+            heart_to_com: c.heart_to_com,
+            heart_to_rail: c.heart_to_rail,
+            mass: c.mass,
+            friction: c.friction,
+            drag: c.drag,
+        },
+    }
+}
+
 pub(crate) fn evaluate_ride(
     state: &RideState,
     length: f64,
     intents: &[policy::Intent],
 ) -> Result<motion::Evaluation, String> {
-    let constants = &state.constants;
-    motion::evaluate(
-        motion::Source {
-            length,
-            intents,
-            initial: State {
-                position: state.initial.position,
-                rotation: state.initial.rotation,
-                speed: state.initial.speed,
-                distance: 0.0,
-            },
-            rate: SAVED_RIDE_RATE,
-            constants: policy::Constants {
-                g: constants.g,
-                heart_to_com: constants.heart_to_com,
-                heart_to_rail: constants.heart_to_rail,
-                mass: constants.mass,
-                friction: constants.friction,
-                drag: constants.drag,
-            },
-        },
-        None,
-    )
-    .map_err(|error| error.diagnostic().to_owned())
+    motion::evaluate(source(state, length, intents), None)
+        .map_err(|error| error.diagnostic().to_owned())
 }

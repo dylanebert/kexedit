@@ -36,6 +36,10 @@ pub use sampled_document::{
 pub use save::{save_lane_document, save_sampled_document};
 pub use state::{InitialState, RideConstants, RideState, StateError, read_state};
 
+#[cfg(feature = "cli")]
+mod distance_edit;
+#[cfg(feature = "cli")]
+pub use distance_edit::bake_scoped_yaw;
 #[cfg(feature = "motion")]
 mod driven_arc;
 #[cfg(feature = "motion")]

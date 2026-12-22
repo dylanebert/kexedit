@@ -15,7 +15,7 @@ use kexedit_authoring::SavedRide;
 use serde_json::{Value, json};
 
 use super::{
-    Failure, Live, Read, View, capture,
+    Failure, Live, Read, View, capture, distance,
     file_edit::{Edit, Ops, Session},
     help, input_error, inspect, parse_read,
     viewer::Viewer,
@@ -33,6 +33,7 @@ pub fn client(target: &str, action: Live<'_>) -> Reply {
             None,
             true,
         ),
+        Live::DistancePreview(request) => (request.words(), None, false),
         Live::Undo => (vec!["undo".into()], None, true),
         Live::Stop => (vec!["stop".into()], None, false),
         Live::Capture(request) => {
@@ -199,6 +200,10 @@ fn run_request(
         ("apply-for-file", [path, expected, ops]) => session
             .apply_for_file(path, expected, ops)
             .map_err(input_error),
+        ("distance-preview", _) => {
+            let request = distance::Request::parse(args).map_err(input_error)?;
+            distance::preview(&session.ride, request).map_err(input_error)
+        }
         ("undo", []) => session.edit(Edit::Undo, None).map_err(input_error),
         ("undo", _) => Err(input_error("host undo takes no inverse argument")),
         ("capture", _) => session.capture(

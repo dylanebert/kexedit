@@ -5,6 +5,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
+          distance-preview  Plan a distance-constrained yaw edit
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -40,11 +41,29 @@ Example: kexedit sample drop.kex 324
 ",
     ),
     (
+        "distance-preview",
+        "Usage: kexedit distance-preview <ride> <start> <end> <meters> <rad/m>
+       kexedit distance-preview --target <socket> <start> <end> <meters> <rad/m>
+
+Preview a smoothstep from zero to the given yaw curvature over heartline travel.
+Select whole yaw transitions within [start, end) in 100 Hz ticks. Requires a
+level, unbanked v5 driven ride at the start, zero incoming lateralG, and 1 g
+normal force and zero roll rate within the scope. Yaw becomes timed lateralG.
+The destination force holds after the ramp; ride length does not change.
+Refuses if the ramp does not fit or would change unselected yaw prescriptions.
+
+Example: kexedit distance-preview turn.kex 10 80 5 0.05 > plan.json
+         kexedit apply turn.kex --plan-file plan.json > inverse.json
+",
+    ),
+    (
         "apply",
         "Usage: kexedit apply <ride> <ops> | kexedit apply --target <socket> <ops>
 
 Edit a v5 ride in place and print inverse operations as JSON.
-Use --ops-file <file> instead of inline JSON. A live host keeps its own history.
+Use --ops-file <file> instead of inline JSON, or --plan-file <file> to apply
+ops from distance-preview. A plan refuses if the ride differs from the preview,
+including upstream speed edits. A live host keeps its own history.
 
 Pass a nonempty JSON list of ops on the ride, not the file revision.
 Each op has a path \"p\" of member names and list indices, and one change:

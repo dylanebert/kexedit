@@ -2,6 +2,7 @@
 mod capture;
 #[cfg(unix)]
 mod directory;
+mod distance;
 mod file_edit;
 mod help;
 mod inspect;
@@ -49,6 +50,10 @@ enum Command<'a> {
         path: &'a str,
         capture: capture::Capture<'a>,
     },
+    DistancePreview {
+        path: &'a str,
+        request: distance::Request,
+    },
     Edit {
         path: &'a str,
         edit: Edit,
@@ -68,6 +73,7 @@ enum Command<'a> {
 #[derive(Debug, PartialEq)]
 enum Live<'a> {
     Read(Read),
+    DistancePreview(distance::Request),
     #[cfg(unix)]
     Capture(capture::Capture<'a>),
     Apply(Ops<'a>),
@@ -130,7 +136,8 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>, String> {
         let action = match verb {
             "undo" if args.is_empty() => Live::Undo,
             "stop" if args.is_empty() => Live::Stop,
-            "apply" => Live::Apply(parse_ops(args).ok_or_else(invalid)?),
+            "apply" => Live::Apply(parse_ops(verb, args).ok_or_else(invalid)?),
+            "distance-preview" => Live::DistancePreview(distance::Request::parse(args)?),
             #[cfg(unix)]
             "capture" => Live::Capture(capture::parse(args).ok_or_else(invalid)?),
             "get" | "sample" | "solve" | "observe" => Live::Read(parse_read(verb, args)?),
@@ -144,8 +151,14 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>, String> {
     if !valid_path(path) || verb == "stop" {
         return Err(invalid());
     }
+    if verb == "distance-preview" {
+        return Ok(Command::DistancePreview {
+            path,
+            request: distance::Request::parse(args)?,
+        });
+    }
     if matches!(verb, "apply" | "undo") {
-        let ops = parse_ops(args).ok_or_else(invalid)?;
+        let ops = parse_ops(verb, args).ok_or_else(invalid)?;
         let edit = if verb == "apply" {
             Edit::Apply
         } else {
@@ -166,8 +179,11 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>, String> {
     })
 }
 
-fn parse_ops<'a>(args: &[&'a str]) -> Option<Ops<'a>> {
+fn parse_ops<'a>(verb: &str, args: &[&'a str]) -> Option<Ops<'a>> {
     match args {
+        ["--plan-file", file] if verb == "apply" && !file.is_empty() && !file.starts_with("--") => {
+            Some(Ops::Plan(file))
+        }
         ["--ops-file", file] if !file.is_empty() && !file.starts_with("--") => {
             Some(Ops::File(file))
         }
@@ -241,6 +257,10 @@ fn dispatch(args: &[&str]) -> Result<String, Failure> {
         Command::Help(text) => Ok(text.into()),
         Command::Edit { path, edit, ops } => {
             file_edit::commit(path, edit, ops).map_err(input_error)
+        }
+        Command::DistancePreview { path, request } => {
+            let ride = load(Path::new(path)).map_err(input_error)?;
+            distance::preview(&ride, request).map_err(input_error)
         }
         Command::File { path, read } => {
             let ride = load(Path::new(path)).map_err(input_error)?;

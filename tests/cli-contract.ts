@@ -8,10 +8,11 @@ import { parseObserve, parseSample, parseSolve } from "../scripts/native-inspect
 const [mode, ...options] = Bun.argv.slice(2);
 const probe = options[0] === "--probe";
 const filesOnly = options[0] === "--files";
-if (probe || filesOnly) options.shift();
+const distanceOnly = options[0] === "--distance";
+if (probe || filesOnly || distanceOnly) options.shift();
 const [separator, ...command] = options;
 assert(mode === "native" && separator === "--" && command.length,
-    "Usage: bun tests/cli-contract.ts native [--probe|--files] -- EXECUTABLE [ARG...]");
+    "Usage: bun tests/cli-contract.ts native [--probe|--files|--distance] -- EXECUTABLE [ARG...]");
 assert(probe || filesOnly || process.platform !== "win32",
     "The full contract requires Unix sockets; use --files for the file contract only");
 const root = join(import.meta.dir, "..");
@@ -115,7 +116,7 @@ function inspect(location: string[]) {
 
 function checkHelp() {
     const top = run(["--help"]).output;
-    for (const verb of ["solve", "sample", "observe", "get", "apply", "undo", "host", "stop", "capture"]) {
+    for (const verb of ["solve", "sample", "observe", "get", "distance-preview", "apply", "undo", "host", "stop", "capture"]) {
         assert.match(top, new RegExp(`\\b${verb} +`), `--help lists ${verb}`);
         assert(run([verb, "--help"]).output.startsWith(`Usage: kexedit ${verb} `), `${verb} --help shows usage`);
     }
@@ -313,7 +314,168 @@ async function checkUnixSocket(ride: string, check: (location: string[]) => void
     stopped = true;
 }
 
-try {
+async function checkDistance() {
+    const start = 5, end = 62, meters = 5, curvature = 0.05;
+    const turn = "turn.kex", plan = "distance.json", prefix = "distance-prefix.kex";
+    const span = (lane: string, quantity: string, start: number, end: number, to: number) =>
+        ({ lane, quantity, start, end, to, shape: { id: "linear", params: null } });
+    const fixture = {
+        kex: 1, version: 5, length: end,
+        initial: { position: [0, 0, 0], rotation: [0, 0, 0, 1], speed: 10.1 },
+        constants: { g: 9.81, heartToCom: 0, heartToRail: -1.2, mass: 1, friction: 0, drag: 0 },
+        initialLanes: { pitch: { quantity: "normalG", value: 1 }, yaw: { quantity: "lateralG", value: 0 },
+            roll: { quantity: "rollRadPerSecond", value: 0 } },
+        transitions: [span("yaw", "lateralG", 0, 2, 0), span("pitch", "normalG", 20, 24, 1)],
+        energy: { kind: "driven", target: 1, accel: 2 } as { kind: string; target?: number; accel?: number },
+    };
+    const path = join(cwd, turn);
+    const write = (doc: typeof fixture) => writeFileSync(path, JSON.stringify(doc).replace('"position":[0', '"position":[-0'));
+    const preview = (location: string[], a = start, b = end, m = meters, k = curvature) =>
+        ["distance-preview", ...location, ...[a, b, m, k].map(String)];
+    const get = (location: string[]) => run(["get", ...location]).output;
+    const near = (name: string, actual: number, expected: number, tolerance: number) =>
+        assert(Math.abs(actual - expected) <= tolerance, `${name}: ${actual} vs ${expected} (±${tolerance})`);
+
+    function alignment(arrival: number, initialSpeed: number, aligned = true) {
+        // Reopen the saved ride. Solve its authored prefix to read the crossing
+        // pose, retaining all transitions that affect those steps.
+        const reopened = JSON.parse(get([turn])) as typeof fixture;
+        reopened.length = arrival;
+        assert(!reopened.transitions.some(s => s.start < arrival && arrival < s.end),
+            "crossing fixture must let the saved prefix be read without resampling");
+        reopened.transitions = reopened.transitions.filter(s => s.end <= arrival);
+        writeFileSync(join(cwd, prefix), JSON.stringify(reopened));
+        const solved = parseSolve(run(["solve", prefix]).output);
+        assert.equal(solved.endReason, "complete");
+        const t = (arrival - start) / 100, lead = start / 100;
+        const station = (initialSpeed - 2 * lead) * t - t * t;
+        const leadDistance = initialSpeed * lead - lead * lead;
+        const heading = (s: number) => {
+            const u = Math.min(s / meters, 1);
+            return curvature * (meters * (u ** 3 - 0.5 * u ** 4) + Math.max(s - meters, 0));
+        };
+        const actual = 2 * Math.atan2(solved.endpoint.rotation[1], solved.endpoint.rotation[3]);
+        near("crossing station", solved.endpoint.distance, leadDistance + station, 5e-7);
+        if (!aligned) {
+            assert(Math.abs(actual - heading(station)) > 0.03, "unchanged bake must miss the spatial profile after the speed edit");
+            return;
+        }
+        assert(station >= meters);
+        near("heading at the shared 5 m boundary", actual - (station - meters) * curvature, heading(meters), 2e-8);
+        let x = 0, z = -leadDistance;
+        const ds = station / 4096;
+        for (let i = 0; i < 4096; i++) {
+            const yaw = heading((i + 0.5) * ds);
+            x -= Math.sin(yaw) * ds;
+            z -= Math.cos(yaw) * ds;
+        }
+        near("crossing heartline x", solved.endpoint.position[0], x, 7e-5);
+        near("crossing heartline z", solved.endpoint.position[2], z, 7e-5);
+    }
+
+    function exercise(location: string[], live: boolean) {
+        const base = get(location);
+        const canonical = JSON.parse(base) as typeof fixture;
+        const baseBytes = readFileSync(path, "utf8");
+        const apply = (edit: string) => run(["apply", ...location, edit]).output;
+        const commit = ["apply", ...location, "--plan-file", plan];
+        const undo = (inverse: string, expected: string) => {
+            writeFileSync(join(cwd, "distance-inverse.json"), inverse);
+            text(["undo", ...location, ...(live ? [] : ["--ops-file", "distance-inverse.json"])], expected);
+            bytes(turn, expected);
+        };
+        const makePlan = (arrival: number) => {
+            const before = readFileSync(path, "utf8");
+            const output = run(preview(location)).output;
+            bytes(turn, before);
+            const { preview: summary } = JSON.parse(output);
+            assert.deepEqual(summary, { scope: [start, end], bake: [start, arrival], lengthM: meters,
+                endCurvatureRadPerM: curvature, durationChangeTicks: 0 });
+            writeFileSync(join(cwd, plan), output);
+        };
+        const speed = JSON.stringify([{ p: ["initial", "speed"], od: 10.1, oi: 12.1 }]);
+        makePlan(58);
+        if (live) text(preview(location), run(preview([turn])).output);
+        bytes(turn, baseBytes);
+        for (const edit of [speed, '[{"p":["constants","mass"],"od":1,"oi":2}]']) {
+            const inverse = apply(edit);
+            const changed = get(location);
+            diagnostic(commit, 1, /stale ride snapshot/);
+            bytes(turn, changed);
+            undo(inverse, base);
+        }
+        const inverse = run(commit).output;
+        const baked = get(location);
+        bytes(turn, baked);
+        assert.match(baked, /"position": \[\s*-0,/);
+        const saved = JSON.parse(get([turn])) as typeof fixture;
+        assert.deepEqual({ ...saved, transitions: saved.transitions.filter(s => s.lane !== "yaw" || s.end <= start) }, canonical,
+            "only selected yaw changes; unselected transitions and all other fields survive reopening");
+        assert.equal(saved.transitions.filter(s => s.lane === "yaw" && s.start >= start).length, 53);
+        alignment(58, 10.1);
+
+        const undoSpeed = apply(speed);
+        const changed = get(location);
+        alignment(49, 12.1, false);
+        makePlan(49);
+        const undoRebake = run(commit).output;
+        const refreshed = get(location);
+        bytes(turn, refreshed);
+        const rebaked = JSON.parse(get([turn])) as typeof fixture;
+        assert.equal(rebaked.transitions.filter(s => s.lane === "yaw" && s.start >= start).length, 44);
+        assert.deepEqual(rebaked.transitions.filter(s => s.lane !== "yaw" || s.end <= start), canonical.transitions);
+        alignment(49, 12.1);
+        undo(undoRebake, changed);
+        undo(undoSpeed, baked);
+        undo(inverse, base);
+        if (live) diagnostic(["undo", ...location], 1, /no edit in history/);
+    }
+
+    write(fixture);
+    exercise([turn], false);
+    if (!filesOnly && process.platform !== "win32") await checkUnixSocket(turn, location => exercise(location, true));
+    const refused = (args: string[], reason: RegExp, mutate?: (doc: typeof fixture) => void) => {
+        const doc = structuredClone(fixture);
+        mutate?.(doc);
+        write(doc);
+        const before = readFileSync(path, "utf8");
+        diagnostic(args, 1, reason);
+        bytes(turn, before);
+    };
+    refused(preview([turn], 5, 57), /insufficient scope/);
+    refused(preview([turn], 5, 63), /scope within the ride/);
+    refused(preview([turn], 1), /scope cuts a yaw transition/);
+    refused(preview([turn], 5, 61), /change unselected yaw/, d => d.transitions.push(span("yaw", "lateralG", 61, 62, 0.2)));
+    refused(preview([turn]), /zero incoming lateralG/, d => { d.transitions[0].to = 0.2; });
+    refused(preview([turn], 0), /level, unbanked/, d => { d.initial.rotation = [Math.sin(0.01), 0, 0, Math.cos(0.01)]; });
+    refused(preview([turn], 0), /level, unbanked/, d => { d.initial.rotation = [0, 0, Math.sin(0.01), Math.cos(0.01)]; });
+    refused(preview([turn]), /requires normalG 1/, d => { d.transitions[1].to = 1.1; });
+    refused(preview([turn]), /rollRadPerSecond 0/, d => d.transitions.push(span("roll", "rollRadPerSecond", 20, 21, 0.01)));
+    refused(preview([turn]), /requires driven energy/, d => { d.energy = { kind: "free" }; });
+    refused(preview([turn], 0, 62, 0.04), /moving arrival/, d => { d.energy.target = 0; d.energy.accel = 2000; });
+    refused(preview([turn], 5, 62), /cannot reach scope start/, d => { d.initial.speed = 4; });
+
+    // A later yaw span keeps both its authored target and its incoming value
+    // when the new bake has the same scope boundary. Test actual samples too.
+    write(fixture);
+    const planDoc = JSON.parse(run(preview([turn])).output).ops[0].oi as typeof fixture;
+    const destination = planDoc.transitions.at(-1)!.to;
+    const suffix = structuredClone(fixture);
+    suffix.transitions.push(span("yaw", "lateralG", 6, 7, destination), span("yaw", "lateralG", 61, 62, 0.2));
+    write(suffix);
+    const unselected = ["sample", turn, "61"];
+    const suffixSample = run(unselected).output;
+    writeFileSync(join(cwd, plan), run(preview([turn], 5, 61)).output);
+    run(["apply", turn, "--plan-file", plan]);
+    const savedSuffix = JSON.parse(get([turn])) as typeof fixture;
+    assert.deepEqual(savedSuffix.transitions.at(-1), suffix.transitions.at(-1));
+    text(unselected, suffixSample);
+
+    writeSharp();
+    diagnostic(preview([sharp]), 1, /requires a version 5 ride/);
+}
+
+async function checkContract() {
     writeFileSync(join(cwd, file[0]), original);
     const discovery = (args: string[], status = 0) => text(args, cliExample(args), status);
     writeSharp();
@@ -385,6 +547,11 @@ try {
         assert.deepEqual(unchecked.map(entry => entry.command), [],
             "Unchecked console prompts");
     }
+}
+
+try {
+    if (!distanceOnly) await checkContract();
+    if (!probe) await checkDistance();
 } finally {
     if (host && !stopped) {
         if (host.exitCode === null) host.kill("SIGKILL");
@@ -395,6 +562,6 @@ try {
     rmSync(cwd, { recursive: true, force: true });
     assert(!existsSync(cwd), `temporary session remains: ${cwd}`);
 }
-const cases = probe ? "boundary, displaced observation and exact sample probe" : filesOnly ? "file cases only (Unix sockets not run)" :
+const cases = distanceOnly ? "distance edit cases" : probe ? "boundary, displaced observation and exact sample probe" : filesOnly ? "file cases only (Unix sockets not run)" :
     "file and Unix socket cases; host stopped, socket and locks removed";
 console.log(`${mode} (${process.platform}): ${cases}; temporary directory removed`);

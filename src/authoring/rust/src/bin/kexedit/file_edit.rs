@@ -30,6 +30,7 @@ pub enum Edit {
 pub enum Ops<'a> {
     Inline(&'a str),
     File(&'a str),
+    Plan(&'a str),
 }
 
 pub struct Writer {
@@ -184,6 +185,20 @@ impl<'a> Ops<'a> {
             Self::File(path) => fs::read_to_string(path)
                 .map(Into::into)
                 .map_err(|err| format!("{path}: {err}")),
+            Self::Plan(path) => {
+                use serde_json::value::RawValue;
+                use std::collections::BTreeMap;
+                let text = fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
+                let invalid = || format!("{path}: expected distance-preview JSON with ops");
+                kexedit_authoring::parse_unique_json(&text).map_err(|_| invalid())?;
+                let fields: BTreeMap<String, &RawValue> =
+                    serde_json::from_str(&text).map_err(|_| invalid())?;
+                let ops = fields
+                    .get("ops")
+                    .filter(|_| fields.contains_key("preview"))
+                    .ok_or_else(invalid)?;
+                Ok(ops.get().to_owned().into())
+            }
         }
     }
 }
@@ -397,6 +412,12 @@ fn refusal(error: LaneBatchError, ops: &Json, count: usize) -> String {
                 found,
                 replacement_matches,
             } => {
+                if path == "[]" && expected.as_deref().is_some_and(|s| s.starts_with('{')) {
+                    return format!(
+                        "Edit refused (op {}): stale ride snapshot.\nNo changes written. Read the ride again and review the edit before retrying.",
+                        error.index
+                    );
+                }
                 let dotted = dotted_path(ops, path_node);
                 let path = dotted.as_deref().unwrap_or(&path);
                 let expected = expected.as_deref().unwrap_or("an absent value");

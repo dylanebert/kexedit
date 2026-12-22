@@ -1,19 +1,19 @@
 use crate::{Json, Node, Value, json::array_index};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RideState {
     pub initial: InitialState,
     pub constants: RideConstants,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct InitialState {
     pub position: [f64; 3],
     pub rotation: [f64; 4],
     pub speed: f64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct RideConstants {
     pub g: f64,
     pub heart_to_com: f64,
