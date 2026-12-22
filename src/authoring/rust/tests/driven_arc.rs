@@ -157,15 +157,7 @@ fn solve_baked(
 }
 
 fn bake(scope: usize) -> Result<Vec<Transition>, DrivenArcError> {
-    bake_driven_yaw_smoothstep(
-        EXTENT,
-        1.0 / RADIUS,
-        10.0,
-        (1.0, 2.0),
-        scope,
-        RATE,
-        CONSTANTS,
-    )
+    bake_driven_yaw_smoothstep(EXTENT, 1.0 / RADIUS, 10.0, (1.0, 2.0), scope, CONSTANTS)
 }
 
 // Analytic braking and antiderivative of the spatial curvature. Beyond
@@ -390,16 +382,9 @@ fn driven_profile_force_handoff() {
 #[test]
 fn driven_profile_aligned_extent_needs_no_extra_tick() {
     for scope in [51, 50] {
-        let transitions = bake_driven_yaw_smoothstep(
-            EXTENT,
-            1.0 / RADIUS,
-            10.0,
-            (10.0, 2.0),
-            scope,
-            RATE,
-            CONSTANTS,
-        )
-        .unwrap();
+        let transitions =
+            bake_driven_yaw_smoothstep(EXTENT, 1.0 / RADIUS, 10.0, (10.0, 2.0), scope, CONSTANTS)
+                .unwrap();
         assert_eq!(transitions.len(), 50, "5 m at 10 m/s with scope {scope}");
         let solved = solve_baked(transitions, 50, 10.0, 10.0);
         let end = &solved.rows[50];
@@ -420,17 +405,20 @@ fn driven_profile_refuses_scope_and_stall() {
     };
     close("missing scope", remaining_m, EXTENT - station(0.52), 1e-12);
     assert!(matches!(
-        bake_driven_yaw_smoothstep(
-            EXTENT,
-            1.0 / RADIUS,
-            10.0,
-            (0.0, 1000.0),
-            2,
-            RATE,
-            CONSTANTS
-        ),
+        bake_driven_yaw_smoothstep(EXTENT, 1.0 / RADIUS, 10.0, (0.0, 1000.0), 2, CONSTANTS),
         Err(DrivenArcError::NonForward { tick: 1 })
     ));
+}
+
+#[test]
+fn driven_profile_refuses_crossing_at_full_stop() {
+    // The crossing tick travels 0.05 m, but brakes to zero before the
+    // destination force would take effect. No editable bake can hand off.
+    let result = bake_driven_yaw_smoothstep(0.04, 1.0 / RADIUS, 10.0, (0.0, 1000.0), 1, CONSTANTS);
+    assert!(
+        matches!(result, Err(DrivenArcError::NonForward { tick: 0 })),
+        "{result:?}"
+    );
 }
 
 #[test]

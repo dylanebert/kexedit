@@ -1,4 +1,4 @@
-use crate::{Lane, Shape as LaneShape, Transition};
+use crate::{Lane, Shape as LaneShape, Transition, ride::SAVED_RIDE_RATE};
 use kexedit_trajectory_kernel::{
     State,
     policy::{self, Constants, Energy, Intent, Shape, Stop},
@@ -64,15 +64,14 @@ pub fn resolve_driven_arc(
 /// zero throughout. The final destination is the force for destination
 /// curvature at the final tick's arrival speed; v5 holds that force, not
 /// curvature, after the bake. `drive` is (target m/s, acceleration limit m/s²).
-/// Returns the shortest whole-tick prefix covering the ramp, or refuses if
-/// it does not fit `scope_ticks`.
+/// Uses the v5 ride clock. Returns the shortest whole-tick prefix covering
+/// the ramp, or refuses if it does not fit `scope_ticks` or arrives stopped.
 pub fn bake_driven_yaw_smoothstep(
     length_m: f64,
     end_curvature: f64,
     incoming_speed: f64,
     drive: (f64, f64),
     scope_ticks: usize,
-    rate: f64,
     constants: Constants,
 ) -> Result<Vec<Transition>, DrivenArcError> {
     if !(length_m > 0.0 && length_m.is_finite() && end_curvature.is_finite()) {
@@ -84,6 +83,7 @@ pub fn bake_driven_yaw_smoothstep(
     let mut correction = 0.0;
     let mut from_force = 0.0;
     let mut transitions = Vec::new();
+    let rate = SAVED_RIDE_RATE;
     probe_driven(
         incoming_speed,
         target,
@@ -102,6 +102,11 @@ pub fn bake_driven_yaw_smoothstep(
             correction = (end - station) - corrected;
             station = end;
             let done = station >= length_m;
+            if done && next.speed == 0.0 {
+                // The crossing tick can still travel, but there is no
+                // incoming speed for the following held force to resolve.
+                return Err(DrivenArcError::NonForward { tick });
+            }
             let covered = if done { remaining.min(travel) } else { travel };
             let to = station.min(length_m) / length_m;
             let smoothstep = |u: f64| u * u * (3.0 - 2.0 * u);

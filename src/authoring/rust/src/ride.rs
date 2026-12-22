@@ -3,7 +3,7 @@
 use crate::{Energy, RideState};
 use kexedit_trajectory_kernel::{State, motion, policy};
 
-const RATE: f64 = 100.0;
+pub(crate) const SAVED_RIDE_RATE: f64 = 100.0;
 
 impl From<&Energy> for policy::Energy {
     fn from(energy: &Energy) -> Self {
@@ -30,7 +30,7 @@ pub(crate) fn evaluate_ride(
                 speed: state.initial.speed,
                 distance: 0.0,
             },
-            rate: RATE,
+            rate: SAVED_RIDE_RATE,
             constants: policy::Constants {
                 g: constants.g,
                 heart_to_com: constants.heart_to_com,
