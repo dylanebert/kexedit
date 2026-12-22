@@ -23,12 +23,11 @@ select_local_checks() {
 
 select_checks() {
     local path release_benchmark= kernel= authoring= native_cli= native_presentation= view_wasm= focus= application= gpu= browser= blender_package=
-    local macos= windows= mac_presentation= windows_presentation=
+    local windows= windows_presentation=
     while IFS= read -r -d '' path; do
         if [[ $hosted == true ]]; then
             case "$path" in
-                src/timeline/*.test.ts) ;; # application, not a shipped viewer input
-                src/authoring/view-module-headless.ts) mac_presentation=presentation-macos ;; # Dawn capture
+                src/timeline/*.test.ts|src/authoring/view-module-headless.ts) ;; # Not browser inputs
                 index.html|vite.config.ts|package.json|bun.lock|.bun-version|playwright.config.ts|\
                 tests/editor.e2e.ts|tests/ride-fixture.ts|tests/headless-device.ts|tests/check-host-browser.ts|\
                 scripts/build-view-wasm.sh|src/authoring/view-*.ts|\
@@ -38,16 +37,7 @@ select_checks() {
                 src/ride-selection.ts|src/playback.ts|src/transport.ts|src/presentation.ts|src/rider-view.ts|\
                 src/path/path.ts|src/path/segments.ts|src/path/view.ts|src/timeline/*.ts|\
                 src/trajectory/trajectory.ts|src/trajectory/transport.ts|src/authoring/prescriptions.ts)
-                    mac_presentation=presentation-macos; windows_presentation=presentation-windows ;;
-                scripts/view-rustc.sh|scripts/build-native-cli.sh|scripts/kexedit-native.sh|scripts/native-inspection.ts|\
-                tests/native-cli.ts|tests/host-view.e2e.ts|\
-                tests/capture-device-companion.ts|src/authoring/capture*.ts|src/authoring/host-view*.ts|\
-                src/authoring/preload.ts|src/authoring/presentation-companion.ts|\
-                src/authoring/rust/src/bin/kexedit/capture.rs|src/authoring/rust/src/bin/kexedit/live.rs|\
-                src/authoring/rust/src/bin/kexedit/viewer.rs|src/authoring/rust/src/bin/kexedit/presentation.rs|\
-                src/authoring/rust/src/bin/kexedit/directory.rs|src/authoring/rust/src/bin/kexedit/file_edit.rs|\
-                src/authoring/rust/src/bin/kexedit/main.rs|src/authoring/rust/src/bin/kexedit/offset.rs)
-                    mac_presentation=presentation-macos ;;
+                    windows_presentation=presentation-windows ;;
             esac
             case "$path" in
                 docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|tests/native-documents.check.ts|\
@@ -61,12 +51,7 @@ select_checks() {
                 src/authoring/rust/src/saved_ride.rs|src/authoring/rust/src/lib.rs|\
                 src/authoring/rust/src/bin/kexedit/file_edit.rs|src/authoring/rust/src/bin/kexedit/help.rs|\
                 src/authoring/rust/src/bin/kexedit/inspect.rs|src/authoring/rust/src/bin/kexedit/main.rs|\
-                src/authoring/rust/src/bin/kexedit/offset.rs)
-                    macos=native-macos; windows=native-windows ;;
-                scripts/build-native-cli.sh|scripts/kexedit-native.sh|tests/native-launcher.sh|\
-                src/authoring/rust/src/bin/kexedit/directory.rs|src/authoring/rust/src/bin/kexedit/live.rs|\
-                src/authoring/rust/tests/live_socket.rs)
-                    macos=native-macos ;;
+                src/authoring/rust/src/bin/kexedit/offset.rs|\
                 src/authoring/rust/tests/windows_file.rs) windows=native-windows ;;
             esac
         fi
@@ -178,5 +163,5 @@ select_checks() {
             *) printf '%s\n' "$all"; return ;;
         esac
     done
-    printf '%s\n' "$release_benchmark $kernel $authoring $native_cli $view_wasm ${application:-$focus} $native_presentation $gpu $browser $blender_package $macos $windows $mac_presentation $windows_presentation"
+    printf '%s\n' "$release_benchmark $kernel $authoring $native_cli $view_wasm ${application:-$focus} $native_presentation $gpu $browser $blender_package $windows $windows_presentation"
 }

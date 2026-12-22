@@ -5,6 +5,11 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      mac_only:
+        description: Run only macOS native and presentation checks
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full:
@@ -16,6 +21,7 @@ permissions:
 
 jobs:
   select:
+    if: ${{ !inputs.mac_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -112,12 +118,9 @@ jobs:
           path: test-results
 
   native-macos:
-    needs: select
-    if: contains(needs.select.outputs.plan, '|native-macos|') || contains(needs.select.outputs.plan, '|presentation-macos|')
+    if: inputs.full || github.event_name == 'workflow_dispatch'
     runs-on: macos-15
     timeout-minutes: 10
-    env:
-      PLAN: ${{ needs.select.outputs.plan }}
     steps:
       - uses: actions/checkout@v7
       - uses: oven-sh/setup-bun@v2
@@ -126,13 +129,11 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bash scripts/build-native-cli.sh
       - name: Native launcher and file/live contract
-        if: contains(env.PLAN, '|native-macos|')
         run: |
           bash tests/native-launcher.sh
           bun --no-install tests/cli-contract.ts native -- "$PWD/scripts/kexedit-native.sh"
           bun test ./tests/native-documents.check.ts
       - name: Directory sync, permissions, aliases and shutdown
-        if: contains(env.PLAN, '|native-macos|')
         run: |
           bash scripts/test-named.sh --locked --manifest-path src/authoring/rust/Cargo.toml --features cli --bin kexedit -- \
             file_edit::tests::live_history_follows_rename_even_when_directory_sync_fails
@@ -145,13 +146,11 @@ jobs:
 
       - name: Build editor and install Chromium
         id: mac-browser
-        if: contains(env.PLAN, '|presentation-macos|')
         run: |
           rustup target add wasm32-unknown-unknown
           bun run build
           bunx playwright install chromium
       - name: Dawn first-drop file and live capture
-        if: contains(env.PLAN, '|presentation-macos|')
         env:
           KEXEDIT_CAPTURE_ADAPTER: paravirtual
         run: |
@@ -164,7 +163,7 @@ jobs:
           KEXEDIT_BROWSER_ADAPTER: paravirtual
         run: time -p bun tests/check-host-browser.ts macos
       - uses: actions/upload-artifact@v6
-        if: failure() && contains(env.PLAN, '|presentation-macos|')
+        if: failure() && steps.mac-browser.outcome == 'success'
         with:
           name: macos-page-failure
           path: test-results

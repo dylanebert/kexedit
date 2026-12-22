@@ -58,8 +58,8 @@ expect_base 'plan-local no-base' missing
 rm checks.sh
 expect "$full"
 expect "$full" missing HEAD
-presentation_hosts='presentation-macos presentation-windows'
-hosted_full="$full native-macos native-windows $presentation_hosts"
+presentation_hosts=presentation-windows
+hosted_full="$full native-windows $presentation_hosts"
 expect "$hosted_full" --hosted
 expect "$hosted_full" --hosted missing HEAD
 expect "$hosted_full" --hosted "$base" missing
@@ -134,14 +134,14 @@ expect 'kernel authoring-rust focus' "$test" "$oracle"
 put tests/native-documents.check.ts
 native_documents=$(commit)
 expect 'native-cli' "$oracle" "$native_documents"
-expect 'native-cli native-macos native-windows' --hosted "$oracle" "$native_documents"
+expect 'native-cli native-windows' --hosted "$oracle" "$native_documents"
 put tests/preload.ts
 preload=$(commit)
 expect 'kernel authoring-rust view-wasm application gpu' "$native_documents" "$preload"
 put src/authoring/first-drop.kex
 fixture=$(commit)
 expect 'release-benchmark native-cli view-wasm application gpu browser blender-package' "$preload" "$fixture"
-expect "release-benchmark native-cli view-wasm application gpu browser blender-package native-macos native-windows $presentation_hosts" --hosted "$preload" "$fixture"
+expect "release-benchmark native-cli view-wasm application gpu browser blender-package native-windows $presentation_hosts" --hosted "$preload" "$fixture"
 put src/trajectory/fixtures.fixture.ts
 trajectory_fixture=$(commit)
 expect 'kernel application gpu browser' "$fixture" "$trajectory_fixture"
@@ -271,7 +271,7 @@ expect 'kernel authoring-rust native-cli view-wasm focus blender-package' "$runn
 put src/trajectory/kernel/Cargo.toml
 manifest=$(commit)
 expect 'kernel native-cli view-wasm blender-package' "$legacy_regions" "$manifest"
-expect 'kernel native-cli view-wasm blender-package native-macos native-windows' --hosted "$legacy_regions" "$manifest"
+expect 'kernel native-cli view-wasm blender-package native-windows' --hosted "$legacy_regions" "$manifest"
 put src/trajectory/kernel/policy_test.rs
 kernel_source=$(commit)
 expect 'kernel native-cli view-wasm blender-package' "$manifest" "$kernel_source"
@@ -290,25 +290,25 @@ host_input() {
 }
 for input in docs/cli-contract.md tests/cli-contract.ts tests/cli-contract-results.json \
     src/authoring/rust/src/bin/kexedit/help.rs; do
-    host_input "$input" native-cli 'native-macos native-windows'
+    host_input "$input" native-cli native-windows
 done
 for input in tests/native-launcher.sh src/authoring/rust/tests/live_socket.rs; do
-    host_input "$input" native-cli native-macos
+    host_input "$input" native-cli ''
 done
-host_input src/authoring/rust/src/bin/kexedit/live.rs 'native-cli native-presentation' 'native-macos presentation-macos'
-host_input src/authoring/rust/src/bin/kexedit/directory.rs 'native-cli native-presentation' 'native-macos presentation-macos'
-for module in file_edit main offset; do
-    host_input "src/authoring/rust/src/bin/kexedit/$module.rs" 'native-cli native-presentation' 'native-macos native-windows presentation-macos'
+for module in live directory; do
+    host_input "src/authoring/rust/src/bin/kexedit/$module.rs" 'native-cli native-presentation' ''
 done
-host_input src/authoring/rust/src/bin/kexedit/inspect.rs 'native-cli native-presentation' 'native-macos native-windows'
+for module in file_edit main offset inspect; do
+    host_input "src/authoring/rust/src/bin/kexedit/$module.rs" 'native-cli native-presentation' native-windows
+done
 host_input src/authoring/rust/tests/windows_file.rs '' native-windows
 cli_only=$previous
-host_input scripts/test-named.sh '' 'native-macos native-windows'
+host_input scripts/test-named.sh '' native-windows
 for module in edit save lane_document state json envelope saved_ride lib; do
-    host_input "src/authoring/rust/src/$module.rs" 'authoring-rust native-cli view-wasm blender-package' 'native-macos native-windows'
+    host_input "src/authoring/rust/src/$module.rs" 'authoring-rust native-cli view-wasm blender-package' native-windows
 done
 [[ $(bash "$runner" plan --hosted "$previous^" "$previous" | bash "$runner" ci-outputs) == \
-    $'plan=|authoring-rust|native-cli|view-wasm|blender-package|native-macos|native-windows|\nneeds-bun=true' ]]
+    $'plan=|authoring-rust|native-cli|view-wasm|blender-package|native-windows|\nneeds-bun=true' ]]
 for input in src/authoring/straight.ride.json src/authoring/manual.ride.json; do
     put "$input"
     next=$(commit)
@@ -365,9 +365,9 @@ view_input src/authoring/stalled.kex 'application gpu browser blender-package'
 view_input blender/check-viewport.py ''
 view_input blender/export.ts "$full"
 for input in scripts/build-native-cli.sh scripts/kexedit-native.sh; do
-    host_input "$input" 'native-cli application native-presentation browser' 'native-macos presentation-macos'
+    host_input "$input" 'native-cli application native-presentation browser' ''
 done
-host_input scripts/native-inspection.ts 'native-cli application native-presentation browser' 'native-macos native-windows presentation-macos'
+host_input scripts/native-inspection.ts 'native-cli application native-presentation browser' native-windows
 view_input tests/native-cli.ts 'native-cli application gpu browser'
 view_input oracle/rust-core/compare.ts 'kernel authoring-rust native-cli focus'
 # File edits own the committed capture input and the staging name for its output.
@@ -381,7 +381,7 @@ view_input tests/native-host-view.ts 'native-presentation'
 presentation_only=$previous
 
 # Shared editor and Unix-only capture/follow inputs route independently of the local plan.
-host_input src/authoring/view-module-headless.ts 'view-wasm application gpu' presentation-macos
+host_input src/authoring/view-module-headless.ts 'view-wasm application gpu' ''
 host_input src/authoring/view-module.ts 'view-wasm application gpu browser' "$presentation_hosts"
 host_input src/View.svelte 'application gpu browser' "$presentation_hosts"
 host_input src/capability.ts 'application gpu browser' "$presentation_hosts"
@@ -401,10 +401,10 @@ done
 host_input src/authoring/prescriptions.ts 'kernel view-wasm application gpu browser' "$presentation_hosts"
 host_input src/authoring/rust/src/ffi.rs 'authoring-rust native-cli view-wasm blender-package' ''
 host_input src/trajectory/motion-types.ts 'kernel view-wasm application gpu browser' ''
-host_input tests/host-view.e2e.ts browser presentation-macos
-host_input src/authoring/capture.gpu.test.ts 'application gpu' presentation-macos
-host_input tests/capture-device-companion.ts gpu presentation-macos
-host_input scripts/view-rustc.sh 'view-wasm application gpu browser' presentation-macos
+host_input tests/host-view.e2e.ts browser ''
+host_input src/authoring/capture.gpu.test.ts 'application gpu' ''
+host_input tests/capture-device-companion.ts gpu ''
+host_input scripts/view-rustc.sh 'view-wasm application gpu browser' ''
 [[ $(printf '%s\n' presentation-windows | bash "$runner" ci-outputs) == \
     $'plan=|presentation-windows|\nneeds-bun=false' ]]
 host_input tests/native-chrome.e2e.ts browser ''

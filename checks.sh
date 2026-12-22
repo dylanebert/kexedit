@@ -2,7 +2,7 @@
 set -euo pipefail
 
 all='selection release-benchmark kernel authoring-rust native-cli view-wasm application native-presentation gpu browser blender-package'
-hosts='native-macos native-windows presentation-macos presentation-windows'
+hosts='native-windows presentation-windows'
 authoring_targets=(./oracle/rust-core/{edit,envelope,legacy-document,v5,v6}-targets.check.ts)
 saved_ride_targets=(./oracle/rust-core/saved-ride.check.ts)
 
@@ -74,7 +74,7 @@ case "${1:-}" in
             fi
             output+="$tier|"
             case "$tier" in
-                selection|blender-package|native-macos|native-windows|presentation-macos|presentation-windows) ;;
+                selection|blender-package|native-windows|presentation-windows) ;;
                 *) needs_bun=true ;;
             esac
         done
