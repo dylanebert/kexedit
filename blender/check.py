@@ -180,6 +180,11 @@ def hosted(path, cli):
                         owner.kill()
 
 
+def saved_revision(path):
+    info = path.stat()
+    return f'{info.st_dev}:{info.st_ino}:{info.st_size}:{info.st_mtime_ns}:{info.st_ctime_ns}'
+
+
 def focused(pkg):
     sys.path.insert(0, str(pkg))
     from pose import CLI, apply, from_blender, pose_ops, to_blender
@@ -202,13 +207,13 @@ def focused(pkg):
     for owner in (False, True):
         with saved_ride() as path, (hosted(path, CLI) if owner else nullcontext()) as target:
             def submit(old, new):
-                return apply(path, pose_ops(old, new), expected_path=str(path))
+                return apply(path, pose_ops(old, new), expected_path=str(path), revision=saved_revision(path))
 
             def saved_pose():
                 initial = json.loads(path.read_bytes())['initial']
                 return tuple(initial['position']), tuple(initial['rotation'])
 
-            _, first_edit = submit(start, moved)
+            first_edit = submit(start, moved)
             assert saved_pose() == moved
             external = ['--target', target] if target else [path]
             subprocess.run([CLI, 'apply', *external,
@@ -221,10 +226,10 @@ def focused(pkg):
                 assert 'saved again' in str(error), error
             else:
                 raise AssertionError('Native undo overwrote intervening history')
-            apply(path, undo, expected_path=str(path))
+            apply(path, undo, expected_path=str(path), revision=saved_revision(path))
             assert saved_pose() == start
             assert json.loads(path.read_bytes())['initialLanes']['yaw']['value'] == .25
-            _, aba = submit(start, moved)
+            aba = submit(start, moved)
             submit(moved, later)
             submit(later, moved)
             same_pose_new_save = path.read_bytes()
@@ -251,7 +256,7 @@ def focused(pkg):
         lock.mkdir()
         (lock / 'host-target').write_bytes(os.fsencode(target))
         try:
-            apply(selected, pose_ops(start, moved), expected_path=str(selected))
+            apply(selected, pose_ops(start, moved), expected_path=str(selected), revision=saved_revision(selected))
         except ValueError as error:
             assert 'different ride' in str(error), error
         else:
@@ -292,7 +297,7 @@ def plain(pkg):
 
     with saved_ride() as path, following(path) as watch:
         _, _, lines, box, frame = arrives(watch, 'Live', 'complete at tick 650')
-        assert frame == [True, [[0, 0, 0], [0, 0, 0, 1]], str(path)]
+        assert frame == [True, [[0, 0, 0], [0, 0, 0, 1]], str(path), saved_revision(path)]
         axes = list(zip(*(p for rgb in lines for p in points(lines, rgb))))
         assert box == [list(map(min, axes)), list(map(max, axes))], 'Bounds omit drawn vertices'
         assert points(lines, CHORD)[0] == (0, 0, 0)

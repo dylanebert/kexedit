@@ -55,7 +55,7 @@ def cli_executable():
     return CLI
 
 
-def apply(path, ops, *, expected_path, revision=''):
+def apply(path, ops, *, expected_path, revision):
     path = path.resolve(strict=True)
     if str(path) != expected_path:
         raise ValueError('The selected ride now points to a different file.')

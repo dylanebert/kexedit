@@ -230,15 +230,14 @@ impl Session {
         self.writer
             .ensure_current()
             .map_err(|err| err.to_string())?;
-        let before = self.revision()?;
-        if !expected.is_empty() && before != expected {
-            return Err("The ride was saved again; Blender undo cannot replace that save.".into());
+        if self.revision()? != expected {
+            return Err("The ride was saved again; Blender did not apply this edit.".into());
         }
         self.edit(Edit::Apply, Some(Ops::Inline(ops)))?;
         let after = self
             .revision()
             .map_err(|err| format!("Edit saved; cannot read its revision: {err}"))?;
-        Ok(serde_json::json!([before, after]).to_string())
+        Ok(serde_json::json!(after).to_string())
     }
 
     #[cfg(unix)]

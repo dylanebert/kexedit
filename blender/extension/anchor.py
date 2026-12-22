@@ -38,7 +38,7 @@ class Anchor:
         self.editable = False
         self.done, self.undone = [], []
         self.changes = []
-        self.revision = ''
+        self.revision = self.observed_revision = ''
         self.error = None
 
     def object(self):
@@ -61,7 +61,7 @@ class Anchor:
             if obj:
                 obj.hide_viewport = True
             return
-        editable, pose, edit_path = overlay.frame
+        editable, pose, edit_path, self.observed_revision = overlay.frame
         if self.edit_path != edit_path:
             self.done.clear()
             self.undone.clear()
@@ -77,6 +77,7 @@ class Anchor:
             obj = bpy.data.objects.new(f'{title} — Anchor', None)
             obj[TAG] = self.token
             obj.empty_display_type = 'PLAIN_AXES'
+            obj.empty_display_size = 3
             obj.show_in_front = True
             obj.hide_render = True
             obj.rotation_mode = 'QUATERNION'
@@ -127,25 +128,24 @@ class Anchor:
                 after = from_blender(native_after, self.baseline, before)
                 if before == after:
                     continue
-                previous_revision = self.revision
-                saved_revision = self.write(before, after)
+                follows_history = self.observed_revision == self.revision
+                self.write(before, after, revision=self.observed_revision)
             except (OSError, ValueError, ZeroDivisionError) as error:
                 self.error = str(error)
                 obj.location, obj.rotation_quaternion = self.baseline
                 break
-            if saved_revision != previous_revision:
+            if not follows_history:
                 self.done.clear()
             self.done.append((step, before, after))
             self.undone.clear()
             self.baseline = native_after
         return True  # Refresh from disk on success and on refusal.
 
-    def write(self, before, after, *, revision=''):
-        previous, self.revision = apply(self.path, pose_ops(before, after), expected_path=self.edit_path,
-                                        revision=revision)
+    def write(self, before, after, *, revision):
+        self.revision = apply(self.path, pose_ops(before, after), expected_path=self.edit_path, revision=revision)
+        self.observed_revision = self.revision
         self.authored = after
         self.error = None
-        return previous
 
     def restore_history(self, step, redo):
         source, dest = (self.undone, self.done) if redo else (self.done, self.undone)

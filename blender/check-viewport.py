@@ -114,7 +114,7 @@ def scenario():
     for obj in bpy.context.selected_objects:
         obj.select_set(False)
     # Pick the Empty through the viewport's native selection pass.
-    projected_anchor = location_3d_to_region_2d(region, view, Vector((.55, 0, 0)))
+    projected_anchor = location_3d_to_region_2d(region, view, Vector((1.75, 0, 0)))
     ax, ay = round(region.x + projected_anchor.x), round(region.y + projected_anchor.y)
 
     def event(kind, x=ax, y=ay, **modifiers):
@@ -260,13 +260,16 @@ def scenario():
     assert tuple(addon.anchor.object().location) == (4, -6, 5) and revision() == external
 
     # Queue two confirmed native edits before any watcher timer can consume them.
-    event('MOUSEMOVE')
-    event('G')
-    event('MOUSEMOVE', ax + 35, ay + 50)
-    event('RET', ax + 35, ay + 50)
-    event('G', ax + 35, ay + 50)
-    event('MOUSEMOVE', ax + 80, ay + 85)
-    event('RET', ax + 80, ay + 85)
+    def grab_twice():
+        event('MOUSEMOVE')
+        event('G')
+        event('MOUSEMOVE', ax + 35, ay + 50)
+        event('RET', ax + 35, ay + 50)
+        event('G', ax + 35, ay + 50)
+        event('MOUSEMOVE', ax + 80, ay + 85)
+        event('RET', ax + 80, ay + 85)
+
+    grab_twice()
     yield lambda: live() and file_pose()[0] != [4, 5, 6]
     last_pose = file_pose()
     event('Z', ax + 80, ay + 85, ctrl=True)
@@ -277,6 +280,27 @@ def scenario():
     yield lambda: live() and file_pose()[0] == [4, 5, 6]
     event('Z', ax + 80, ay + 85, ctrl=True, shift=True)
     yield lambda: live() and file_pose() == middle_pose
+
+    # Force a cooperating CLI client between the queued writes, with the same
+    # final values as the first write. The second must compare its revision.
+    write = addon.anchor.write
+    intervening = []
+
+    def interleave(*args, **kwargs):
+        write(*args, **kwargs)
+        if not intervening:
+            authored = file_pose()[0]
+            external_position(authored, [1, 2, 3])
+            external_position([1, 2, 3], authored)
+            intervening.append(revision())
+
+    addon.anchor.write = interleave
+    try:
+        grab_twice()
+        yield lambda: live() and bool(intervening)
+        assert 'saved again' in (addon.anchor.error or '') and revision() == intervening[0]
+    finally:
+        addon.anchor.write = write
 
     replace(b'{"kex":2}')
     yield lambda: addon.watch_status.startswith('ride document kex:') and addon.overlay is None

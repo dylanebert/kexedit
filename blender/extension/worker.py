@@ -70,7 +70,7 @@ def candidate(reader, path, observed):
         saved = json.loads(document)
         initial = saved.get('initial')
         pose = (initial['position'], initial['rotation']) if initial else None
-        frame = (saved['version'] == 5, pose, str(resolved))
+        frame = (saved['version'] == 5, pose, str(resolved), ':'.join(map(str, observed)))
         send('candidate', status, {rgb: memoryview(points).cast('B') for rgb, points in lines.items()}, bounds(lines), frame)
     return True
 
