@@ -230,6 +230,13 @@ fn run(args: &[&str]) -> Result<String, Failure> {
 }
 
 fn dispatch(args: &[&str]) -> Result<String, Failure> {
+    // Internal binding shared by the packaged Blender client and Unix host.
+    #[cfg(unix)]
+    if let ["apply-for-file", path, expected, ops] = args {
+        return file_edit::Session::open(path)
+            .and_then(|mut session| session.apply_for_file(path, expected, ops))
+            .map_err(input_error);
+    }
     match parse(args).map_err(input_error)? {
         Command::Help(text) => Ok(text.into()),
         Command::Edit { path, edit, ops } => {

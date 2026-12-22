@@ -8,7 +8,7 @@ To recenter the path, clear any object or cursor lock under **View → View Lock
 
 Leave **Show Overlays** on. Each Blender unit represents one meter: +Y forward, +Z up. The cream line follows the heartline. Zoom in to inspect the train’s frame: red ticks point right and green ticks point up.
 
-In Object Mode, select the Plain Axes anchor in the viewport or Outliner. For an editable v5 ride, use **G** to move the starting frame, **R** to rotate it, or **R**, **R** for trackball rotation. Confirm to save and re-solve with gravity unchanged; **Esc** cancels without saving. Blender Undo restores the pose if a later edit hasn't changed it. The heartline and ticks are an overlay, not selectable geometry. Other ride versions are read-only.
+In Object Mode, select the Plain Axes anchor in the viewport or Outliner. For an editable v5 ride, use **G** to move the starting frame, **R** to rotate it, or **R**, **R** for trackball rotation. Confirm to save and re-solve with gravity unchanged; **Esc** cancels without saving. Blender Undo restores the pose unless another client has saved the ride since the Blender edit. The heartline and ticks are an overlay, not selectable geometry. Other ride versions are read-only.
 
 The panel reports where the solve ended. A stalled or unsatisfiable ride shows only its solved prefix. External saves refresh the anchor and overlay. **Clear** stops following the file and removes both. The overlay isn't stored in the blend file.
 

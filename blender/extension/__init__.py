@@ -7,7 +7,7 @@ from bpy.app.handlers import persistent
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Vector
 
-from .anchor import Anchor, TAG, object_pose, remove_proxy, transform_active
+from .anchor import Anchor, TAG, object_pose, remove_proxy, transform_active, undo_step
 from .live import Watch, reap_workers
 
 
@@ -63,6 +63,7 @@ frame_target = None
 anchor = None
 sync_pending = False
 history_previous = None
+restoring_history = False
 
 
 def viewport_target(context):
@@ -199,20 +200,26 @@ def remove_stale_proxies(_):
 
 
 @persistent
+def sample_transform(_scene, _depsgraph):
+    if anchor and not restoring_history and not transform_active():
+        anchor.sample()
+
+
+@persistent
 def history_pre(_):
-    global history_previous
+    global history_previous, restoring_history
     if anchor:
         if anchor.commit():
             restart_watch()
-        obj = anchor.object()
-        history_previous = object_pose(obj) if obj else None
+        history_previous = undo_step()
+        restoring_history = True
 
 
 def history_post(redo):
-    global history_previous
+    global history_previous, restoring_history
     remove_stale_proxies(None)
     if anchor:
-        anchor.restore_history(history_previous, redo)
+        anchor.restore_history(undo_step() if redo else history_previous, redo)
         # An undo snapshot can contain an old proxy pose even when this was a
         # different object’s edit. Never let it become a new ride edit.
         obj = anchor.object()
@@ -220,6 +227,7 @@ def history_post(redo):
         anchor.editable = False
         restart_watch()
     history_previous = None
+    restoring_history = False
 
 
 @persistent
@@ -391,6 +399,7 @@ def register():
     bpy.app.handlers.load_pre.append(reset)
     bpy.app.handlers.load_post.append(remove_stale_proxies)
     bpy.app.handlers.exit_pre.append(reset)
+    bpy.app.handlers.depsgraph_update_post.append(sample_transform)
     bpy.app.handlers.undo_pre.append(history_pre)
     bpy.app.handlers.redo_pre.append(history_pre)
     bpy.app.handlers.undo_post.append(undo_post)
@@ -403,6 +412,7 @@ def unregister():
     bpy.app.handlers.load_pre.remove(reset)
     bpy.app.handlers.load_post.remove(remove_stale_proxies)
     bpy.app.handlers.exit_pre.remove(reset)
+    bpy.app.handlers.depsgraph_update_post.remove(sample_transform)
     bpy.app.handlers.undo_pre.remove(history_pre)
     bpy.app.handlers.redo_pre.remove(history_pre)
     bpy.app.handlers.undo_post.remove(undo_post)

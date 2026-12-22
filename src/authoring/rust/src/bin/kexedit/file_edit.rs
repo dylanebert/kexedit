@@ -42,7 +42,7 @@ pub struct Writer {
     #[cfg(unix)]
     ride: fs::File,
     #[cfg(unix)]
-    host_socket: bool,
+    host_published: bool,
 }
 
 #[cfg(unix)]
@@ -84,7 +84,7 @@ impl Writer {
             parent,
             name,
             ride,
-            host_socket: false,
+            host_published: false,
         };
         writer.ensure_current()?;
         Ok(writer)
@@ -139,9 +139,9 @@ impl Writer {
 #[cfg(unix)]
 impl Writer {
     fn unpublish_host(&mut self) -> io::Result<()> {
-        if self.host_socket {
+        if self.host_published {
             self._lock.directory.remove_file(c"host-target")?;
-            self.host_socket = false;
+            self.host_published = false;
         }
         Ok(())
     }
@@ -213,19 +213,47 @@ impl Session {
         let writer = &mut self.writer;
         writer.ensure_current()?;
         let mut record = writer._lock.directory.create_file(c"host-target")?;
-        writer.host_socket = true;
+        writer.host_published = true;
         record.write_all(target.as_os_str().as_bytes())
     }
 
     #[cfg(unix)]
-    pub fn apply_for_file(&mut self, path: &str, ops: &str) -> Result<String, String> {
+    pub fn apply_for_file(
+        &mut self,
+        path: &str,
+        expected: &str,
+        ops: &str,
+    ) -> Result<String, String> {
         if self.writer.file != std::path::Path::new(path) {
-            return Err("host owns a different ride".into());
+            return Err("writer owns a different ride".into());
         }
         self.writer
             .ensure_current()
             .map_err(|err| err.to_string())?;
-        self.edit(Edit::Apply, Some(Ops::Inline(ops)))
+        let before = self.revision()?;
+        if !expected.is_empty() && before != expected {
+            return Err("The ride was saved again; Blender undo cannot replace that save.".into());
+        }
+        self.edit(Edit::Apply, Some(Ops::Inline(ops)))?;
+        let after = self
+            .revision()
+            .map_err(|err| format!("Edit saved; cannot read its revision: {err}"))?;
+        Ok(serde_json::json!([before, after]).to_string())
+    }
+
+    #[cfg(unix)]
+    fn revision(&self) -> Result<String, String> {
+        use std::os::unix::fs::MetadataExt;
+        let info = self.writer.ride.metadata().map_err(|err| err.to_string())?;
+        let ns = |seconds, nanos| i128::from(seconds) * 1_000_000_000 + i128::from(nanos);
+        Ok(format!(
+            "{}:{}:{}:{}:{}",
+            info.dev(),
+            info.ino(),
+            info.size(),
+            ns(info.mtime(), info.mtime_nsec()),
+            ns(info.ctime(), info.ctime_nsec())
+        ))
     }
 
     #[cfg(unix)]

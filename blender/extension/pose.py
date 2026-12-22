@@ -22,11 +22,14 @@ def from_blender(pose, baseline, authored):
     p, q = pose
     old_p, old_q = baseline
     x, y, z = p
+    actual = (x, z, -y)
+    unchanged = (p[0] == old_p[0], p[2] == old_p[2], p[1] == old_p[1])
+    position = tuple(old if keep else new for old, new, keep in zip(authored[0], actual, unchanged))
     w, qx, qy, qz = q
     length = hypot(*q)
     sign = -1 if sum(a * b for a, b in zip(q, old_q)) < 0 else 1
     # Keep the authored precision of the untouched channel, not Blender floats.
-    return (authored[0] if p == old_p else (x, z, -y),
+    return (position,
             authored[1] if same_rotation(q, old_q) else tuple(sign * n / length for n in (qx, qz, -qy, w)))
 
 
@@ -52,10 +55,11 @@ def cli_executable():
     return CLI
 
 
-def apply(path, ops, *, expected_path):
+def apply(path, ops, *, expected_path, revision=''):
     path = path.resolve(strict=True)
     if str(path) != expected_path:
         raise ValueError('The selected ride now points to a different file.')
+    request = ['apply-for-file', str(path), revision, json.dumps(ops)]
     lock = path.with_name(path.name + '.kexedit-lock')
     try:
         lock.stat()
@@ -63,7 +67,7 @@ def apply(path, ops, *, expected_path):
         # The CLI acquires its own lock; a host that starts in this gap wins or
         # loses that race normally. Never retry an ambiguous mutation.
         try:
-            process = subprocess.run([cli_executable(), 'apply', path, json.dumps(ops)],
+            process = subprocess.run([cli_executable(), *request],
                                      capture_output=True, text=True, timeout=2)
         except subprocess.TimeoutExpired as error:
             raise ValueError('Edit outcome unknown; following the saved ride.') from error
@@ -72,12 +76,12 @@ def apply(path, ops, *, expected_path):
         output = process.stdout
     else:
         target = (lock / 'host-target').read_bytes()
-        request = json.dumps(['apply-for-file', str(path), json.dumps(ops)]).encode()
+        encoded = json.dumps(request).encode()
         with socket.socket(socket.AF_UNIX) as peer:
             peer.settimeout(2)
             peer.connect(target)
             try:
-                peer.sendall(request)
+                peer.sendall(encoded)
                 peer.shutdown(socket.SHUT_WR)
                 with peer.makefile('rb') as response:
                     reply = json.load(response)

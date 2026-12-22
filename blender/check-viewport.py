@@ -127,6 +127,10 @@ def scenario():
         initial = json.loads(ride.read_bytes())['initial']
         return initial['position'], initial['rotation']
 
+    def revision():
+        stat = ride.stat()
+        return stat.st_ino, stat.st_mtime_ns, stat.st_ctime_ns
+
     def native_active():
         return any(op.bl_idname.startswith('TRANSFORM_OT_') for op in window.modal_operators)
 
@@ -135,16 +139,16 @@ def scenario():
     yield lambda: bpy.context.view_layer.objects.active == addon.anchor.object() and addon.anchor.object().select_get()
 
     # Move the Empty while the file is still unchanged, then cancel.
-    original_revision = ride.stat()
+    original_revision = revision()
     event('G')
     yield native_active
     event('MOUSEMOVE', ax + 85, ay + 35)
     yield lambda: addon.anchor.object().location.length > .1
-    assert ride.stat() == original_revision and addon.overlay.lines == first
+    assert revision() == original_revision and addon.overlay.lines == first
     event('ESC')
     yield lambda: not native_active() and not addon.anchor.object().location.length
     yield lambda: True
-    assert ride.stat() == original_revision, 'Cancelled grab wrote the file'
+    assert revision() == original_revision, 'Cancelled grab wrote the file'
 
     # Confirm one native grab and follow the newly integrated world-space line.
     event('G')
@@ -157,6 +161,14 @@ def scenario():
     yield lambda: live() and file_pose()[0] == grab_position
     assert struct.unpack_from('=3f', addon.overlay.lines[0xebdbb2]) == (x, y, z)
 
+    def endpoint_radius():
+        chords = addon.overlay.lines[0xebdbb2]
+        start = Vector(struct.unpack_from('=3f', chords))
+        end = Vector(struct.unpack_from('=3f', chords, len(chords) - 12))
+        return (end - start).length
+
+    translated_radius = endpoint_radius()
+
     # Trackball rotation uses both unconstrained screen axes.
     original_rotation = file_pose()[1]
     event('R')
@@ -167,7 +179,7 @@ def scenario():
     event('RET', ax + 65, ay + 110)
     yield lambda: live() and file_pose()[1] != original_rotation
     assert sum(abs(x) > .01 for x in file_pose()[1][:3]) >= 2, file_pose()
-    assert addon.overlay.lines != first
+    assert abs(endpoint_radius() - translated_radius) > .01, 'Rotation only rigidly placed the solved path'
     yield from capture('anchor-rotated')
 
     event('Z', ctrl=True)
@@ -223,14 +235,48 @@ def scenario():
     yield lambda: addon.anchor.object().location.length > .1
     event('RET', ax + 50, ay + 65)
     yield lambda: live() and file_pose()[0] != [0, 0, 0]
-    subprocess.run([cli, 'apply', ride, json.dumps([dict(p=['initial', 'position'],
-                   od=file_pose()[0], oi=[4, 5, 6])])], stdout=subprocess.DEVNULL, check=True)
-    external = ride.stat()
+    authored = file_pose()[0]
+
+    def external_position(old, new):
+        subprocess.run([cli, 'apply', ride, json.dumps([dict(p=['initial', 'position'], od=old, oi=new)])],
+                       stdout=subprocess.DEVNULL, check=True)
+
+    external_position(authored, [1, 2, 3])
+    external_position([1, 2, 3], authored)
+    reauthored = revision()
+    followed = addon.watch
+    event('Z', ctrl=True)
+    yield lambda: live() and addon.watch is not followed
+    assert file_pose()[0] == authored and revision() == reauthored
+
+    # Follow a different external pose and ignore an unrelated Blender step's
+    # older snapshot. Then undo two new native grabs back to the followed pose.
+    external_position(authored, [4, 5, 6])
+    external = revision()
     yield lambda: live() and tuple(addon.anchor.object().location) == (4, -6, 5)
     followed = addon.watch
     event('Z', ctrl=True)
     yield lambda: live() and addon.watch is not followed
-    assert tuple(addon.anchor.object().location) == (4, -6, 5) and ride.stat() == external
+    assert tuple(addon.anchor.object().location) == (4, -6, 5) and revision() == external
+
+    # Queue two confirmed native edits before any watcher timer can consume them.
+    event('MOUSEMOVE')
+    event('G')
+    event('MOUSEMOVE', ax + 35, ay + 50)
+    event('RET', ax + 35, ay + 50)
+    event('G', ax + 35, ay + 50)
+    event('MOUSEMOVE', ax + 80, ay + 85)
+    event('RET', ax + 80, ay + 85)
+    yield lambda: live() and file_pose()[0] != [4, 5, 6]
+    last_pose = file_pose()
+    event('Z', ax + 80, ay + 85, ctrl=True)
+    yield lambda: live() and file_pose() != last_pose
+    middle_pose = file_pose()
+    assert middle_pose[0] != [4, 5, 6], 'Two confirmed grabs were saved as one edit'
+    event('Z', ax + 80, ay + 85, ctrl=True)
+    yield lambda: live() and file_pose()[0] == [4, 5, 6]
+    event('Z', ax + 80, ay + 85, ctrl=True, shift=True)
+    yield lambda: live() and file_pose() == middle_pose
 
     replace(b'{"kex":2}')
     yield lambda: addon.watch_status.startswith('ride document kex:') and addon.overlay is None

@@ -192,6 +192,9 @@ def focused(pkg):
     assert from_blender(((4, -3, 2), (-h, 0, 0, -h)), baseline, authored) == ((4, 2, 3), authored[1])
     position, rotation = from_blender((baseline[0], (2, 2, 0, 0)), baseline, authored)
     assert position == authored[0] and all(isclose(a, b) for a, b in zip(rotation, (h, 0, 0, h)))
+    precise = ((0, 1.00000000001, 2.00000000001), (0, 0, 0, 1))
+    rounded = ((0, -2, 1), (1, 0, 0, 0))
+    assert from_blender(((1, -2, 1), rounded[1]), rounded, precise)[0] == (1, *precise[0][1:])
 
     start = ((0, 0, 0), (0, 0, 0, 1))
     moved = ((4, 2, 3), (h, 0, 0, h))
@@ -205,16 +208,33 @@ def focused(pkg):
                 initial = json.loads(path.read_bytes())['initial']
                 return tuple(initial['position']), tuple(initial['rotation'])
 
-            inverse = submit(start, moved)
+            _, first_edit = submit(start, moved)
             assert saved_pose() == moved
             external = ['--target', target] if target else [path]
             subprocess.run([CLI, 'apply', *external,
                             '[{"p":["initialLanes","yaw","value"],"od":0,"oi":0.25}]'],
                            stdout=subprocess.DEVNULL, check=True)
-            apply(path, inverse, expected_path=str(path))
+            undo = pose_ops(moved, start)
+            try:
+                apply(path, undo, expected_path=str(path), revision=first_edit)
+            except ValueError as error:
+                assert 'saved again' in str(error), error
+            else:
+                raise AssertionError('Native undo overwrote intervening history')
+            apply(path, undo, expected_path=str(path))
             assert saved_pose() == start
             assert json.loads(path.read_bytes())['initialLanes']['yaw']['value'] == .25
-            submit(start, moved)
+            _, aba = submit(start, moved)
+            submit(moved, later)
+            submit(later, moved)
+            same_pose_new_save = path.read_bytes()
+            try:
+                apply(path, undo, expected_path=str(path), revision=aba)
+            except ValueError as error:
+                assert 'saved again' in str(error), error
+            else:
+                raise AssertionError('Native undo overwrote a reauthored identical pose')
+            assert path.read_bytes() == same_pose_new_save
             submit(moved, later)
             current = path.read_bytes()
             try:
@@ -490,6 +510,11 @@ def blender(archive):
         assert addon.overlay is None
         status('Live')
         straight_geometry(addon.overlay.lines)
+        readonly = addon.anchor.object()
+        assert readonly.type == 'EMPTY' and all(readonly.lock_location) and all(readonly.lock_rotation)
+        readonly.location.x = 100
+        addon.poll_watch()
+        assert tuple(readonly.location) == (0, 0, 0) and path.read_bytes() == straight_bytes
         gpu.init()
         assert len(list(addon.path_batches(addon.overlay.lines))) == 3
         assert (view.view_location, view.view_distance) == framed, 'Live update reframed the view'
@@ -516,7 +541,16 @@ def blender(archive):
         assert camera.matrix_world == camera_matrix and camera.data.lens == camera_lens
         assert scene_snapshot() == original, 'Opening, following or clearing the overlay changed the scene'
 
-    cli = importlib.import_module(module + '.pose').cli_executable()
+    with saved_ride() as path:
+        open_watch(path)
+        status('Live')
+        addon.anchor.object().location = (1, 2, 3)
+        addon.poll_watch()
+        status('Live')
+        assert json.loads(path.read_bytes())['initial']['position'] == [1, 3, -2]
+        assert bpy.ops.kexedit.clear_path() == {'FINISHED'}
+
+    cli = Path(addon.__file__).with_name('kexedit')
     with saved_ride() as path, hosted(path, cli) as target:
         open_watch(path)
         status('Live')

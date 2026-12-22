@@ -14,6 +14,12 @@ def transform_active():
                for window in bpy.context.window_manager.windows for op in window.modal_operators)
 
 
+def undo_step():
+    stack = bpy.context.window_manager.undo_stack
+    active = stack.active if stack else None
+    return active.as_pointer() if active else None
+
+
 def object_pose(obj):
     return tuple(obj.location), tuple(obj.rotation_quaternion)
 
@@ -31,6 +37,8 @@ class Anchor:
         self.authored = self.baseline = self.edit_path = None
         self.editable = False
         self.done, self.undone = [], []
+        self.changes = []
+        self.revision = ''
         self.error = None
 
     def object(self):
@@ -91,58 +99,66 @@ class Anchor:
         if created and not bpy.app.background and bpy.ops.ed.undo_push.poll():
             bpy.ops.ed.undo_push(message='Open KexEdit Anchor')
 
-    def changed(self):
+    def sample(self):
         obj = self.object()
-        return obj and self.baseline and not same_pose(object_pose(obj), self.baseline)
+        if obj is None or self.baseline is None:
+            return
+        pose = object_pose(obj)
+        step = undo_step()
+        previous = self.changes[-1][1] if self.changes else self.baseline
+        if same_pose(previous, pose):
+            return
+        if self.changes and self.changes[-1][0] == step:
+            self.changes[-1] = step, pose
+        else:
+            self.changes.append((step, pose))
 
     def commit(self):
-        if not self.changed():
+        self.sample()
+        changes, self.changes = self.changes, []
+        if not changes or (obj := self.object()) is None:
             return False
-        obj = self.object()
         if not self.editable:
             obj.location, obj.rotation_quaternion = self.baseline
             return False
-        before = self.authored
-        native_before = self.baseline
-        native_after = object_pose(obj)
-        try:
-            after = from_blender(native_after, native_before, before)
-            if before == after:
+        for step, native_after in changes:
+            before = self.authored
+            try:
+                after = from_blender(native_after, self.baseline, before)
+                if before == after:
+                    continue
+                previous_revision = self.revision
+                saved_revision = self.write(before, after)
+            except (OSError, ValueError, ZeroDivisionError) as error:
+                self.error = str(error)
                 obj.location, obj.rotation_quaternion = self.baseline
-                return False
-            self.write(before, after)
-        except (OSError, ValueError, ZeroDivisionError) as error:
-            self.error = str(error)
-            obj.location, obj.rotation_quaternion = self.baseline
-        else:
-            self.done.append((before, after, native_before, native_after))
+                break
+            if saved_revision != previous_revision:
+                self.done.clear()
+            self.done.append((step, before, after))
             self.undone.clear()
             self.baseline = native_after
         return True  # Refresh from disk on success and on refusal.
 
-    def write(self, before, after):
-        apply(self.path, pose_ops(before, after), expected_path=self.edit_path)
+    def write(self, before, after, *, revision=''):
+        previous, self.revision = apply(self.path, pose_ops(before, after), expected_path=self.edit_path,
+                                        revision=revision)
         self.authored = after
         self.error = None
+        return previous
 
-    def restore_history(self, previous, redo):
-        obj = self.object()
+    def restore_history(self, step, redo):
         source, dest = (self.undone, self.done) if redo else (self.done, self.undone)
-        if obj is None or previous is None or not source:
-            return False
-        before, after, native_before, native_after = source[-1]
+        if step is None or not source or source[-1][0] != step:
+            return
+        _, before, after = source[-1]
         if not redo:
             before, after = after, before
-            native_before, native_after = native_after, native_before
-        if not (same_pose(previous, native_before) and same_pose(object_pose(obj), native_after)):
-            return False
         try:
-            self.write(before, after)
+            self.write(before, after, revision=self.revision)
         except (OSError, ValueError) as error:
             self.error = str(error)
             source.clear()
             dest.clear()
         else:
             dest.append(source.pop())
-        self.baseline = object_pose(obj)
-        return True

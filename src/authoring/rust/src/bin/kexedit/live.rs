@@ -196,7 +196,9 @@ fn run_request(
             .edit(Edit::Apply, Some(Ops::Inline(ops)))
             .map_err(input_error),
         // Discovered endpoints can be stale or rebound. Authorize before editing.
-        ("apply-for-file", [path, ops]) => session.apply_for_file(path, ops).map_err(input_error),
+        ("apply-for-file", [path, expected, ops]) => session
+            .apply_for_file(path, expected, ops)
+            .map_err(input_error),
         ("undo", []) => session.edit(Edit::Undo, None).map_err(input_error),
         ("undo", _) => Err(input_error("host undo takes no inverse argument")),
         ("capture", _) => session.capture(
