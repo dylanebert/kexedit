@@ -5,7 +5,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          distance-preview  Plan a distance-constrained yaw edit
+          distance-preview  Plan a distance-constrained force edit
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -42,15 +42,22 @@ Example: kexedit sample drop.kex 324
     ),
     (
         "distance-preview",
-        "Usage: kexedit distance-preview <ride> <start> <end> <meters> <rad/m>
-       kexedit distance-preview --target <socket> <start> <end> <meters> <rad/m>
+        "Usage: kexedit distance-preview <ride> <start> <end> <meters> <rad/m>|--level-pitch
+       kexedit distance-preview --target <socket> <start> <end> <meters> <rad/m>|--level-pitch
 
-Preview a smoothstep from zero to the given yaw curvature over heartline travel.
-Select whole yaw transitions within [start, end) in 100 Hz ticks. Requires a
-level, unbanked v5 driven ride at the start, zero incoming lateralG, and 1 g
-normal force and zero roll rate within the scope. Yaw becomes timed lateralG.
-After the ramp, force holds, not curvature. Ride duration stays fixed.
-Refuses if the ramp does not fit or would change unselected yaw prescriptions.
+Distance is heartline travel. Select whole transitions of the edited lane
+within [start, end) in 100 Hz ticks. Requires a driven v5 ride and zero roll
+rate in the scope. Duration and unselected prescriptions stay fixed.
+
+<rad/m> previews a yaw smoothstep from zero curvature. Requires a level,
+unbanked start, zero incoming lateralG, and normalG 1 throughout the scope.
+The result holds lateral force, not curvature, after the ramp.
+
+--level-pitch previews a constant pitch curvature from the incoming grade to
+level. Requires an upright, unbanked frame, straight-running incoming normalG,
+and zero lateralG throughout the scope. The result holds normalG 1 after the
+arc. A crossing tick uses one held rate for the angle covered on the arc;
+its position and load do not reproduce a split tick.
 
 Example: kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
          kexedit apply turn.kex --plan-file plan.json > inverse.json

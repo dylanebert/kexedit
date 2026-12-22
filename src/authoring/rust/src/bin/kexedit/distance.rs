@@ -1,7 +1,8 @@
 use std::collections::BTreeMap;
 
 use kexedit_authoring::{
-    FileRevision, Json, SavedRide, Value, bake_scoped_yaw, parse_unique_json, save_lane_document,
+    FileRevision, Json, SavedRide, Value, bake_scoped_level_pitch, bake_scoped_yaw,
+    parse_unique_json, save_lane_document,
 };
 use serde_json::{json, value::RawValue};
 
@@ -40,24 +41,18 @@ pub fn plan_ops(text: &str) -> Option<&str> {
     else {
         return None;
     };
-    let [
-        scope,
-        bake,
-        Value::Number(length),
-        Value::Number(curvature),
-        Value::Number(0.0),
-    ] = fields(
-        &plan,
-        summary,
-        [
-            "scope",
-            "bake",
-            "lengthM",
-            "endCurvatureRadPerM",
-            "durationChangeTicks",
-        ],
-    )?
-    else {
+    let summary_fields = |key| {
+        fields(
+            &plan,
+            summary,
+            ["scope", "bake", "lengthM", key, "durationChangeTicks"],
+        )
+    };
+    let yaw = summary_fields("endCurvatureRadPerM")
+        .filter(|values| matches!(values[3], Value::Number(k) if k.is_finite()));
+    let pitch =
+        || summary_fields("endPitchRad").filter(|values| matches!(values[3], Value::Number(0.0)));
+    let [scope, bake, Value::Number(length), _, Value::Number(0.0)] = yaw.or_else(pitch)? else {
         return None;
     };
     let range = |value: &Value| {
@@ -79,12 +74,7 @@ pub fn plan_ops(text: &str) -> Option<&str> {
     };
     let (start, end) = range(scope)?;
     let (from, crossing) = range(bake)?;
-    if !path.is_empty()
-        || from != start
-        || crossing > end
-        || !length.is_finite()
-        || *length <= 0.0
-        || !curvature.is_finite()
+    if !path.is_empty() || from != start || crossing > end || !length.is_finite() || *length <= 0.0
     {
         return None;
     }
@@ -98,7 +88,13 @@ pub struct Request {
     start: usize,
     end: usize,
     length_m: f64,
-    end_curvature: f64,
+    profile: Profile,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Profile {
+    Yaw(f64),
+    LevelPitch,
 }
 
 impl Request {
@@ -123,7 +119,11 @@ impl Request {
             start: index(start)?,
             end: index(end)?,
             length_m: number(length, "meters")?,
-            end_curvature: number(curvature, "curvature in rad/m")?,
+            profile: if *curvature == "--level-pitch" {
+                Profile::LevelPitch
+            } else {
+                Profile::Yaw(number(curvature, "curvature in rad/m")?)
+            },
         };
         if request.start >= request.end || request.length_m <= 0.0 {
             return Err("distance-preview: expected a nonempty scope and positive distance".into());
@@ -138,7 +138,10 @@ impl Request {
             self.start.to_string(),
             self.end.to_string(),
             self.length_m.to_string(),
-            self.end_curvature.to_string(),
+            match self.profile {
+                Profile::Yaw(k) => k.to_string(),
+                Profile::LevelPitch => "--level-pitch".into(),
+            },
         ]
     }
 }
@@ -151,21 +154,27 @@ pub fn preview(ride: &SavedRide, request: Request) -> Result<String, String> {
         start,
         end,
         length_m,
-        end_curvature,
+        profile,
     } = request;
-    let (baked, crossing) = bake_scoped_yaw(document.clone(), start..end, length_m, end_curvature)
-        .map_err(|error| format!("distance-preview: {error}"))?;
+    let (baked, crossing) = match profile {
+        Profile::Yaw(k) => bake_scoped_yaw(document.clone(), start..end, length_m, k),
+        Profile::LevelPitch => bake_scoped_level_pitch(document.clone(), start..end, length_m),
+    }
+    .map_err(|error| format!("distance-preview: {error}"))?;
     let before = save_lane_document(document, FileRevision::Unmarked);
     let after = save_lane_document(&baked, FileRevision::Unmarked);
     // Guard the entire base (including upstream speed) in the same batch as
     // the write. Embed raw canonical numbers, including signed zero.
-    let metadata = json!({
+    let mut metadata = json!({
         "scope": [start, end],
         "bake": [start, crossing],
         "lengthM": length_m,
-        "endCurvatureRadPerM": end_curvature,
         "durationChangeTicks": 0,
     });
+    match profile {
+        Profile::Yaw(k) => metadata["endCurvatureRadPerM"] = json!(k),
+        Profile::LevelPitch => metadata["endPitchRad"] = json!(0),
+    }
     Ok(format!(
         "{{\"preview\":{metadata},\"ops\":[{{\"p\":[],\"od\":{},\"oi\":{}}}]}}\n",
         before.trim_end(),

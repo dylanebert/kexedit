@@ -10,6 +10,7 @@ pub enum DrivenArcError {
     Motion(Stop),
     NonFinite { tick: usize },
     NonForward { tick: usize },
+    PitchBranch { tick: usize },
     InsufficientScope { remaining_m: f64 },
 }
 
@@ -79,8 +80,7 @@ pub fn bake_driven_yaw_smoothstep(
     }
     let (target, accel) = drive;
     let energy = Energy::Driven { target, accel };
-    let mut station = 0.0;
-    let mut correction = 0.0;
+    let mut station = Station::default();
     let mut from_force = 0.0;
     let mut transitions = Vec::new();
     let rate = SAVED_RIDE_RATE;
@@ -93,22 +93,14 @@ pub fn bake_driven_yaw_smoothstep(
         constants,
         |incoming, next, tick| {
             let travel = next.distance;
-            let remaining = length_m - station;
-            let from = station / length_m;
-            // Compensated addition keeps an aligned endpoint from acquiring a
-            // spurious extra tick through repeatedly subtracting travel.
-            let corrected = travel - correction;
-            let end = station + corrected;
-            correction = (end - station) - corrected;
-            station = end;
-            let done = station >= length_m;
+            let from = station.travel / length_m;
+            let (covered, done) = station.cover(travel, length_m);
             if done && next.speed == 0.0 {
                 // The crossing tick can still travel, but there is no
                 // incoming speed for the following held force to resolve.
                 return Err(DrivenArcError::NonForward { tick });
             }
-            let covered = if done { remaining.min(travel) } else { travel };
-            let to = station.min(length_m) / length_m;
+            let to = station.travel.min(length_m) / length_m;
             let smoothstep = |u: f64| u * u * (3.0 - 2.0 * u);
             // Simpson is exact for the cubic curvature on the ramp portion.
             let mean =
@@ -117,21 +109,8 @@ pub fn bake_driven_yaw_smoothstep(
             // On a level planar path gravity is all normal, pitch is zero,
             // and the force policy resolves yaw as -g * lateral / incoming speed.
             let lateral = -yaw * incoming.speed / constants.g;
-            let (to, shape) = if done {
-                let to = -end_curvature * next.speed * next.speed / constants.g;
-                // Pin both ends and the center sample. Equal cubic controls
-                // each contribute 3/8 at the center; the ends contribute 1/8.
-                let control = (lateral - (from_force + to) / 8.0) * (4.0 / 3.0);
-                (to, LaneShape::Bezier([control; 2]))
-            } else {
-                // One linear destination puts the requested force at the tick center.
-                (2.0 * lateral - from_force, LaneShape::Preset("linear"))
-            };
-            if ![lateral, to].into_iter().all(f64::is_finite)
-                || matches!(shape, LaneShape::Bezier([control, _]) if !control.is_finite())
-            {
-                return Err(DrivenArcError::NonFinite { tick });
-            }
+            let hold = done.then(|| -end_curvature * next.speed * next.speed / constants.g);
+            let span = force_tick(Lane::Yaw, "lateralG", tick, from_force, lateral, hold)?;
             // Enforce the ordinary force policy's domain without duplicating
             // its incoming-speed floor or other refusal thresholds.
             policy::advance(
@@ -147,24 +126,145 @@ pub fn bake_driven_yaw_smoothstep(
                 tick,
             )
             .map_err(DrivenArcError::Motion)?;
-            transitions.push(Transition {
-                lane: Lane::Yaw,
-                quantity: "lateralG",
-                start: tick as f64,
-                end: (tick + 1) as f64,
-                to,
-                shape,
-            });
-            from_force = to;
+            from_force = span.to;
+            transitions.push(span);
             Ok(done)
         },
     )?;
-    if station < length_m {
-        return Err(DrivenArcError::InsufficientScope {
-            remaining_m: length_m - station,
-        });
-    }
+    station.finish(length_m)?;
     Ok(transitions)
+}
+
+/// Turn a planar grade to level at constant pitch curvature per heartline
+/// meter, then hold 1 g. The seam tick covers only part of the arc and uses
+/// one equivalent held rate; its translation is not split into two chords.
+#[cfg(feature = "cli")]
+pub(crate) fn bake_driven_level_pitch(
+    length_m: f64,
+    pitch: f64,
+    mut state: State,
+    mut from_force: f64,
+    drive: (f64, f64),
+    scope_ticks: usize,
+    constants: Constants,
+) -> Result<Vec<Transition>, DrivenArcError> {
+    let curvature = -pitch / length_m;
+    if !(length_m > 0.0 && length_m.is_finite() && curvature.is_finite()) {
+        return Err(DrivenArcError::InvalidInput);
+    }
+    let (target, accel) = drive;
+    let energy = Energy::Driven { target, accel };
+    let rate = SAVED_RIDE_RATE;
+    let mut station = Station::default();
+    let mut transitions = Vec::new();
+    probe_driven(
+        state.speed,
+        target,
+        accel,
+        scope_ticks,
+        rate,
+        constants,
+        |incoming, next, tick| {
+            let (covered, done) = station.cover(next.distance, length_m);
+            if done && next.speed == 0.0 {
+                return Err(DrivenArcError::NonForward { tick });
+            }
+            let omega = curvature * covered * rate;
+            let [x, _, z, _] = state.rotation;
+            let up = 1.0 - 2.0 * (x * x + z * z);
+            let normal =
+                up + omega * (incoming.speed - constants.heart_to_com * omega) / constants.g;
+            let span = force_tick(
+                Lane::Pitch,
+                "normalG",
+                tick,
+                from_force,
+                normal,
+                done.then_some(1.0),
+            )?;
+            let (resolved, arrived) = policy::advance(
+                &state,
+                Shape::Forces {
+                    normal,
+                    lateral: 0.0,
+                    roll: 0.0,
+                },
+                energy,
+                rate,
+                constants,
+                tick,
+            )
+            .map_err(DrivenArcError::Motion)?;
+            if (resolved.omega[0] - omega).abs() > 1e-10 * omega.abs().max(1.0) {
+                return Err(DrivenArcError::PitchBranch { tick });
+            }
+            state = arrived;
+            from_force = span.to;
+            transitions.push(span);
+            Ok(done)
+        },
+    )?;
+    station.finish(length_m)?;
+    Ok(transitions)
+}
+
+#[derive(Default)]
+struct Station {
+    travel: f64,
+    correction: f64,
+}
+
+impl Station {
+    fn cover(&mut self, travel: f64, length: f64) -> (f64, bool) {
+        let remaining = length - self.travel;
+        // Compensated addition avoids an extra tick at an aligned endpoint.
+        let corrected = travel - self.correction;
+        let end = self.travel + corrected;
+        self.correction = (end - self.travel) - corrected;
+        self.travel = end;
+        let done = end >= length;
+        (if done { remaining.min(travel) } else { travel }, done)
+    }
+
+    fn finish(&self, length: f64) -> Result<(), DrivenArcError> {
+        if self.travel < length {
+            return Err(DrivenArcError::InsufficientScope {
+                remaining_m: length - self.travel,
+            });
+        }
+        Ok(())
+    }
+}
+
+fn force_tick(
+    lane: Lane,
+    quantity: &'static str,
+    tick: usize,
+    from: f64,
+    sample: f64,
+    hold: Option<f64>,
+) -> Result<Transition, DrivenArcError> {
+    let (to, shape) = if let Some(to) = hold {
+        // Pin both ends and the center sample. Each cubic control contributes
+        // 3/8 at the center; each endpoint contributes 1/8.
+        let control = (sample - (from + to) / 8.0) * (4.0 / 3.0);
+        (to, LaneShape::Bezier([control; 2]))
+    } else {
+        (2.0 * sample - from, LaneShape::Preset("linear"))
+    };
+    if ![sample, to].into_iter().all(f64::is_finite)
+        || matches!(shape, LaneShape::Bezier([control, _]) if !control.is_finite())
+    {
+        return Err(DrivenArcError::NonFinite { tick });
+    }
+    Ok(Transition {
+        lane,
+        quantity,
+        start: tick as f64,
+        end: (tick + 1) as f64,
+        to,
+        shape,
+    })
 }
 
 fn probe_driven(

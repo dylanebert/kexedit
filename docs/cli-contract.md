@@ -60,7 +60,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          distance-preview  Plan a distance-constrained yaw edit
+          distance-preview  Plan a distance-constrained force edit
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -290,3 +290,22 @@ the scope, the edit is refused. Other lanes and ride duration stay fixed.
 The saved ride contains no distance constraint. To preserve the profile
 after changing speed, preview and apply the same request again. Applying
 a stale preview fails without changing the ride.
+
+For a pitch edit, replace the curvature argument with `--level-pitch`:
+
+```bash
+kexedit distance-preview grade.kex 0 40 2 --level-pitch > plan.json
+```
+
+This uses constant pitch curvature from the incoming grade to level over
+2 m of **heartline** travel. Convert any rail distance before previewing.
+Select whole pitch transitions in a driven v5 ride with an upright,
+unbanked start, straight-running incoming Normal, and zero lateral force
+and roll rate throughout the scope. The preview reports `endPitchRad` (zero)
+instead of `endCurvatureRadPerM`. Apply writes ordinary `normalG` transitions,
+then holds 1 g. It refuses an incompatible unselected pitch prescription.
+
+When the arc ends inside a tick, the bake turns by only the angle covered on
+the arc. That tick uses one held rate, so its translation and load differ
+from an exact arc followed by a straight within the same tick. The next
+step uses the level 1 g hold, with no remaining turn.

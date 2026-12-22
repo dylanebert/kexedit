@@ -498,6 +498,82 @@ async function checkDistance() {
     diagnostic(preview([sharp]), 1, /requires a version 5 ride/);
 }
 
+async function checkLevelPitch() {
+    const ride = "grade.kex", plan = "grade-plan.json", prefix = "grade-prefix.kex";
+    const grade = -0.06, railLength = 2, offset = 1.4, g = 9.81;
+    // Concentric circles around the same center: the heart is on the inside.
+    const railRadius = railLength / -grade, heartRadius = railRadius - offset;
+    const meters = heartRadius * -grade, length = 40;
+    const near = (actual: number, expected: number, tolerance: number, label: string) =>
+        assert(Math.abs(actual - expected) <= tolerance, `${label}: ${actual} vs ${expected}`);
+    for (const [speed, acceleration, com] of [[10, 0, 0], [14.8, -2, 0.2]]) {
+        const fixture = {
+            kex: 1, version: 5, length,
+            initial: { position: [0, offset * Math.cos(grade), offset * Math.sin(grade)],
+                rotation: [Math.sin(grade / 2), 0, 0, Math.cos(grade / 2)], speed },
+            constants: { g, heartToCom: com, heartToRail: -offset, mass: 1, friction: 0, drag: 0 },
+            initialLanes: { pitch: { quantity: "normalG", value: Math.cos(grade) },
+                yaw: { quantity: "lateralG", value: 0 }, roll: { quantity: "rollRadPerSecond", value: 0 } },
+            transitions: [], energy: { kind: "driven", target: acceleration ? 6 : speed, accel: 2 },
+        };
+        const path = join(cwd, ride), base = JSON.stringify(fixture);
+        writeFileSync(path, base);
+        const preview = (end: number) => ["distance-preview", ride, "0", String(end), String(meters), "--level-pitch"];
+        const distance = (tick: number) => speed * tick / 100 + 0.5 * acceleration * (tick / 100) ** 2;
+        const arrival = Array.from({ length }, (_, i) => i + 1).find(t => distance(t) > meters)!;
+        diagnostic(preview(arrival - 1), 1, /insufficient scope/);
+        diagnostic(preview(arrival + 1), 1, /change unselected pitch/);
+        const result = run(preview(length)).output;
+        bytes(ride, base);
+        if (acceleration === 0 && !filesOnly && process.platform !== "win32") {
+            await checkUnixSocket(ride, location =>
+                text(["distance-preview", ...location, ...preview(length).slice(2)], result));
+        }
+        assert.deepEqual(JSON.parse(result).preview, { scope: [0, length], bake: [0, arrival],
+            lengthM: meters, endPitchRad: 0, durationChangeTicks: 0 });
+        writeFileSync(join(cwd, plan), result);
+        run(["apply", ride, "--plan-file", plan]);
+        const baked = JSON.parse(run(["get", ride]).output);
+        assert.deepEqual({ ...baked, transitions: [] }, fixture);
+        assert.equal(baked.transitions.length, arrival);
+        assert(baked.transitions.every((span: { lane: string; quantity: string }) =>
+            span.lane === "pitch" && span.quantity === "normalG"));
+        for (const tick of [1, arrival - 1, arrival, arrival + 1, length]) {
+            writeFileSync(join(cwd, prefix), JSON.stringify({ ...baked, length: tick,
+                transitions: baked.transitions.filter((span: { end: number }) => span.end <= tick) }));
+            const { endpoint, endReason } = parseSolve(run(["solve", prefix]).output);
+            assert.equal(endReason, "complete");
+            const s = distance(tick), previous = distance(tick - 1);
+            const angle = (d: number) => grade + Math.min(d, meters) / heartRadius;
+            const pitch = angle(s), before = angle(previous), rate = 100 * (pitch - before);
+            const speedBefore = speed + acceleration * (tick - 1) / 100;
+            const speedAt = speed + acceleration * tick / 100;
+            near(endpoint.speed, speedAt, 2e-6, "arrival speed");
+            near(endpoint.distance, s, 3e-7, "heart travel");
+            near(2 * Math.atan2(endpoint.rotation[0], endpoint.rotation[3]), pitch, 1e-8, "arrival frame");
+            near(endpoint.omega[0], rate, 1e-7, "held pitch rate");
+            const sample = parseSample(run(["sample", ride, String(tick - 1)]).output).lanes.pitch;
+            assert.equal(sample.quantity, "normalG");
+            near(sample.value!, Math.cos(before) + rate * (speedBefore - com * rate) / g, 1e-10, "authored Normal");
+            const observed = parseObserve(run(["observe", ride, String(tick)]).output).observation!;
+            near(observed.normal, Math.cos(pitch) + rate * speedAt / g, 3e-7, "arrival heart load");
+            if (tick > arrival) assert.equal(sample.value, 1, "outgoing Normal hold");
+            const railY = railRadius * (Math.cos(grade) - Math.cos(pitch));
+            const railZ = railRadius * (Math.sin(grade) - Math.sin(pitch)) - Math.max(0, s - meters);
+            // Reconstruct both rails from the heart frame using the trial offset.
+            const p = 2 * Math.atan2(endpoint.rotation[0], endpoint.rotation[3]);
+            const residual = Math.hypot(endpoint.position[1] - offset * Math.cos(p) - railY,
+                endpoint.position[2] - offset * Math.sin(p) - railZ);
+            for (const lateral of [-0.425, 0.425]) near(endpoint.position[0] + lateral, lateral, 1e-9, "rail x");
+            if (tick >= arrival) {
+                // First-order arc/straight seam defect: k * covered * remainder / 2.
+                const covered = meters - distance(arrival - 1), remainder = distance(arrival) - meters;
+                near(residual, covered * remainder / (2 * heartRadius), 4e-7, "split seam position residual");
+            } else near(residual, 0, 2e-7, "circular rail position");
+        }
+    }
+}
+
 async function checkContract() {
     writeFileSync(join(cwd, file[0]), original);
     const discovery = (args: string[], status = 0) => text(args, cliExample(args), status);
@@ -574,7 +650,10 @@ async function checkContract() {
 
 try {
     if (!distanceOnly) await checkContract();
-    if (!probe) await checkDistance();
+    if (!probe) {
+        await checkDistance();
+        await checkLevelPitch();
+    }
 } finally {
     if (host && !stopped) {
         if (host.exitCode === null) host.kill("SIGKILL");

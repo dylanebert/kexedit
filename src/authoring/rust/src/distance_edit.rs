@@ -1,6 +1,6 @@
 use crate::{
     DrivenArcError, Energy, Lane, LaneDocument, bake_driven_yaw_smoothstep,
-    read_shaped_prescriptions, ride::source,
+    driven_arc::bake_driven_level_pitch, read_shaped_prescriptions, ride::source,
 };
 use kexedit_trajectory_kernel::{motion, policy, publication::Verdict};
 use std::ops::Range;
@@ -10,11 +10,40 @@ use std::ops::Range;
 /// A suffix that would inherit a different yaw boundary is a scope conflict.
 /// Returns the arrival tick of the ramp (not the end of the hold).
 pub fn bake_scoped_yaw(
-    mut document: LaneDocument,
+    document: LaneDocument,
     scope: Range<usize>,
     length_m: f64,
     end_curvature: f64,
 ) -> Result<(LaneDocument, usize), String> {
+    bake_scoped(document, scope, length_m, Profile::Yaw(end_curvature))
+}
+
+/// Replace Normal inside the scope with a constant-curvature turn to level
+/// and a 1 g hold. Requires an upright, unbanked, laterally straight approach.
+pub fn bake_scoped_level_pitch(
+    document: LaneDocument,
+    scope: Range<usize>,
+    length_m: f64,
+) -> Result<(LaneDocument, usize), String> {
+    bake_scoped(document, scope, length_m, Profile::LevelPitch)
+}
+
+#[derive(Clone, Copy)]
+enum Profile {
+    Yaw(f64),
+    LevelPitch,
+}
+
+fn bake_scoped(
+    mut document: LaneDocument,
+    scope: Range<usize>,
+    length_m: f64,
+    profile: Profile,
+) -> Result<(LaneDocument, usize), String> {
+    let (lane, name, quantity) = match profile {
+        Profile::Yaw(_) => (Lane::Yaw, "yaw", "lateralG"),
+        Profile::LevelPitch => (Lane::Pitch, "pitch", "normalG"),
+    };
     let Range { start, end } = scope;
     if start >= end || end as f64 > document.length {
         return Err("expected a nonempty tick scope within the ride".into());
@@ -22,25 +51,27 @@ pub fn bake_scoped_yaw(
     let Energy::Driven { target, accel } = document.energy else {
         return Err("requires driven energy".into());
     };
-    let mut incoming_yaw = document.initial_lanes[Lane::Yaw as usize]
+    let mut incoming_force = document.initial_lanes[lane as usize]
         .as_ref()
-        .filter(|seed| seed.quantity == "lateralG")
-        .ok_or("requires a lateralG yaw lane")?
+        .filter(|seed| seed.quantity == quantity)
+        .ok_or_else(|| format!("requires a {quantity} {name} lane"))?
         .value;
-    let mut outgoing_yaw = incoming_yaw;
-    for span in document.transitions.iter().filter(|s| s.lane == Lane::Yaw) {
+    let mut outgoing_force = incoming_force;
+    for span in document.transitions.iter().filter(|s| s.lane == lane) {
         let (a, b) = (span.start as usize, span.end as usize);
         if (a < start && start < b) || (a < end && end < b) {
-            return Err("scope cuts a yaw transition; select whole transitions".into());
+            return Err(format!(
+                "scope cuts a {name} transition; select whole transitions"
+            ));
         }
         if b <= start {
-            incoming_yaw = span.to;
+            incoming_force = span.to;
         }
         if b <= end {
-            outgoing_yaw = span.to;
+            outgoing_force = span.to;
         }
     }
-    if incoming_yaw != 0.0 {
+    if matches!(profile, Profile::Yaw(_)) && incoming_force != 0.0 {
         return Err("requires zero incoming lateralG at the scope start".into());
     }
 
@@ -62,31 +93,69 @@ pub fn bake_scoped_yaw(
         .1;
     }
     let [x, y, z, w] = incoming.rotation;
-    if x != 0.0 || z != 0.0 || (y.hypot(w) - 1.0).abs() > 1e-12 {
-        return Err("requires a level, unbanked frame at the scope start".into());
-    }
-    for (tick, intent) in (start..end).zip(&intents[start..end]) {
-        if !matches!(
-            intent.shape,
-            policy::Shape::Forces {
-                normal: 1.0,
-                roll: 0.0,
-                ..
+    let mut bake = match profile {
+        Profile::Yaw(end_curvature) => {
+            if x != 0.0 || z != 0.0 || (y.hypot(w) - 1.0).abs() > 1e-12 {
+                return Err("requires a level, unbanked frame at the scope start".into());
             }
-        ) {
-            return Err(format!(
-                "step {tick}: requires normalG 1 and rollRadPerSecond 0 within scope"
-            ));
+            for (tick, intent) in (start..end).zip(&intents[start..end]) {
+                if !matches!(
+                    intent.shape,
+                    policy::Shape::Forces {
+                        normal: 1.0,
+                        roll: 0.0,
+                        ..
+                    }
+                ) {
+                    return Err(format!(
+                        "step {tick}: requires normalG 1 and rollRadPerSecond 0 within scope"
+                    ));
+                }
+            }
+            bake_driven_yaw_smoothstep(
+                length_m,
+                end_curvature,
+                incoming.speed,
+                (target, accel),
+                end - start,
+                original.constants,
+            )
+        }
+        Profile::LevelPitch => {
+            let up = 1.0 - 2.0 * (x * x + z * z);
+            let across = 2.0 * (x * y + w * z);
+            let forward = 2.0 * (w * x - y * z);
+            if up <= 0.0 || across.abs() > 1e-12 {
+                return Err("requires an upright, unbanked frame at the scope start".into());
+            }
+            if (incoming_force - up).abs() > 1e-12 {
+                return Err("requires straight-running normalG at the scope start".into());
+            }
+            for (tick, intent) in (start..end).zip(&intents[start..end]) {
+                if !matches!(
+                    intent.shape,
+                    policy::Shape::Forces {
+                        lateral: 0.0,
+                        roll: 0.0,
+                        ..
+                    }
+                ) {
+                    return Err(format!(
+                        "step {tick}: requires lateralG 0 and rollRadPerSecond 0 within scope"
+                    ));
+                }
+            }
+            bake_driven_level_pitch(
+                length_m,
+                forward.atan2(up),
+                incoming,
+                incoming_force,
+                (target, accel),
+                end - start,
+                original.constants,
+            )
         }
     }
-    let mut bake = bake_driven_yaw_smoothstep(
-        length_m,
-        end_curvature,
-        incoming.speed,
-        (target, accel),
-        end - start,
-        original.constants,
-    )
     .map_err(|error| match error {
         DrivenArcError::InvalidInput => {
             "expected a positive finite distance and finite curvature".into()
@@ -99,11 +168,18 @@ pub fn bake_scoped_yaw(
             "step {}: bake requires forward motion and a moving arrival",
             start + tick
         ),
+        DrivenArcError::PitchBranch { tick } => format!(
+            "step {}: normalG cannot resolve the requested pitch rate",
+            start + tick
+        ),
         DrivenArcError::Motion(stop) => describe_stop(stop, start),
     })?;
-    if end as f64 != document.length && bake.last().unwrap().to.to_bits() != outgoing_yaw.to_bits()
+    if end as f64 != document.length
+        && bake.last().unwrap().to.to_bits() != outgoing_force.to_bits()
     {
-        return Err("bake would change unselected yaw after the scope".into());
+        return Err(format!(
+            "bake would change unselected {name} after the scope"
+        ));
     }
     let crossing = start + bake.len();
     for span in &mut bake {
@@ -111,9 +187,9 @@ pub fn bake_scoped_yaw(
         span.end += start as f64;
     }
 
-    document.transitions.retain(|span| {
-        span.lane != Lane::Yaw || span.end <= start as f64 || span.start >= end as f64
-    });
+    document
+        .transitions
+        .retain(|span| span.lane != lane || span.end <= start as f64 || span.start >= end as f64);
     document.transitions.extend(bake);
     document.transitions.sort_by(|a, b| {
         a.start
