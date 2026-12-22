@@ -2,7 +2,7 @@ import type { Plugin, System, World } from "@dylanebert/shallot";
 import { LaneDisplay, readRide, RideHeader, Transport, type RideEntity } from "./ride";
 import { scrub } from "./trajectory/transport";
 import { MotionPlugin, TransportSystem } from "./playback";
-import type { LaneSpan } from "./timeline/lanes";
+import { projectLanes, type LaneSpan } from "./timeline/lanes";
 import { observationSeries, projectObservations, type ObservationTrace } from "./timeline/observations";
 import { RiderView } from "./rider-view";
 
@@ -33,20 +33,26 @@ export function createTransport() {
     let snapshot: TransportSnapshot | null = null;
     const listeners = new Set<Listener>();
     let offset = 0;
-    let cached: { source: LaneSpan[][]; offset: number; result: Observations } | undefined;
-    function observations(world: World, ride: RideEntity): Observations | undefined {
-        if (!ride.observe) return;
-        const source = ride.lanes;
-        if (cached?.source === source && cached.offset === offset) return cached.result;
-        let result: Observations;
-        try {
-            const series = observationSeries(ride.observe(offset));
-            result = { traces: projectObservations(series, ride.trajectory.header.endTick, world.resource(LaneDisplay).ranges) };
-        } catch (error) {
-            result = { error: error instanceof Error ? error.message : String(error) };
+    let cached: { source: RideEntity; offset: number; display: Pick<TransportSnapshot, "lanes" | "observations"> } | undefined;
+    function timelineDisplay(world: World, ride: RideEntity) {
+        if (cached && cached.source.lanes === ride.lanes && cached.source.trajectory === ride.trajectory
+            && cached.source.observe === ride.observe && cached.offset === offset) return cached.display;
+        const { ranges } = world.resource(LaneDisplay);
+        let observations: Observations | undefined;
+        let lanes: LaneSpan[][] | undefined;
+        if (ride.observe) {
+            try {
+                const series = observationSeries(ride.observe(offset));
+                const { endTick } = ride.header;
+                observations = { traces: projectObservations(series, endTick, ranges) };
+                lanes = projectLanes(ride.lanes, ranges, tick => tick <= endTick ? series.speed.valueAt(tick) : null);
+            } catch (error) {
+                observations = { error: error instanceof Error ? error.message : String(error) };
+            }
         }
-        cached = { source, offset, result };
-        return result;
+        const display = { lanes: lanes ?? projectLanes(ride.lanes, ranges), observations };
+        cached = { source: ride, offset, display };
+        return display;
     }
     const publish = () => {
         const eid = world && [...world.query([RideHeader, Transport])][0];
@@ -54,7 +60,7 @@ export function createTransport() {
             const ride = readRide(world, eid);
             snapshot = { ...ride.transport, length: ride.header.length, headerRate: ride.header.rate,
                 endReason: ride.header.endReason, endTick: ride.header.endTick, refusal: ride.refusal,
-                lanes: ride.lanes, observations: observations(world, ride),
+                ...timelineDisplay(world, ride),
                 riderView: toggleRider && world.resource(RiderView).active,
                 held: ride.header.endReason !== "complete" && ride.transport.playhead > ride.header.endTick };
         } else {

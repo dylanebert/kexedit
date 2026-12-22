@@ -483,12 +483,6 @@ canvas {
     background: inherit;
 }
 
-.timeline-span[data-kind="free"] {
-    inset-block: var(--span-inset);
-    border-block-start: 1px dashed #928374;
-    pointer-events: none;
-}
-
 .timeline-lanes {
     --normal: #8ec07c;
     --lateral: #fb4934;
@@ -507,7 +501,7 @@ canvas {
 .timeline-lane [data-quantity="pitchRadPerMeter"] { --span-hue: #b8bb26; }
 .timeline-lane [data-quantity="yawRadPerMeter"] { --span-hue: #fe8019; }
 .timeline-lane [data-quantity="rollRadPerMeter"] { --span-hue: #458588; }
-.timeline-lane [data-quantity="speedMps"] { --span-hue: var(--velocity); }
+.timeline-lane :is([data-quantity="speedMps"], [data-kind="free"]) { --span-hue: var(--velocity); }
 
 .timeline-trace {
     position: absolute;

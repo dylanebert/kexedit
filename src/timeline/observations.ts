@@ -1,6 +1,6 @@
 import type { Lane } from "../authoring/prescriptions";
 import { type MotionObservation, type ReadObservation } from "../trajectory/motion-types";
-import { emptyRange, fixedRange, include, laneRows, ordinate, type DisplayRanges } from "./lanes";
+import { emptyRange, fixedRange, include, laneRows, tracePath, type DisplayRanges } from "./lanes";
 
 type Quantity = keyof DisplayRanges;
 type Selector = Readonly<{ quantity: Quantity; value: (sample: MotionObservation) => number | null }>;
@@ -40,15 +40,6 @@ export function projectObservations(series: ObservationSeries, endTick: number, 
             if (!fixed) include(bounds, value);
             return value;
         });
-        const path: string[] = [];
-        for (let tick = 0; tick < values.length; tick++) {
-            const value = values[tick];
-            if (value == null) continue;
-            const point = `${tick},${ordinate(bounds, value)}`;
-            if (values[tick - 1] != null) path.push(`L${point}`);
-            else if (values[tick + 1] != null) path.push(`M${point}`);
-            else path.push(`M${point}L${point}`); // A round cap marks an isolated reading.
-        }
-        return { quantity, path: path.join("") };
+        return { quantity, path: tracePath(values, bounds) };
     });
 }

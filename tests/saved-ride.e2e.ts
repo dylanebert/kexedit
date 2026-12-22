@@ -71,6 +71,16 @@ test("first-drop lane spans meet at the authored tick and selection follows the 
     await expect(free).toHaveText("");
     await expect(free).toHaveAttribute("data-end", "650");
     await expect(surface.locator('[data-lane="3"] [data-quantity="speedMps"]')).toHaveCount(0);
+    const freePath = free.locator("path");
+    await expect(freePath).toHaveAttribute("d", /^M0,.*L650,[^ML]+$/);
+    const solvedSpeed = (await freePath.getAttribute("d"))!;
+    const observed = page.getByRole("button", { name: "Observed motion" });
+    await observed.click();
+    await expect(free).toHaveCount(0);
+    await expect(surface.locator('[data-lane="3"] .timeline-trace[data-quantity="speedMps"] path'))
+        .toHaveAttribute("d", solvedSpeed);
+    await observed.click();
+    await expect(freePath).toHaveAttribute("d", solvedSpeed);
     const bounds = (await surface.boundingBox())!;
     const first = (await pitch.first().boundingBox())!;
     const second = (await pitch.last().boundingBox())!;

@@ -61,6 +61,20 @@ test("lane curves use evaluator tick centers and share a range across adjacent s
     expect(speed).toEqual([{ kind: "free", quantity: "free", start: 0, end: 12 }]);
 });
 
+test("free velocity follows solved ticks on the prescribed speed scale without bridging gaps", () => {
+    const lanes = { pitch: [], yaw: [], roll: [], speed: [
+        { start: 0, end: 2, quantity: "speedMps", value: 20, accelerationLimit: 5 },
+        { start: 2, end: 8, quantity: "free" },
+    ] } as const;
+    const speedAt = (tick: number) => [100, 100, 10, 15, null, 12.5, 17.5][tick] ?? null;
+    const [hold, free] = projectLanes(lanes, {}, speedAt)[3];
+    expect(hold).toMatchObject({ y: 0 });
+    expect(free).toMatchObject({ path: "M2,1L3,0.5M5,0.75L6,0.25" });
+    expect(projectLanes(lanes, { speedMps: { min: 0, max: 20 } }, speedAt)[3][1])
+        .toMatchObject({ path: "M2,0.5L3,0.25M5,0.375L6,0.125" });
+    expect(projectLanes(lanes)[3][1]).not.toHaveProperty("path");
+});
+
 test("legacy keys retain half-open hold and interpolation boundaries", () => {
     const document = structuredClone(straight);
     const span = document.spans[0];

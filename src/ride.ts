@@ -3,7 +3,7 @@ import type { Path } from "./path/path";
 import type { Refusal } from "./trajectory/motion-types";
 import type { SolvedRide } from "./authoring/view-wasm";
 import type { PrescriptionLanes } from "./authoring/prescriptions";
-import { type DisplayRanges, type LaneSpan, projectLanes } from "./timeline/lanes";
+import type { DisplayRanges } from "./timeline/lanes";
 import type { TransportValue } from "./trajectory/transport";
 import { END_REASONS, type EndReason, type Trajectory } from "./trajectory/trajectory";
 
@@ -24,11 +24,10 @@ export type RideFrame = Pick<SolvedRide, "length" | "trajectory" | "refusal" | "
     pathSource?: PathSource;
     publication?: SolvedRide;
 };
-type RideRecord = Omit<RideFrame, "lanes"> & { lanes: LaneSpan[][] };
 
 /** Evaluations belong to the world, including when eids coincide across apps. */
 export const RideExecutions = { create(world: World) {
-    const records = new Map<number, RideRecord>();
+    const records = new Map<number, RideFrame>();
     world.onDispose(() => {
         for (const record of records.values()) record.publication?.dispose();
         records.clear();
@@ -44,7 +43,7 @@ export interface RideHeaderValue {
 export interface RideEntity {
     eid: number; header: RideHeaderValue; transport: TransportValue;
     pathSource?: PathSource; trajectory: Trajectory;
-    observe?: SolvedRide["observe"]; placeCar?: SolvedRide["placeCar"]; refusal?: Refusal; lanes: LaneSpan[][];
+    observe?: SolvedRide["observe"]; placeCar?: SolvedRide["placeCar"]; refusal?: Refusal; lanes: PrescriptionLanes;
 }
 
 export const LaneDisplay = { create: (): { ranges: DisplayRanges } => ({ ranges: {} }) };
@@ -55,15 +54,10 @@ export function publicationFrame(publication: SolvedRide): RideFrame {
         pathSource: path && { path: () => path, generation: () => path.generation } };
 }
 
-function displayLanes(world: World, lanes: PrescriptionLanes) {
-    return projectLanes(lanes, world.resource(LaneDisplay).ranges);
-}
-
 /** Attach an already solved frame to a new entity. */
 export function createRideEntity(world: World, frame: RideFrame): number {
-    const lanes = displayLanes(world, frame.lanes);
     const eid = world.create();
-    attachFrame(world, eid, { ...frame, lanes });
+    attachFrame(world, eid, frame);
     world.add(eid, Transport);
     return eid;
 }
@@ -72,10 +66,10 @@ export function createRideEntity(world: World, frame: RideFrame): number {
 export function replaceRideEntity(world: World, eid: number, frame: RideFrame): void {
     if (!world.exists(eid) || !world.has(eid, RideHeader) || !world.has(eid, Transport))
         throw new Error(`ride ${eid}: expected a live ride with transport`);
-    attachFrame(world, eid, { ...frame, lanes: displayLanes(world, frame.lanes) });
+    attachFrame(world, eid, frame);
 }
 
-function attachFrame(world: World, eid: number, frame: RideRecord): void {
+function attachFrame(world: World, eid: number, frame: RideFrame): void {
     const { trajectory, length, pathSource } = frame;
     world.add(eid, RideHeader, {
         length, count: trajectory.header.count, rate: trajectory.header.rate,

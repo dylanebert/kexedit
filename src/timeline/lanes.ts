@@ -19,7 +19,7 @@ export function ordinate({ min, max }: Range, value: number) {
 export type LaneSpan = {
     start: number;
     end: number;
-} & ({ kind: "free"; quantity: "free" } | ({ quantity: Exclude<Region["quantity"], "free">; accelerationLimit?: number | readonly number[] } & (
+} & ({ kind: "free"; quantity: "free"; path?: string } | ({ quantity: Exclude<Region["quantity"], "free">; accelerationLimit?: number | readonly number[] } & (
     { kind: "hold"; y: number } | { kind: "transition" | "sampled"; curve: CurvePoint[] })));
 
 export function fixedRange(ranges: DisplayRanges, quantity: keyof DisplayRanges): Range | undefined {
@@ -30,13 +30,42 @@ export function fixedRange(ranges: DisplayRanges, quantity: keyof DisplayRanges)
     return fixed;
 }
 
-/** Share one scale per quantity. Fixed bounds change only the viewport, not the prescription. */
-export function projectLanes(lanes: PrescriptionLanes, ranges: DisplayRanges = {}): LaneSpan[][] {
+/** Draw integer-tick samples without bridging missing coverage. */
+export function tracePath(values: readonly (number | null)[], bounds: Range, start = 0): string {
+    const path: string[] = [];
+    for (let i = 0; i < values.length; i++) {
+        const value = values[i];
+        if (value == null) continue;
+        const point = `${start + i},${ordinate(bounds, value)}`;
+        if (values[i - 1] != null) path.push(`L${point}`);
+        else if (values[i + 1] != null) path.push(`M${point}`);
+        else path.push(`M${point}L${point}`); // A round cap marks an isolated reading.
+    }
+    return path.join("");
+}
+
+/** Share one scale per quantity, including solved speed within free spans. */
+export function projectLanes(lanes: PrescriptionLanes, ranges: DisplayRanges = {}, speedAt?: (tick: number) => number | null): LaneSpan[][] {
     return laneRows.map(([lane]) => {
         // Quantities in different units cannot share one vertical scale.
         const bounds = new Map<Region["quantity"], Range>();
+        const freeSpeeds = new Map<number, (number | null)[]>();
         for (const region of lanes[lane]) {
-            if (region.quantity === "free") continue;
+            if (region.quantity === "free") {
+                if (!speedAt) continue;
+                const fixed = fixedRange(ranges, "speedMps");
+                const range = fixed ?? bounds.get("speedMps") ?? emptyRange();
+                // The arriving sample at end can close the trace at the span boundary.
+                const values = Array.from({ length: region.end - region.start + 1 }, (_, i) => {
+                    const value = speedAt(region.start + i);
+                    if (value === null || !Number.isFinite(value)) return null;
+                    if (!fixed) include(range, value);
+                    return value;
+                });
+                freeSpeeds.set(region.start, values);
+                bounds.set("speedMps", range);
+                continue;
+            }
             const fixed = fixedRange(ranges, region.quantity);
             if (fixed) {
                 bounds.set(region.quantity, fixed);
@@ -48,7 +77,11 @@ export function projectLanes(lanes: PrescriptionLanes, ranges: DisplayRanges = {
         }
         return lanes[lane].map((region): LaneSpan => {
             const { start, end, quantity } = region;
-            if (quantity === "free") return { kind: "free", start, end, quantity };
+            if (quantity === "free") {
+                const values = freeSpeeds.get(start);
+                const path = values && tracePath(values, bounds.get("speedMps")!, start);
+                return { kind: "free", start, end, quantity, ...(path ? { path } : {}) };
+            }
             const y = (value: number) => ordinate(bounds.get(quantity)!, value);
             const detail = quantity === "speedMps" ? { accelerationLimit: region.accelerationLimit } : {};
             if ("value" in region) return { kind: "hold", start, end, quantity, y: y(region.value), ...detail };

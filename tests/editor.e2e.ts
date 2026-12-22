@@ -66,6 +66,12 @@ test("startup has no ride until a saved ride is opened", async ({ page }) => {
     await expect(velocity).toHaveAttribute("data-quantity", "free");
     await expect(velocity).toHaveAttribute("data-start", "0");
     await expect(velocity).toHaveAttribute("data-end", "650");
+    const trace = velocity.locator("path");
+    await expect(trace).toHaveAttribute("d", /^M0,.*L650,[^ML]+$/);
+    const ordinates = (await trace.getAttribute("d"))!.split(/[ML]/).slice(1).map(point => point.split(",")[1]);
+    expect(new Set(ordinates).size).toBeGreaterThan(2);
+    await expect(trace).toHaveCSS("stroke", "rgb(235, 219, 178)");
+    await expect(trace).toHaveCSS("stroke-dasharray", "0px, 4px");
     await expect(ruler).toHaveAttribute("aria-valuemax", "650");
     await expect(play).toBeEnabled();
 });

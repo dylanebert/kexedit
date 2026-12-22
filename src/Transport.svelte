@@ -427,9 +427,14 @@
                                 style:--value-y={span.y} aria-hidden={span.accelerationLimit === undefined}
                                 title={accelerationTitle(span)}
                                 onpointermove={span.accelerationLimit === undefined ? undefined : event => inspectAcceleration(event, span, rate)}></span>
-                        {:else if style && span.kind === "free"}
-                            <span class="timeline-span" data-kind="free" data-quantity="free" {style}
-                                data-start={span.start} data-end={span.end} aria-hidden="true"></span>
+                        {:else if style && viewport && span.kind === "free" && span.path}
+                            {@const start = Math.max(span.start, viewport.start * rate)}
+                            {@const end = Math.min(span.end, (viewport.start + viewport.span) * rate)}
+                            <svg class="timeline-span timeline-trace" data-kind="free" data-quantity="free" {style}
+                                data-start={span.start} data-end={span.end} viewBox={`${start} 0 ${end - start} 1`}
+                                preserveAspectRatio="none" aria-hidden="true">
+                                <path d={span.path} vector-effect="non-scaling-stroke" />
+                            </svg>
                         {:else if style && viewport && "curve" in span}
                             {@const start = Math.max(span.start, viewport.start * rate)}
                             {@const end = Math.min(span.end, (viewport.start + viewport.span) * rate)}
