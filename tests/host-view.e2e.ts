@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { expect, test } from "@playwright/test";
+import pkg from "../package.json" with { type: "json" };
 import { parseObserve } from "../scripts/native-inspection";
 import { cli } from "./native-cli";
 
@@ -194,7 +195,8 @@ for (const isolated of [false, true]) test(`host view follows apply, undo and pl
                 const refused = page.waitForResponse(new URL("/__kexedit/ride", newURL).href);
                 await page.goto(new URL("/view", newURL).href);
                 expect((await refused).status()).toBe(403);
-                await expect(alert).toHaveText("Cannot join the host view. Restart the host for a new URL.");
+                await expect.soft(alert.getByRole("heading")).toHaveText("Could not open the ride link", { timeout: 2000 });
+                await expect.soft(alert.locator("p")).toHaveText("Run your kexedit host command again for a new link.", { timeout: 2000 });
                 await page.goto("about:blank");
                 await page.goto(newURL);
                 await assertLength("651");
@@ -208,6 +210,42 @@ for (const isolated of [false, true]) test(`host view follows apply, undo and pl
         } finally {
             output.close();
             host.kill("SIGTERM");
+            await exited;
+        }
+    } finally {
+        await rm(dir, { recursive: true, force: true });
+    }
+});
+
+test("a ride read failure offers copyable diagnostics", async ({ page, context }) => {
+    const dir = await socketDir();
+    const ride = join(dir, "ride.kex");
+    const target = join(dir, "ride.sock");
+    try {
+        await copyFile("src/authoring/first-drop.kex", ride);
+        const host = startView(dir, ride, target);
+        const exited = once(host, "exit");
+        const output = createInterface({ input: host.stdout });
+        try {
+            const { value: url } = await output[Symbol.asyncIterator]().next();
+            await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin: new URL(url).origin });
+            await page.route(new URL("/__kexedit/ride", url).href, route => route.fulfill({ status: 503 }));
+            await page.goto(url);
+            const alert = page.getByRole("alert");
+            await expect.soft(alert.getByRole("heading")).toHaveText("The shared ride is unavailable", { timeout: 2000 });
+            await expect(alert.locator("p")).toHaveText("Run your kexedit host command again, then open the new link.");
+            const detail = alert.locator("pre");
+            await expect.soft(detail).toContainText("HTTP 503", { timeout: 2000 });
+            await page.evaluate(() => navigator.clipboard.writeText("Not yet copied"));
+            await alert.getByRole("button", { name: "Copy details" }).click({ timeout: 2000 });
+            await expect(alert.getByRole("button", { name: "Copied", exact: true })).toBeVisible();
+            const { copied, userAgent } = await page.evaluate(async () => ({
+                copied: await navigator.clipboard.readText(), userAgent: navigator.userAgent,
+            }));
+            expect(copied).toBe(`KexEdit ${pkg.version}\n${await detail.textContent()}\n\nUser agent: ${userAgent}`);
+        } finally {
+            output.close();
+            execFileSync(cli, ["stop", "--target", target]);
             await exited;
         }
     } finally {

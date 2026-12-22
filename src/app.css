@@ -98,10 +98,37 @@ body {
     font-weight: 500;
 }
 
-.startup-capability p:last-child {
+.startup-capability p:last-child,
+.startup-capability-action {
     margin: 0;
     color: #bdae93;
     font: 12px/1.5 "JetBrains Mono", ui-monospace, monospace;
+}
+
+.startup-capability-detail {
+    margin: 12px 0;
+    padding: 10px;
+    max-height: 200px;
+    overflow: auto;
+    background: var(--surface-timeline);
+    color: #bdae93;
+    font: 12px/1.5 "JetBrains Mono", ui-monospace, monospace;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.startup-capability-copy {
+    padding: 6px 10px;
+    border: 1px solid var(--pane-border);
+    color: inherit;
+    background: transparent;
+    font: inherit;
+    font-size: 12px;
+    cursor: pointer;
+}
+
+.startup-capability-copy:hover {
+    background: var(--surface-timeline);
 }
 
 .panel {

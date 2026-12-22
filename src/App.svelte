@@ -15,6 +15,7 @@
 <script lang="ts">
     import type { CapabilityOutcome } from "./capability";
     import { onMount, setContext } from "svelte";
+    import { version } from "../package.json";
     import { createTransport, TRANSPORT_CONTEXT } from "./transport";
     const transport = createTransport();
     setContext(TRANSPORT_CONTEXT, transport);
@@ -29,7 +30,21 @@
     let reader: ReturnType<typeof loadSavedRideReader> | undefined;
     const hosted = location.pathname === hostViewPage;
     const sessionKey = "kexedit-host-view-session";
-    const joinError = "Cannot join the host view. Restart the host for a new URL.";
+    const hostViewMessages = {
+        join: {
+            heading: "Could not open the ride link",
+            action: "Run your kexedit host command again for a new link.",
+        },
+        read: {
+            heading: "The shared ride is unavailable",
+            action: "Run your kexedit host command again, then open the new link.",
+        },
+        show: {
+            heading: "The ride could not be displayed",
+            action: "Copy the details below and share them when asking for help.",
+        },
+    };
+    type HostViewFailure = { heading: string; action: string; detail: string };
     let token = hosted ? location.hash.slice(1) : "";
     if (token) history.replaceState(history.state, "", hostViewPage);
     const lifetime = new AbortController();
@@ -37,7 +52,30 @@
     const selection = createRideSelection();
     let shellReady = $state(false);
     let savedVerdict = $state<Awaited<ReturnType<typeof openRide>>>();
-    let savedError = $state("");
+    let savedError = $state.raw<HostViewFailure>();
+    let copyFeedback = $state<string>();
+
+    function failHostView(step: keyof typeof hostViewMessages, route: string, cause: unknown) {
+        if (lifetime.signal.aborted) return;
+        const reason = cause instanceof Response ? `HTTP ${cause.status}`
+            : cause instanceof Error ? `${cause.name}: ${cause.message}` : `Error: ${String(cause)}`;
+        savedError = {
+            ...hostViewMessages[step],
+            detail: `Step: ${step} (${route})\n${reason}\nTime: ${new Date().toISOString()}`,
+        };
+        copyFeedback = undefined;
+    }
+
+    async function copyDetails(failure: HostViewFailure) {
+        let label: string;
+        try {
+            await navigator.clipboard.writeText(`KexEdit ${version}\n${failure.detail}\n\nUser agent: ${navigator.userAgent}`);
+            label = "Copied";
+        } catch {
+            label = "Copy failed";
+        }
+        if (savedError === failure) copyFeedback = label;
+    }
     /** Open saved JSON text or a File read-only, and return the projected ride's verdict. */
     async function openRide(source: string | File, rewind = true, offset = 0, onProjectAttempt?: () => void) {
         if (!shellReady || !project) throw new Error("KexEdit view is not ready");
@@ -72,20 +110,24 @@
             headers: { Authorization: `Bearer ${bearer}` },
         });
         let session: string;
+        const joinRoute = token ? `POST ${hostViewExchange}` : hostViewPage;
         try {
             if (token) {
                 const exchange = request(hostViewExchange, token, "POST");
                 token = "";
                 const response = await exchange;
-                if (!response.ok) throw new Error("Cannot join the host view");
+                if (!response.ok) {
+                    failHostView("join", joinRoute, response);
+                    return;
+                }
                 session = await response.text();
                 sessionStorage.setItem(sessionKey, session);
             } else {
                 session = sessionStorage.getItem(sessionKey) ?? "";
                 if (!session) throw new Error("Missing host view session");
             }
-        } catch {
-            if (!lifetime.signal.aborted) savedError = joinError;
+        } catch (error) {
+            failHostView("join", joinRoute, error);
             return;
         }
         let previous: string | undefined;
@@ -95,10 +137,13 @@
             try {
                 const response = await request(hostViewRide, session);
                 if (response.status === 403) {
-                    if (!lifetime.signal.aborted) savedError = joinError;
+                    failHostView("join", `GET ${hostViewRide}`, response);
                     return;
                 }
-                if (!response.ok) throw new Error("Cannot read the host ride");
+                if (!response.ok) {
+                    failHostView("read", `GET ${hostViewRide}`, response);
+                    return;
+                }
                 const text = await response.text();
                 if (lifetime.signal.aborted) return;
                 const offset = Number(response.headers.get(hostViewOffsetHeader) ?? 0);
@@ -110,14 +155,14 @@
                             previous = text;
                             previousOffset = offset;
                         });
-                        savedError = "";
+                        savedError = undefined;
                     } catch (error) {
-                        if (!lifetime.signal.aborted) savedError = `Cannot show the host ride: ${error instanceof Error ? error.message : String(error)}`;
+                        failHostView("show", `GET ${hostViewRide}`, error);
                     }
                 }
                 if (!lifetime.signal.aborted) poll = setTimeout(follow, 250);
-            } catch {
-                if (!lifetime.signal.aborted) savedError = "Cannot read the host ride. Check that the host is running.";
+            } catch (error) {
+                failHostView("read", `GET ${hostViewRide}`, error);
             }
         };
         await follow();
@@ -200,7 +245,14 @@
 
 {#if savedError}
     <div class="startup-capability" role="alert">
-        <div class="startup-capability-card"><p>{savedError}</p></div>
+        <div class="startup-capability-card">
+            <h1>{savedError.heading}</h1>
+            <p class="startup-capability-action">{savedError.action}</p>
+            <pre class="startup-capability-detail">{savedError.detail}</pre>
+            <button class="startup-capability-copy" type="button" onclick={() => savedError && copyDetails(savedError)}>
+                {copyFeedback ?? "Copy details"}
+            </button>
+        </div>
     </div>
 {/if}
 
