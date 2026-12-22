@@ -662,6 +662,10 @@ async function checkRateArc() {
     const taperPlan = run(tapered).output;
     const taperedPreview = JSON.parse(taperPlan).preview;
     assert.equal(taperedPreview.taperM, taper);
+    const before = readFileSync(join(cwd, ride), "utf8");
+    writeFileSync(join(cwd, plan), taperPlan.replace(`"taperM":${taper}`, `"taperM":${meters}`));
+    diagnostic(["apply", ride, "--plan-file", plan], 1, /one guarded ride replacement/);
+    bytes(ride, before);
     writeFileSync(join(cwd, plan), taperPlan);
     run(["apply", ride, "--plan-file", plan]);
     const positions = [0];
