@@ -178,8 +178,8 @@ Usage: kexedit apply <ride> <ops> | kexedit apply --target <socket> <ops>
 
 Edit a v5 ride in place and print inverse operations as JSON.
 Use --ops-file <file> instead of inline JSON, or --plan-file <file> to apply
-ops from distance-preview. A plan refuses if the ride differs from the preview,
-including upstream speed edits. A live host keeps its own history.
+ops from distance-preview. If any ride input changes, preview again before
+applying the plan. A live host keeps its own history.
 
 Pass a nonempty JSON list of ops on the ride, not the file revision.
 Each op has a path "p" of member names and list indices, and one change:
@@ -267,8 +267,9 @@ $ kexedit undo --target ride.sock > /dev/null
 
 For a v5 driven force ride, select a tick scope with a level, unbanked
 incoming frame and zero incoming lateral force. Keep normal force at 1 g
-and roll rate at zero throughout the scope. For example, on a suitable
-`turn.kex`, preview a 5 m ramp to 0.05 rad/m within steps 5 through 61:
+and roll rate at zero throughout the scope. For example, if `turn.kex` ends
+at tick 62, preview a smoothstep from zero to 0.05 rad/m of yaw curvature
+over 5 m of heartline travel within steps 5 through 61:
 
 ```bash
 kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
@@ -285,7 +286,7 @@ for host preview and apply; host undo needs no inverse file.
 The bake replaces whole yaw transitions in the scope. It writes timed
 `lateralG` transitions through the crossing tick, then holds the destination
 force, not curvature. If that hold would change a yaw prescription outside
-the scope, the preview refuses. No ticks or other lane prescriptions move.
-The saved ride contains only ordinary v5 inputs. After a speed edit, preview
-again against the current ride; applying an earlier plan refuses if its
-saved inputs no longer match.
+the scope, the edit is refused. Other lanes and ride duration stay fixed.
+The saved ride contains no distance constraint. To preserve the profile
+after changing speed, preview and apply the same request again. Applying
+a stale preview fails without changing the ride.

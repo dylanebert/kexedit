@@ -49,10 +49,10 @@ Preview a smoothstep from zero to the given yaw curvature over heartline travel.
 Select whole yaw transitions within [start, end) in 100 Hz ticks. Requires a
 level, unbanked v5 driven ride at the start, zero incoming lateralG, and 1 g
 normal force and zero roll rate within the scope. Yaw becomes timed lateralG.
-The destination force holds after the ramp; ride length does not change.
+After the ramp, force holds, not curvature. Ride duration stays fixed.
 Refuses if the ramp does not fit or would change unselected yaw prescriptions.
 
-Example: kexedit distance-preview turn.kex 10 80 5 0.05 > plan.json
+Example: kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
          kexedit apply turn.kex --plan-file plan.json > inverse.json
 ",
     ),
@@ -62,8 +62,8 @@ Example: kexedit distance-preview turn.kex 10 80 5 0.05 > plan.json
 
 Edit a v5 ride in place and print inverse operations as JSON.
 Use --ops-file <file> instead of inline JSON, or --plan-file <file> to apply
-ops from distance-preview. A plan refuses if the ride differs from the preview,
-including upstream speed edits. A live host keeps its own history.
+ops from distance-preview. If any ride input changes, preview again before
+applying the plan. A live host keeps its own history.
 
 Pass a nonempty JSON list of ops on the ride, not the file revision.
 Each op has a path \"p\" of member names and list indices, and one change:
