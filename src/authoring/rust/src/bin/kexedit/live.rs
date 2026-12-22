@@ -155,6 +155,9 @@ pub fn host(path: &str, target: &str, view: Option<View>) -> Reply {
         .map(Viewer::start)
         .transpose()
         .map_err(|err| input_error(format!("host --view: {err}")))?;
+    session
+        .publish_host(&std::path::absolute(target).map_err(socket_error)?)
+        .map_err(socket_error)?;
     eprintln!("host listening: {target}");
     let mut stop = serve(
         &listener,
@@ -192,6 +195,8 @@ fn run_request(
         ("apply", [ops]) => session
             .edit(Edit::Apply, Some(Ops::Inline(ops)))
             .map_err(input_error),
+        // Discovered endpoints can be stale or rebound. Authorize before editing.
+        ("apply-for-file", [path, ops]) => session.apply_for_file(path, ops).map_err(input_error),
         ("undo", []) => session.edit(Edit::Undo, None).map_err(input_error),
         ("undo", _) => Err(input_error("host undo takes no inverse argument")),
         ("capture", _) => session.capture(

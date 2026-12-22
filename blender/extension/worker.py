@@ -43,9 +43,9 @@ def bounds(lines):
     return (low, high) if lines else None
 
 
-def send(kind, status=None, lines=None, box=None):
+def send(kind, status=None, lines=None, box=None, frame=None):
     lines = lines or {}
-    header = json.dumps([kind, status, [(rgb, len(data)) for rgb, data in lines.items()], box])
+    header = json.dumps([kind, status, [(rgb, len(data)) for rgb, data in lines.items()], box, frame])
     blocks = [memoryview(header.encode() + b'\n'), *lines.values()]
     while blocks:
         count = os.writev(sys.stdout.fileno(), blocks)
@@ -66,7 +66,10 @@ def candidate(reader, path, observed):
     else:
         status = f"{result['endReason']} at tick {result['endTick']}"
         lines = result['lines']
-        send('candidate', status, {rgb: memoryview(points).cast('B') for rgb, points in lines.items()}, bounds(lines))
+        saved = json.loads(document)
+        initial = saved.get('initial')
+        frame = (saved['version'] == 5, (initial['position'], initial['rotation'])) if initial else (False, None)
+        send('candidate', status, {rgb: memoryview(points).cast('B') for rgb, points in lines.items()}, bounds(lines), frame)
     return True
 
 

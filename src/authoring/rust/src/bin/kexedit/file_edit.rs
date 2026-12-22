@@ -41,6 +41,8 @@ pub struct Writer {
     name: CString,
     #[cfg(unix)]
     ride: fs::File,
+    #[cfg(unix)]
+    host_socket: bool,
 }
 
 #[cfg(unix)]
@@ -82,6 +84,7 @@ impl Writer {
             parent,
             name,
             ride,
+            host_socket: false,
         };
         writer.ensure_current()?;
         Ok(writer)
@@ -130,6 +133,24 @@ impl Writer {
                 "cannot verify ride ownership: {err}"
             ))),
         }
+    }
+}
+
+#[cfg(unix)]
+impl Writer {
+    fn unpublish_host(&mut self) -> io::Result<()> {
+        if self.host_socket {
+            self._lock.directory.remove_file(c"host-target")?;
+            self.host_socket = false;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Writer {
+    fn drop(&mut self) {
+        let _ = self.unpublish_host();
     }
 }
 
@@ -187,7 +208,27 @@ impl Session {
     }
 
     #[cfg(unix)]
+    pub fn publish_host(&mut self, target: &std::path::Path) -> io::Result<()> {
+        use std::os::unix::ffi::OsStrExt;
+        let writer = &mut self.writer;
+        writer.ensure_current()?;
+        let mut record = writer._lock.directory.create_file(c"host-target")?;
+        writer.host_socket = true;
+        record.write_all(target.as_os_str().as_bytes())
+    }
+
+    #[cfg(unix)]
+    pub fn apply_for_file(&mut self, path: &str, ops: &str) -> Result<String, String> {
+        if self.writer.file != std::path::Path::new(path) {
+            return Err("host owns a different ride".into());
+        }
+        self.writer.ensure_current().map_err(|err| err.to_string())?;
+        self.edit(Edit::Apply, Some(Ops::Inline(ops)))
+    }
+
+    #[cfg(unix)]
     pub fn close(mut self) -> Result<(), String> {
+        self.writer.unpublish_host().map_err(|err| err.to_string())?;
         self.writer._lock.remove().map_err(|err| {
             format!(
                 "{}: cannot release ride lock: {err}",

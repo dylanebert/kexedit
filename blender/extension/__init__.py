@@ -7,6 +7,7 @@ from bpy.app.handlers import persistent
 from bpy_extras.io_utils import ImportHelper
 from mathutils import Vector
 
+from .anchor import Anchor, TAG, object_pose, remove_proxy, transform_active
 from .live import Watch, reap_workers
 
 
@@ -26,7 +27,7 @@ def path_batches(lines):
 
 class Overlay:
     def __init__(self, geometry):
-        self.name, self.status, self.lines, self.bounds = geometry
+        self.name, self.status, self.lines, self.bounds, self.frame = geometry
         self.batches = []
         self.upload = None
         self.upload_progress = False
@@ -59,6 +60,9 @@ handle = None
 watch = None
 watch_status = None
 frame_target = None
+anchor = None
+sync_pending = False
+history_previous = None
 
 
 def viewport_target(context):
@@ -116,16 +120,35 @@ def frame_first(context, target, bounds):
                     return
 
 
+def restart_watch():
+    global watch, watch_status, overlay, sync_pending
+    path = watch.target
+    watch.close()
+    schedule_reap()
+    watch = Watch(path)
+    watch_status, overlay, sync_pending = 'Updating', None, False
+    if not bpy.app.timers.is_registered(poll_watch):
+        bpy.app.timers.register(poll_watch)
+    redraw(bpy.context)
+
+
 def poll_watch():
-    global overlay, watch_status, frame_target
+    global overlay, watch_status, frame_target, sync_pending
+    active = transform_active()
+    if not active and anchor.commit():
+        restart_watch()
     update = watch.poll()
     if update is not None:
         watch_status, result = update
         overlay = Overlay(result) if result is not None else None
+        sync_pending = True
         if frame_target and overlay and overlay.bounds:
             frame_first(bpy.context, frame_target, overlay.bounds)
             frame_target = None
         redraw(bpy.context)
+    if sync_pending and not active:
+        anchor.sync(overlay)
+        sync_pending = False
     if watch.closed:
         schedule_reap()
         return None
@@ -133,7 +156,7 @@ def poll_watch():
         overlay.upload_progress = False
         redraw(bpy.context)
         return 0.01
-    return 0.01 if watch_status == 'Updating' else 0.1
+    return 0.01 if active or watch_status == 'Updating' else 0.1
 
 
 def schedule_reap():
@@ -160,13 +183,57 @@ def redraw(context):
 
 @persistent
 def reset(_):
-    global overlay, frame_target
+    global anchor, overlay, frame_target, sync_pending, history_previous
     stop_watch()
-    overlay = frame_target = None
+    if anchor:
+        anchor.close()
+    anchor = overlay = frame_target = history_previous = None
+    sync_pending = False
+
+
+@persistent
+def remove_stale_proxies(_):
+    for obj in list(bpy.data.objects):
+        if TAG in obj and (anchor is None or obj.get(TAG) != anchor.token):
+            remove_proxy(obj)
+
+
+@persistent
+def history_pre(_):
+    global history_previous
+    if anchor:
+        if anchor.commit():
+            restart_watch()
+        obj = anchor.object()
+        history_previous = object_pose(obj) if obj else None
+
+
+def history_post(redo):
+    global history_previous
+    remove_stale_proxies(None)
+    if anchor:
+        anchor.restore_history(history_previous, redo)
+        # An undo snapshot can contain an old proxy pose even when this was a
+        # different object’s edit. Never let it become a new ride edit.
+        obj = anchor.object()
+        anchor.baseline = object_pose(obj) if obj else None
+        anchor.editable = False
+        restart_watch()
+    history_previous = None
+
+
+@persistent
+def undo_post(_):
+    history_post(False)
+
+
+@persistent
+def redo_post(_):
+    history_post(True)
 
 
 def draw():
-    if overlay:
+    if overlay and anchor and not anchor.changed():
         overlay.draw()
 
 
@@ -182,10 +249,11 @@ class KEXEDIT_OT_open(bpy.types.Operator, ImportHelper):
         return ImportHelper.invoke(self, context, event)
 
     def execute(self, context):
-        global watch, watch_status, frame_target
-        path = Path(bpy.path.abspath(self.filepath)).absolute()
+        global anchor, watch, watch_status, frame_target
+        path = Path(bpy.path.abspath(self.filepath)).resolve()
         reset(None)
         frame_target = getattr(self, 'target', viewport_target(context))
+        anchor = Anchor(path, context.scene)
         watch = Watch(path)
         watch_status = 'Updating'
         bpy.app.timers.register(poll_watch)
@@ -281,7 +349,7 @@ class KEXEDIT_PT_path(bpy.types.Panel):
             elif not shown:
                 layout.label(text='Viewport overlays hidden', icon='INFO')
             else:
-                layout.label(text='Path loaded (read-only)' if unlock else 'Displayed path (read-only)')
+                layout.label(text='Displayed path' if anchor.editable else 'Displayed path (read-only)')
             layout.label(text=overlay.status)
             if unlock:
                 layout.label(text='Fit blocked by view lock', icon='INFO')
@@ -302,6 +370,11 @@ class KEXEDIT_PT_path(bpy.types.Panel):
             if more:
                 layout.operator('kexedit.copy_path_diagnostic', icon='COPYDOWN')
             layout.label(text='Open the file again.' if watch.closed else 'Save a corrected file to retry.')
+        if anchor and anchor.error:
+            rows, _ = diagnostic_rows(anchor.error, max(1, context.region.width - 68),
+                                      lambda text: blf.dimensions(0, text)[0])
+            for row in rows:
+                layout.label(text=row, icon='ERROR')
         if overlay or watch:
             row = layout.row(align=True)
             row.operator('kexedit.frame_path', text='Fit Path')
@@ -316,14 +389,24 @@ def register():
     for cls in classes:
         bpy.utils.register_class(cls)
     bpy.app.handlers.load_pre.append(reset)
+    bpy.app.handlers.load_post.append(remove_stale_proxies)
     bpy.app.handlers.exit_pre.append(reset)
+    bpy.app.handlers.undo_pre.append(history_pre)
+    bpy.app.handlers.redo_pre.append(history_pre)
+    bpy.app.handlers.undo_post.append(undo_post)
+    bpy.app.handlers.redo_post.append(redo_post)
     handle = bpy.types.SpaceView3D.draw_handler_add(draw, (), 'WINDOW', 'POST_VIEW')
 
 
 def unregister():
     bpy.types.SpaceView3D.draw_handler_remove(handle, 'WINDOW')
     bpy.app.handlers.load_pre.remove(reset)
+    bpy.app.handlers.load_post.remove(remove_stale_proxies)
     bpy.app.handlers.exit_pre.remove(reset)
+    bpy.app.handlers.undo_pre.remove(history_pre)
+    bpy.app.handlers.redo_pre.remove(history_pre)
+    bpy.app.handlers.undo_post.remove(undo_post)
+    bpy.app.handlers.redo_post.remove(redo_post)
     reset(None)
     for cls in reversed(classes):
         bpy.utils.unregister_class(cls)
