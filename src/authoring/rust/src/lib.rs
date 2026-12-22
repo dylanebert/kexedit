@@ -37,6 +37,10 @@ pub use save::{save_lane_document, save_sampled_document};
 pub use state::{InitialState, RideConstants, RideState, StateError, read_state};
 
 #[cfg(feature = "motion")]
+mod driven_arc;
+#[cfg(feature = "motion")]
+pub use driven_arc::{DrivenArcError, resolve_driven_arc};
+#[cfg(feature = "motion")]
 mod legacy_ride;
 #[cfg(feature = "motion")]
 pub use legacy_ride::{LegacyPrescriptions, LegacyRide};
