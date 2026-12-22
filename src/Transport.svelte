@@ -1,11 +1,11 @@
 <script lang="ts">
     import { Pause, Play, Video } from "@lucide/svelte";
     import { getContext } from "svelte";
+    import { commandHint, resolveCommand, viewCommands } from "./commands";
     import { TRANSPORT_CONTEXT, type EditorTransport, type TransportSnapshot } from "./transport";
     import { accelerationTitle, curvePreview, laneRows, type LaneSpan } from "./timeline/lanes";
     const transport = getContext<EditorTransport>(TRANSPORT_CONTEXT);
     let selectedSpan = $state.raw<LaneSpan>();
-    let showingObservations = $state(false);
     let lanePress: { pointerId: number; x: number; y: number; moved: boolean } | undefined;
     const laneClickSlop = 4;
 
@@ -37,6 +37,7 @@
     };
 
     let snapshot = $state.raw<TransportSnapshot | null>(transport.snapshot());
+    const showingObservations = $derived(snapshot?.showingObservations ?? false);
     let viewport = $state<TimelineViewport | null>(null);
     let viewMode = $state<"fit" | "manual">("fit");
     let surfaceWidth = $state(0);
@@ -195,26 +196,24 @@
         );
     }
 
-    function toggleObservations(): void {
-        if (!snapshot?.observations) return;
-        showingObservations = !showingObservations;
-        selectedSpan = undefined;
-    }
+    const commandState = $derived({
+        snapshot,
+        canFrame: viewport !== null,
+        toggleObservations: () => {
+            transport.toggleObservations();
+            selectedSpan = undefined;
+        },
+        toggleRiderView: transport.toggleRiderView,
+        frame: () => {
+            if (!viewport || !snapshot) return;
+            viewport = frameAll(viewport.duration, snapshot.headerRate);
+            viewMode = "fit";
+        },
+        scrub: transport.scrub,
+    });
 
     function handleKeydown(event: KeyboardEvent): void {
         if (isIgnoredKeyTarget(event) || !snapshot) return;
-        const shortcut = event.key.toLowerCase();
-        if ((shortcut === "r" || shortcut === "o") && !event.repeat && !event.isComposing &&
-            !event.defaultPrevented && !event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
-            if (shortcut === "r" && snapshot.riderView !== undefined) {
-                event.preventDefault();
-                transport.toggleRiderView();
-            } else if (shortcut === "o" && snapshot.observations) {
-                event.preventDefault();
-                toggleObservations();
-            }
-            return;
-        }
         if (event.key === " ") {
             event.preventDefault();
             if (event.repeat) return;
@@ -222,22 +221,10 @@
             if (gesture) spaceChordUsed = true;
             return;
         }
-        if (event.code === "KeyF" && !event.ctrlKey && !event.metaKey && !event.altKey && viewport) {
+        const command = resolveCommand(event, commandState);
+        if (command) {
             event.preventDefault();
-            viewport = frameAll(viewport.duration, snapshot.headerRate);
-            viewMode = "fit";
-            return;
-        }
-        if (event.key === "Home") {
-            event.preventDefault();
-            transport.scrub(0);
-        } else if (event.key === "End") {
-            event.preventDefault();
-            transport.scrub(snapshot.length);
-        } else if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-            event.preventDefault();
-            const direction = event.key === "ArrowLeft" ? -1 : 1;
-            transport.scrub(snapshot.playhead + direction * (event.shiftKey ? snapshot.headerRate : 1));
+            command.run(commandState);
         }
     }
 
@@ -282,19 +269,20 @@
 <div class="transport" data-region="transport" data-playing={snapshot?.playing ?? false}>
     <div class="timeline-frame transport-controls" data-region="transport-controls">
         <div class="timeline-gutter timeline-mode">
-            <button class="transport-button" type="button" tabindex="-1" disabled={!snapshot?.observations}
-                aria-label="Observed motion" aria-pressed={showingObservations} aria-keyshortcuts="O" title="Observed motion (O)"
-                onclick={toggleObservations}>
-                <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                    <path d="M2 13l4-5 4 2 4-7" fill="none" stroke="currentColor"
-                        stroke-width="2" stroke-dasharray="0 3" stroke-linecap="round" />
-                </svg>
-            </button>
-            <button class="transport-button" type="button" tabindex="-1" disabled={snapshot?.riderView === undefined}
-                aria-label="Rider view" aria-pressed={snapshot?.riderView ?? false} aria-keyshortcuts="R" title="Rider view (R)"
-                onclick={() => transport.toggleRiderView()}>
-                <Video size={16} aria-hidden="true" />
-            </button>
+            {#each viewCommands as command (command.id)}
+                <button class="transport-button" type="button" tabindex="-1" disabled={!command.enabled(commandState)}
+                    aria-label={command.label} aria-pressed={command.checked(commandState)} {...commandHint(command)}
+                    onclick={() => { if (command.enabled(commandState)) command.run(commandState); }}>
+                    {#if command.icon === "observations"}
+                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                            <path d="M2 13l4-5 4 2 4-7" fill="none" stroke="currentColor"
+                                stroke-width="2" stroke-dasharray="0 3" stroke-linecap="round" />
+                        </svg>
+                    {:else if command.icon === "rider"}
+                        <Video size={16} aria-hidden="true" />
+                    {/if}
+                </button>
+            {/each}
         </div>
         <div class="transport-control-viewport">
             <div class="transport-playback" role="group" aria-label="Playback controls">

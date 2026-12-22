@@ -11,7 +11,7 @@ type Observations = { traces: ObservationTrace[]; error?: undefined } | { traces
 export interface TransportSnapshot {
     playhead: number; length: number; headerRate: number; playing: boolean; rate: number;
     loop: boolean; endReason: string; endTick: number; refusal?: RideEntity["refusal"]; held: boolean;
-    lanes: LaneSpan[][]; observations?: Observations; riderView?: boolean;
+    lanes: LaneSpan[][]; observations?: Observations; showingObservations: boolean; riderView?: boolean;
 }
 type Listener = (snapshot: TransportSnapshot | null) => void;
 export const TransportObservers = { create: () => new Set<() => void>() };
@@ -33,6 +33,7 @@ export function createTransport() {
     let snapshot: TransportSnapshot | null = null;
     const listeners = new Set<Listener>();
     let offset = 0;
+    let showingObservations = false;
     let cached: { source: RideEntity; offset: number; display: Pick<TransportSnapshot, "lanes" | "observations"> } | undefined;
     function timelineDisplay(world: World, ride: RideEntity) {
         if (cached && cached.source.lanes === ride.lanes && cached.source.trajectory === ride.trajectory
@@ -60,7 +61,7 @@ export function createTransport() {
             const ride = readRide(world, eid);
             snapshot = { ...ride.transport, length: ride.header.length, headerRate: ride.header.rate,
                 endReason: ride.header.endReason, endTick: ride.header.endTick, refusal: ride.refusal,
-                ...timelineDisplay(world, ride),
+                ...timelineDisplay(world, ride), showingObservations,
                 riderView: toggleRider && world.resource(RiderView).active,
                 held: ride.header.endReason !== "complete" && ride.transport.playhead > ride.header.endTick };
         } else {
@@ -92,6 +93,11 @@ export function createTransport() {
         snapshot: () => snapshot,
         toggleRiderView() {
             if (toggleRider?.()) publish();
+        },
+        toggleObservations() {
+            if (!snapshot?.observations) return;
+            showingObservations = !showingObservations;
+            publish();
         },
         setObservationOffset(meters: number) {
             if (offset === meters) return;
