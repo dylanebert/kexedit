@@ -65,9 +65,10 @@ heartline travel. Use three body-rate lanes. Start the edited lane at zero
 and keep the other rates zero throughout the scope. Within the scope, only
 steps that overlap the arc turn. Each preserves the angle covered on the
 arc, not the exact within-step position or load. Curvature is constant
-unless tapered. A taper eases from zero to the requested curvature and
-back over the specified distance at each end. An optional speedMps lane
-supplies timed drive targets; energy.accel limits acceleration.
+unless tapered. A taper eases curvature to zero at both ends, taking up to
+half the arc length at each end. The total angle is curvature times
+(length minus one taper length). A speedMps lane
+replaces energy.target; energy.accel still limits acceleration.
 
 Example: kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
          kexedit apply turn.kex --plan-file plan.json > inverse.json

@@ -330,9 +330,9 @@ and apply again to preserve the arc.
 
 Add `--taper <meters>` to ease from zero curvature at entry and back to
 zero at exit. Each smoothstep takes that many heartline meters within the
-arc (at most half its length). The requested curvature is the plateau.
-The total angle is `curvatureRadPerM * (lengthM - taperM)`. The preview
-includes `taperM`.
+arc (at most half its length). The requested curvature is the peak.
+The total angle is `curvatureRadPerM * (lengthM - taperM)`. An omitted
+`taperM` in the preview means zero.
 
 In a driven v5 ride with all three body-rate lanes, an optional `speedMps`
 speed seed and speed transitions supply timed target speeds. `energy.accel`
