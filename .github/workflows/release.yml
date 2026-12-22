@@ -40,11 +40,34 @@ jobs:
   package:
     needs: qualify
     runs-on: ubuntu-latest
+    env:
+      LIBGL_ALWAYS_SOFTWARE: '1'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
       - name: Build and check the Blender extension
         run: bash scripts/package-release.sh release
+      - name: Verify and extract official Blender for Linux x64
+        working-directory: ${{ runner.temp }}
+        run: |
+          archive=blender-5.3.1-linux-x64.tar.xz
+          curl --fail --location --retry 3 --output "$archive" "https://download.blender.org/release/Blender5.3/$archive"
+          echo "32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe  $archive" | sha256sum -c -
+          tar -xf "$archive"
+          echo "BLENDER=$PWD/${archive%.tar.xz}/blender" >> "$GITHUB_ENV"
+      - name: Check packaged file updates and worker shutdown in Blender
+        run: |
+          BLENDER_USER_RESOURCES=$(mktemp -d) xvfb-run -a "$BLENDER" -b --factory-startup --gpu-backend opengl \
+            --python-exit-code 1 -P blender/check.py -- "$PWD/release/kexedit_path.zip"
+      - name: Check installed viewport in Blender
+        run: |
+          cargo build --locked --release --manifest-path src/authoring/rust/Cargo.toml \
+            --features cli --bin kexedit --target-dir "$RUNNER_TEMP/target"
+          view=$(mktemp -d)
+          BLENDER_USER_RESOURCES="$view/user" xvfb-run -a "$BLENDER" --factory-startup --gpu-backend opengl \
+            --enable-event-simulate --python-exit-code 1 -P blender/check-viewport.py -- \
+            "$PWD/release/kexedit_path.zip" "$RUNNER_TEMP/target/release/kexedit" "$view"
+          test -f "$view/passed"
       - uses: actions/upload-artifact@v7
         with:
           name: kexedit-release
