@@ -201,31 +201,28 @@ canvas {
 }
 
 .transport-controls {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding-inline-start: 5px;
     border-bottom: 1px solid var(--pane-border);
 }
 
-.timeline-mode {
+.transport-command-group {
     display: flex;
-    align-items: center;
     gap: 3px;
-    padding-inline-start: 5px;
 }
 
-.timeline-mode button[aria-pressed="true"] {
+.transport-command-group button[aria-pressed="true"] {
     color: var(--foreground-role);
     background: #504945;
-}
-
-.transport-control-viewport {
-    position: relative;
-    min-width: 0;
-    min-height: 0;
 }
 
 .transport-playback {
     position: absolute;
     top: 50%;
-    left: 50%;
+    left: calc((100% + var(--timeline-gutter-width)) / 2);
     display: inline-flex;
     align-items: center;
     transform: translate(-50%, -50%);
@@ -265,21 +262,6 @@ canvas {
     font: 500 12px/1 "JetBrains Mono", ui-monospace, monospace;
     white-space: nowrap;
     transform: translateY(-50%);
-}
-
-@media (max-width: 600px) {
-    .transport-control-viewport {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        padding-inline: 4px;
-    }
-
-    .transport-playback,
-    .transport-readout {
-        position: static;
-        transform: none;
-    }
 }
 
 .transport-time-total {

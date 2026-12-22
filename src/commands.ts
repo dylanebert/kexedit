@@ -39,7 +39,7 @@ type Command = {
 const hasRide = (state: CommandState) => state.snapshot !== null;
 const unchecked = () => false;
 
-export const viewCommands = [
+const commands: Command[] = [
     {
         id: "observations", label: "Observed motion", icon: "observations", binding: { key: "O" },
         enabled: (state) => !!state.snapshot?.observations,
@@ -52,10 +52,6 @@ export const viewCommands = [
         checked: (state) => state.snapshot?.riderView ?? false,
         run: (state) => state.toggleRiderView(),
     },
-] satisfies Command[];
-
-const commands: Command[] = [
-    ...viewCommands,
     {
         id: "frame", label: "Frame all", icon: null, binding: { key: "F" },
         enabled: (state) => hasRide(state) && state.canFrame, checked: unchecked,
@@ -81,6 +77,9 @@ const commands: Command[] = [
             },
         }))),
 ];
+
+export const commandsById = new Map(commands.map(command => [command.id, command]));
+export const toolbarGroups: readonly (readonly string[])[] = [["observations", "rider"]];
 
 export function commandHint({ label, binding }: Command) {
     const shortcut = `${binding.shift ? "Shift+" : ""}${binding.key}`;

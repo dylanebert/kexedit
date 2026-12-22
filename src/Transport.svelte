@@ -1,7 +1,7 @@
 <script lang="ts">
     import { Pause, Play, Video } from "@lucide/svelte";
     import { getContext } from "svelte";
-    import { commandHint, resolveCommand, viewCommands } from "./commands";
+    import { commandHint, commandsById, resolveCommand, toolbarGroups } from "./commands";
     import { TRANSPORT_CONTEXT, type EditorTransport, type TransportSnapshot } from "./transport";
     import { accelerationTitle, curvePreview, laneRows, type LaneSpan } from "./timeline/lanes";
     const transport = getContext<EditorTransport>(TRANSPORT_CONTEXT);
@@ -267,52 +267,53 @@
     onpointermove={trackLanePress} onpointerup={trackLanePress} />
 
 <div class="transport" data-region="transport" data-playing={snapshot?.playing ?? false}>
-    <div class="timeline-frame transport-controls" data-region="transport-controls">
-        <div class="timeline-gutter timeline-mode">
-            {#each viewCommands as command (command.id)}
-                <button class="transport-button" type="button" tabindex="-1" disabled={!command.enabled(commandState)}
-                    aria-label={command.label} aria-pressed={command.checked(commandState)} {...commandHint(command)}
-                    onclick={() => { if (command.enabled(commandState)) command.run(commandState); }}>
-                    {#if command.icon === "observations"}
-                        <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
-                            <path d="M2 13l4-5 4 2 4-7" fill="none" stroke="currentColor"
-                                stroke-width="2" stroke-dasharray="0 3" stroke-linecap="round" />
-                        </svg>
-                    {:else if command.icon === "rider"}
-                        <Video size={16} aria-hidden="true" />
-                    {/if}
-                </button>
-            {/each}
-        </div>
-        <div class="transport-control-viewport">
-            <div class="transport-playback" role="group" aria-label="Playback controls">
-                <button
-                    class="transport-button transport-play"
-                    type="button"
-                    data-action="play-pause"
-                    disabled={!snapshot}
-                    tabindex="-1"
-                    aria-label={snapshot?.playing ? "Pause" : "Play"}
-                    aria-keyshortcuts="Space"
-                    title={snapshot?.playing ? "Pause (Space)" : "Play (Space)"}
-                    onclick={() => transport.togglePlaying()}
-                >
-                    {#if snapshot?.playing}
-                        <Pause size={15} fill="currentColor" strokeWidth={0} />
-                    {:else}
-                        <Play size={15} fill="currentColor" strokeWidth={0} />
-                    {/if}
-                </button>
+    <div class="transport-controls" data-region="transport-controls">
+        {#each toolbarGroups as group}
+            <div class="transport-command-group">
+                {#each group as id (id)}
+                    {@const command = commandsById.get(id)!}
+                    <button class="transport-button" type="button" tabindex="-1" disabled={!command.enabled(commandState)}
+                        aria-label={command.label} aria-pressed={command.checked(commandState)} {...commandHint(command)}
+                        onclick={() => { if (command.enabled(commandState)) command.run(commandState); }}>
+                        {#if command.icon === "observations"}
+                            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+                                <path d="M2 13l4-5 4 2 4-7" fill="none" stroke="currentColor"
+                                    stroke-width="2" stroke-dasharray="0 3" stroke-linecap="round" />
+                            </svg>
+                        {:else if command.icon === "rider"}
+                            <Video size={16} aria-hidden="true" />
+                        {/if}
+                    </button>
+                {/each}
             </div>
-            <output
-                class="transport-readout"
-                data-readout="time"
-                aria-label={snapshot ? `Time: ${format(snapshot.playhead / snapshot.headerRate)} / ${format(snapshot.length / snapshot.headerRate)} seconds` : "Time: 0 / 0 seconds"}
+        {/each}
+        <div class="transport-playback" role="group" aria-label="Playback controls">
+            <button
+                class="transport-button transport-play"
+                type="button"
+                data-action="play-pause"
+                disabled={!snapshot}
+                tabindex="-1"
+                aria-label={snapshot?.playing ? "Pause" : "Play"}
+                aria-keyshortcuts="Space"
+                title={snapshot?.playing ? "Pause (Space)" : "Play (Space)"}
+                onclick={() => transport.togglePlaying()}
             >
-                <span class="transport-time-current">{snapshot ? format(snapshot.playhead / snapshot.headerRate) : "0"}</span>
-                <span class="transport-time-total">/ {snapshot ? format(snapshot.length / snapshot.headerRate) : "0"} s</span>
-            </output>
+                {#if snapshot?.playing}
+                    <Pause size={15} fill="currentColor" strokeWidth={0} />
+                {:else}
+                    <Play size={15} fill="currentColor" strokeWidth={0} />
+                {/if}
+            </button>
         </div>
+        <output
+            class="transport-readout"
+            data-readout="time"
+            aria-label={snapshot ? `Time: ${format(snapshot.playhead / snapshot.headerRate)} / ${format(snapshot.length / snapshot.headerRate)} seconds` : "Time: 0 / 0 seconds"}
+        >
+            <span class="transport-time-current">{snapshot ? format(snapshot.playhead / snapshot.headerRate) : "0"}</span>
+            <span class="transport-time-total">/ {snapshot ? format(snapshot.length / snapshot.headerRate) : "0"} s</span>
+        </output>
     </div>
 
     <div class="timeline-frame timeline-frame-body">

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { createCommandResolver, resolveCommand, viewCommands } from "./commands";
+import { commandsById, createCommandResolver, resolveCommand, toolbarGroups } from "./commands";
 
 const keypress = (key: string) => ({
     key, shiftKey: false, altKey: false, ctrlKey: false, metaKey: false,
@@ -11,8 +11,15 @@ const state = {
     toggleObservations() {}, toggleRiderView() {}, frame() {}, scrub() {},
 };
 
+test("toolbar groups name registered commands without repeats", () => {
+    const ids = toolbarGroups.flat();
+    expect(ids.length).toBeGreaterThan(0);
+    for (const id of ids) expect(commandsById.has(id)).toBe(true);
+    expect(new Set(ids).size).toBe(ids.length);
+});
+
 test("refuses duplicate bindings even when key case differs", () => {
-    const command = viewCommands[0]!;
+    const command = commandsById.get("observations")!;
     expect(() => createCommandResolver([command, { ...command, id: "other", binding: { key: "o" } }]))
         .toThrow("Duplicate command binding");
 });
