@@ -30,6 +30,29 @@ for (const target of targets) {
         check(id, "mixed refusal", mixed.rows, ["error tick 0: unsupported lane combination (normalG, yawRadPerSecond, rollRadPerSecond, none)"]);
     });
 
+    test(`${target}: shaped speed targets use the driven rate policy and its limit`, () => {
+        const base = shapedCases["body-rates-rejected"];
+        const doc = { ...base, length: 2, initial: { ...base.initial, speed: 2 },
+            energy: { kind: "driven", target: 1, accel: 2 } as const,
+            initialLanes: { ...base.initialLanes, roll: { quantity: "rollRadPerSecond", value: 0 },
+                speed: { quantity: "speedMps", value: 3 } } as const,
+            transitions: [{ lane: "speed", quantity: "speedMps", start: 0, end: 2, to: 1,
+                shape: { id: "linear", params: null } }] as const };
+        const id = `${target}: driven v5 timed speed`;
+        const { rows, trace } = run(id, { ...doc, transitions: [...doc.transitions] });
+        check(id, "targets", rows.filter(row => row.startsWith("sample speed ")),
+            ["sample speed 0 2.5 2", "sample speed 1 1.5 2"]);
+        check(id, "limited drive", trace?.inputs, [{ omega: [0, 0, 0], a: 2 }, { omega: [0, 0, 0], a: -2 }]);
+        for (const rejected of [
+            { ...doc, energy: { kind: "free" } as const, transitions: [] },
+            { ...doc, initialLanes: { ...doc.initialLanes, speed: { quantity: "accelerationMps2", value: 1 } } as const, transitions: [] },
+            { ...doc, initialLanes: { ...shapedCases["unsorted-seams"].initialLanes, speed: doc.initialLanes.speed }, transitions: [] },
+        ]) {
+            const { rows } = run(id, rejected);
+            expect(rows[0]).toStartWith("error tick 0: unsupported lane combination");
+        }
+    });
+
     test(`${target}: interior perturbation after refusal`, () => {
         const id = `${target} ${suffix}`;
         const doc = shapedCases[suffix];

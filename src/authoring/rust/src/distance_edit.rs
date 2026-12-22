@@ -39,6 +39,7 @@ pub fn bake_scoped_rate_arc(
     offset_m: f64,
     length_m: f64,
     curvature: f64,
+    taper_m: f64,
 ) -> Result<(LaneDocument, usize), String> {
     bake_scoped(
         document,
@@ -48,6 +49,7 @@ pub fn bake_scoped_rate_arc(
             lane,
             offset_m,
             curvature,
+            taper_m,
         },
     )
 }
@@ -60,6 +62,7 @@ enum Profile {
         lane: Lane,
         offset_m: f64,
         curvature: f64,
+        taper_m: f64,
     },
 }
 
@@ -197,7 +200,7 @@ fn bake_scoped(
                 original.constants,
             ).map(with_crossing)
         }
-        Profile::RateArc { offset_m, curvature, .. } => {
+        Profile::RateArc { offset_m, curvature, taper_m, .. } => {
             for (tick, intent) in (start..end).zip(&intents[start..end]) {
                 let policy::Shape::Rates(rates) = intent.shape else {
                     return Err("requires pitch, yaw and roll rate lanes".into());
@@ -206,14 +209,14 @@ fn bake_scoped(
                     return Err(format!("step {tick}: requires zero rates on the other lanes within scope"));
                 }
             }
-            bake_driven_rate_arc((lane, quantity), (offset_m, length_m, curvature), incoming.speed,
-                (target, accel), end - start, original.constants)
+            bake_driven_rate_arc((lane, quantity), (offset_m, length_m, curvature, taper_m), incoming.speed,
+                &intents[start..end], original.constants)
         }
     }
     .map_err(|error| match error {
         DrivenArcError::InvalidInput => {
             if matches!(profile, Profile::RateArc { .. }) {
-                "expected a finite distance interval with nonnegative offset, positive length and finite curvature".into()
+                "expected a finite distance interval with nonnegative offset, positive length, finite curvature and taper at most half the length".into()
             } else {
                 "expected a positive finite distance and finite curvature".into()
             }

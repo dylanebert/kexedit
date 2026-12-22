@@ -388,7 +388,7 @@ pub unsafe extern "C" fn shapedTrace(
 ) -> u32 {
     decoded_trace(source, words, output, message, |fields, len| {
         let regions = super::shaped_oracle::decode(fields).map_err(|error| error.to_string())?;
-        assert_eq!(regions.speed().end, len);
+        assert_eq!(regions.length(), len);
         let intents = regions.resolve().map_err(|error| error.to_string())?;
         let text = super::shaped_oracle::render(&regions, &intents);
         Ok((text, intents))

@@ -119,7 +119,9 @@ pub struct ShapedRegions {
     pitch: Vec<Region<AngularSamples>>,
     yaw: Vec<Region<AngularSamples>>,
     roll: Vec<Region<AngularSamples>>,
-    speed: Region<Energy>,
+    length: usize,
+    energy: Energy,
+    targets: Option<Vec<Region<AngularSamples>>>,
 }
 
 impl ShapedRegions {
@@ -133,12 +135,12 @@ impl ShapedRegions {
         ]
     }
 
-    pub fn speed(&self) -> &Region<Energy> {
-        &self.speed
+    pub fn length(&self) -> usize {
+        self.length
     }
 
     pub fn resolve(&self) -> Result<Vec<Intent>, prescriptions::Error> {
-        let length = self.speed.end;
+        let length = self.length;
         check_intent_capacity(length as u64)?;
         self.with_lanes(|lanes| prescriptions::resolve_owned(length, lanes))
     }
@@ -161,10 +163,10 @@ impl ShapedRegions {
                 })
                 .collect::<Vec<_>>()
         });
-        let speed = [Region {
-            start: self.speed.start,
-            end: self.speed.end,
-            prescription: match self.speed.prescription {
+        let default_speed = [Region {
+            start: 0,
+            end: self.length,
+            prescription: match self.energy {
                 Energy::Free => Speed::Free,
                 Energy::Driven { target, accel } => Speed::Driven {
                     target: Samples::Scalar(target),
@@ -172,11 +174,32 @@ impl ShapedRegions {
                 },
             },
         }];
+        let timed_speed;
+        let speed =
+            if let (Some(targets), Energy::Driven { accel, .. }) = (&self.targets, self.energy) {
+                timed_speed = targets
+                    .iter()
+                    .map(|r| Region {
+                        start: r.start,
+                        end: r.end,
+                        prescription: Speed::Driven {
+                            target: match &r.prescription {
+                                AngularSamples::Hold(value) => Samples::Scalar(*value),
+                                AngularSamples::Transition(values) => Samples::PerTick(values),
+                            },
+                            accel: Samples::Scalar(accel),
+                        },
+                    })
+                    .collect::<Vec<_>>();
+                &timed_speed[..]
+            } else {
+                &default_speed[..]
+            };
         read(Lanes {
             pitch: &pitch,
             yaw: &yaw,
             roll: &roll,
-            speed: &speed,
+            speed,
         })
     }
 }
@@ -205,7 +228,7 @@ pub fn build<'a>(
     let quantities = seeds
         .each_ref()
         .map(|seed| seed.as_ref().map_or("none", |s| s.quantity));
-    let [Some(pitch), Some(yaw), Some(roll), None] = seeds else {
+    let [Some(pitch), Some(yaw), Some(roll), speed] = seeds else {
         return Err(Error::Unsupported(quantities));
     };
     let angular_quantities = match (quantities, energy) {
@@ -215,7 +238,12 @@ pub fn build<'a>(
             Quantity::RollRadPerSecond,
         ],
         (
-            ["pitchRadPerSecond", "yawRadPerSecond", "rollRadPerSecond", "none"],
+            [
+                "pitchRadPerSecond",
+                "yawRadPerSecond",
+                "rollRadPerSecond",
+                "none" | "speedMps",
+            ],
             Energy::Driven { .. },
         ) => [
             Quantity::PitchRadPerSecond,
@@ -247,11 +275,9 @@ pub fn build<'a>(
         pitch: regions(Lane::Pitch, pitch)?,
         yaw: regions(Lane::Yaw, yaw)?,
         roll: regions(Lane::Roll, roll)?,
-        speed: Region {
-            start: 0,
-            end: length,
-            prescription: energy,
-        },
+        length,
+        energy,
+        targets: speed.map(|seed| regions(Lane::Speed, seed)).transpose()?,
     })
 }
 

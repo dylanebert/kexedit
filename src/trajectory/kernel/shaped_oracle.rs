@@ -1,6 +1,6 @@
 //! Text transport shared by the native debug and release target oracles.
 use super::policy::{Energy, Intent, Shape};
-use super::shaped_regions::{build, AngularSamples, Lane, Seed, ShapedRegions, Transition};
+use super::shaped_regions::{AngularSamples, Lane, Seed, ShapedRegions, Transition, build};
 use super::shapes::ShapeParams;
 use core::fmt::Write;
 
@@ -50,8 +50,7 @@ pub fn decode(data: &str) -> Result<ShapedRegions, super::shaped_regions::Error<
 
 pub fn render(regions: &ShapedRegions, intents: &[Intent]) -> String {
     let mut out = String::new();
-    let speed = regions.speed();
-    writeln!(out, "length {}", speed.end).unwrap();
+    writeln!(out, "length {}", regions.length()).unwrap();
     for (lane, quantity, regions) in regions.angular() {
         let lane = lane.label();
         let quantity = quantity.label();
@@ -69,13 +68,34 @@ pub fn render(regions: &ShapedRegions, intents: &[Intent]) -> String {
             }
         }
     }
-    write!(out, "region speed {} {} ", speed.start, speed.end).unwrap();
-    match speed.prescription {
-        Energy::Free => writeln!(out, "free").unwrap(),
-        Energy::Driven { target, accel } => {
-            writeln!(out, "speedMps hold {target:?} {accel:?}").unwrap()
+    regions.with_lanes(|lanes| {
+        use super::prescriptions::{Samples, Speed};
+        for speed in lanes.speed {
+            write!(out, "region speed {} {} ", speed.start, speed.end).unwrap();
+            match speed.prescription {
+                Speed::Free => writeln!(out, "free").unwrap(),
+                Speed::Driven {
+                    target: Samples::Scalar(target),
+                    accel,
+                } => writeln!(out, "speedMps hold {target:?} {:?}", accel.at(0)).unwrap(),
+                Speed::Driven {
+                    target: Samples::PerTick(values),
+                    accel,
+                } => {
+                    writeln!(out, "speedMps transition").unwrap();
+                    for (i, value) in values.iter().enumerate() {
+                        writeln!(
+                            out,
+                            "sample speed {} {value:?} {:?}",
+                            speed.start + i,
+                            accel.at(i)
+                        )
+                        .unwrap();
+                    }
+                }
+            }
         }
-    }
+    });
     for (tick, Intent { shape, energy }) in intents.iter().copied().enumerate() {
         match shape {
             Shape::Forces {

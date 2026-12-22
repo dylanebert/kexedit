@@ -5,7 +5,7 @@ use kexedit_authoring::{
     read_shaped_prescriptions, save_lane_document, serialize_edit_inverse, solve_shaped_ride,
 };
 use kexedit_trajectory_kernel::{
-    policy::{Energy, ForceQuantity, Lane},
+    policy::{ForceQuantity, Lane},
     publication::Verdict,
     shaped_regions::AngularSamples,
 };
@@ -138,18 +138,23 @@ pub(crate) fn compare(case: &str) {
             }
         }
     }
-    let speed = lanes.speed();
-    let expected = &p["lanes"]["speed"][0];
-    assert_eq!(json!(speed.start), expected["start"]);
-    assert_eq!(json!(speed.end), expected["end"]);
-    match speed.prescription {
-        Energy::Free => assert_eq!(expected["quantity"], "free"),
-        Energy::Driven { target, accel } => {
-            assert_eq!(expected["quantity"], "speedMps");
-            assert_eq!(Some(target), expected["value"].as_f64());
-            assert_eq!(Some(accel), expected["accelerationLimit"].as_f64());
+    lanes.with_lanes(|lanes| {
+        use kexedit_trajectory_kernel::prescriptions::Speed;
+        let [speed] = lanes.speed else {
+            panic!("expected a ride-wide drive")
+        };
+        let expected = &p["lanes"]["speed"][0];
+        assert_eq!(json!(speed.start), expected["start"]);
+        assert_eq!(json!(speed.end), expected["end"]);
+        match speed.prescription {
+            Speed::Free => assert_eq!(expected["quantity"], "free"),
+            Speed::Driven { target, accel } => {
+                assert_eq!(expected["quantity"], "speedMps");
+                assert_eq!(Some(target.at(0)), expected["value"].as_f64());
+                assert_eq!(Some(accel.at(0)), expected["accelerationLimit"].as_f64());
+            }
         }
-    }
+    });
 }
 
 #[test]
@@ -223,7 +228,7 @@ pub(crate) fn expansion_is_separate_from_opening() {
     raw["length"] = json!(u32::MAX);
     let document = shaped(&raw.to_string());
     let regions = read_shaped_prescriptions(&document).expect("holds do not expand");
-    assert_eq!(regions.speed().end, u32::MAX as usize);
+    assert_eq!(regions.length(), u32::MAX as usize);
     assert_eq!(
         regions.resolve().err().unwrap().to_string(),
         "ride intents: cannot materialize 4294967295 ticks"

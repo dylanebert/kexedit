@@ -59,11 +59,12 @@ pub fn plan_ops(text: &str) -> Option<&str> {
             let [
                 scope,
                 bake,
-                length,
+                length @ Value::Number(meters),
                 duration,
                 Value::String(axis),
                 Value::Number(offset),
                 Value::Number(curvature),
+                Value::Number(taper),
             ] = fields(
                 &plan,
                 summary,
@@ -75,8 +76,36 @@ pub fn plan_ops(text: &str) -> Option<&str> {
                     "axis",
                     "offsetM",
                     "curvatureRadPerM",
+                    "taperM",
                 ],
-            )?
+            )
+            .or_else(|| {
+                fields(
+                    &plan,
+                    summary,
+                    [
+                        "scope",
+                        "bake",
+                        "lengthM",
+                        "durationChangeTicks",
+                        "axis",
+                        "offsetM",
+                        "curvatureRadPerM",
+                    ],
+                )
+                .map(|[scope, bake, length, duration, axis, offset, curvature]| {
+                    [
+                        scope,
+                        bake,
+                        length,
+                        duration,
+                        axis,
+                        offset,
+                        curvature,
+                        &Value::Number(0.0),
+                    ]
+                })
+            })?
             else {
                 return None;
             };
@@ -86,6 +115,7 @@ pub fn plan_ops(text: &str) -> Option<&str> {
                 || !offset.is_finite()
                 || *offset < 0.0
                 || !curvature.is_finite()
+                || !(*taper >= 0.0 && *taper <= *meters / 2.0)
             {
                 return None;
             }
@@ -138,6 +168,7 @@ enum Profile {
         lane: Lane,
         offset: f64,
         curvature: f64,
+        taper: f64,
     },
 }
 
@@ -168,7 +199,7 @@ impl Request {
             length_m: number(length, "meters")?,
             profile: match profile {
                 ["--level-pitch"] => Profile::LevelPitch,
-                ["--rate", axis, offset, curvature] => Profile::RateArc {
+                ["--rate", axis, offset, curvature, options @ ..] => Profile::RateArc {
                     lane: match *axis {
                         "pitch" => Lane::Pitch,
                         "yaw" => Lane::Yaw,
@@ -176,6 +207,11 @@ impl Request {
                     },
                     offset: number(offset, "offset in meters")?,
                     curvature: number(curvature, "curvature in rad/m")?,
+                    taper: match options {
+                        [] => 0.0,
+                        ["--taper", m] => number(m, "taper in meters")?,
+                        _ => return Err(usage()),
+                    },
                 },
                 [curvature] => Profile::Yaw(number(curvature, "curvature in rad/m")?),
                 _ => return Err(usage()),
@@ -202,12 +238,18 @@ impl Request {
                 lane,
                 offset,
                 curvature,
-            } => words.extend([
-                "--rate".into(),
-                lane.name().into(),
-                offset.to_string(),
-                curvature.to_string(),
-            ]),
+                taper,
+            } => {
+                words.extend([
+                    "--rate".into(),
+                    lane.name().into(),
+                    offset.to_string(),
+                    curvature.to_string(),
+                ]);
+                if taper != 0.0 {
+                    words.extend(["--taper".into(), taper.to_string()]);
+                }
+            }
         }
         words
     }
@@ -230,6 +272,7 @@ pub fn preview(ride: &SavedRide, request: Request) -> Result<String, String> {
             lane,
             offset,
             curvature,
+            taper,
         } => bake_scoped_rate_arc(
             document.clone(),
             start..end,
@@ -237,6 +280,7 @@ pub fn preview(ride: &SavedRide, request: Request) -> Result<String, String> {
             offset,
             length_m,
             curvature,
+            taper,
         ),
     }
     .map_err(|error| format!("distance-preview: {error}"))?;
@@ -257,7 +301,11 @@ pub fn preview(ride: &SavedRide, request: Request) -> Result<String, String> {
             lane,
             offset,
             curvature,
+            taper,
         } => {
+            if taper != 0.0 {
+                metadata["taperM"] = json!(taper);
+            }
             metadata["axis"] = json!(lane.name());
             metadata["offsetM"] = json!(offset);
             metadata["curvatureRadPerM"] = json!(curvature);

@@ -59,12 +59,15 @@ angle. Keep lateralG zero throughout the scope. After the arc, normalG holds
 at 1. If the arc ends within a tick, one rate spreads the remaining turn
 over that tick, preserving the exit angle but approximating position and load.
 
---rate <pitch|yaw> <offset-m> <rad/m> starts a constant-curvature arc at a
+--rate <pitch|yaw> <offset-m> <rad/m> [--taper <meters>] starts an arc at a
 nonnegative offset from the scope start. Both offset and arc length measure
 heartline travel. Use three body-rate lanes. Start the edited lane at zero
 and keep the other rates zero throughout the scope. Within the scope, only
 steps that overlap the arc turn. Each preserves the angle covered on the
-arc, not the exact within-step position or load.
+arc, not the exact within-step position or load. Curvature is constant
+unless tapered. A taper eases from zero to the requested curvature and
+back over the specified distance at each end. An optional speedMps lane
+supplies timed drive targets; energy.accel limits acceleration.
 
 Example: kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
          kexedit apply turn.kex --plan-file plan.json > inverse.json

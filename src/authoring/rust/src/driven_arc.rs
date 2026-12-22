@@ -37,8 +37,7 @@ pub fn resolve_driven_arc(
     let mut intents = Vec::new();
     probe_driven(
         incoming_speed,
-        target,
-        accel,
+        |_| energy,
         ticks,
         rate,
         constants,
@@ -86,8 +85,7 @@ pub fn bake_driven_yaw_smoothstep(
     let rate = SAVED_RIDE_RATE;
     probe_driven(
         incoming_speed,
-        target,
-        accel,
+        |_| energy,
         scope_ticks,
         rate,
         constants,
@@ -159,8 +157,7 @@ pub(crate) fn bake_driven_level_pitch(
     let mut transitions = Vec::new();
     probe_driven(
         state.speed,
-        target,
-        accel,
+        |_| energy,
         scope_ticks,
         rate,
         constants,
@@ -213,18 +210,22 @@ pub(crate) fn bake_driven_level_pitch(
 #[cfg(feature = "cli")]
 pub(crate) fn bake_driven_rate_arc(
     lane: (Lane, &'static str),
-    interval: (f64, f64, f64),
+    interval: (f64, f64, f64, f64),
     incoming_speed: f64,
-    drive: (f64, f64),
-    scope_ticks: usize,
+    intents: &[Intent],
     constants: Constants,
 ) -> Result<(Vec<Transition>, usize), DrivenArcError> {
-    let (offset, length, curvature) = interval;
+    let (offset, length, curvature, taper) = interval;
     let extent = offset + length;
-    if !(offset >= 0.0 && extent > offset && extent.is_finite() && curvature.is_finite()) {
+    if !(offset >= 0.0
+        && extent > offset
+        && extent.is_finite()
+        && curvature.is_finite()
+        && taper >= 0.0
+        && taper <= length / 2.0)
+    {
         return Err(DrivenArcError::InvalidInput);
     }
-    let (target, accel) = drive;
     let rate = SAVED_RIDE_RATE;
     let mut station = Station::default();
     let mut samples = Vec::new();
@@ -232,9 +233,8 @@ pub(crate) fn bake_driven_rate_arc(
     let mut crossing = 0;
     probe_driven(
         incoming_speed,
-        target,
-        accel,
-        scope_ticks,
+        |tick| intents[tick].energy,
+        intents.len(),
         rate,
         constants,
         |_, next, tick| {
@@ -248,7 +248,25 @@ pub(crate) fn bake_driven_rate_arc(
                     first = tick;
                 }
                 let lead = (offset - from).max(0.0);
-                let omega = curvature * ((in_scope - lead).max(0.0) * rate);
+                let covered = (in_scope - lead).max(0.0);
+                let begin = (from - offset).max(0.0);
+                let finish = (begin + covered).min(length);
+                let weighted = if taper == 0.0 || (begin >= taper && finish <= length - taper) {
+                    covered
+                } else {
+                    let integral = |s: f64| {
+                        let edge = |u: f64| taper * u * u * u * (1.0 - 0.5 * u);
+                        if s < taper {
+                            edge(s / taper)
+                        } else if s > length - taper {
+                            length - taper - edge((length - s) / taper)
+                        } else {
+                            s - taper / 2.0
+                        }
+                    };
+                    integral(finish) - integral(begin)
+                };
+                let omega = curvature * (weighted * rate);
                 if !omega.is_finite() {
                     return Err(DrivenArcError::NonFinite { tick });
                 }
@@ -339,21 +357,15 @@ fn centered_tick(
 
 fn probe_driven(
     incoming_speed: f64,
-    target: f64,
-    accel: f64,
+    mut drive: impl FnMut(usize) -> Energy,
     ticks: usize,
     rate: f64,
     constants: Constants,
     mut visit: impl FnMut(&State, &State, usize) -> Result<bool, DrivenArcError>,
 ) -> Result<(), DrivenArcError> {
-    if ticks == 0
-        || !(rate > 0.0 && rate.is_finite())
-        || !(accel >= 0.0 && accel.is_finite())
-        || ![incoming_speed, target].into_iter().all(f64::is_finite)
-    {
+    if ticks == 0 || !(rate > 0.0 && rate.is_finite()) || !incoming_speed.is_finite() {
         return Err(DrivenArcError::InvalidInput);
     }
-    let energy = Energy::Driven { target, accel };
     let mut probe = State {
         position: [0.0; 3],
         rotation: [0.0, 0.0, 0.0, 1.0],
@@ -361,6 +373,11 @@ fn probe_driven(
         distance: 0.0,
     };
     for tick in 0..ticks {
+        let energy = drive(tick);
+        if !matches!(energy, Energy::Driven { target, accel } if target.is_finite() && accel.is_finite() && accel >= 0.0)
+        {
+            return Err(DrivenArcError::InvalidInput);
+        }
         // For driven timed rates, longitudinal motion is independent of pose
         // and rates. Probe one straight tick from distance zero to read the
         // full-precision increment without subtracting cumulative stations.

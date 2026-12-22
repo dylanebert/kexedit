@@ -327,3 +327,15 @@ arc turn. A step that crosses either boundary spreads the covered angle
 over the whole step, approximating position and load. The preview reports
 `axis`, `offsetM`, and `curvatureRadPerM`. After changing speed, preview
 and apply again to preserve the arc.
+
+Add `--taper <meters>` to ease from zero curvature at entry and back to
+zero at exit. Each smoothstep takes that many heartline meters within the
+arc (at most half its length). The requested curvature is the plateau.
+The total angle is `curvatureRadPerM * (lengthM - taperM)`. The preview
+includes `taperM`.
+
+In a driven v5 ride with all three body-rate lanes, an optional `speedMps`
+speed seed and speed transitions supply timed target speeds. `energy.accel`
+limits acceleration toward each target. Without the lane, `energy.target`
+supplies the target at every tick. A distance bake uses realized heartline
+travel under this drive, not the target speed.

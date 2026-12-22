@@ -651,6 +651,43 @@ async function checkRateArc() {
     diagnostic(preview("yaw", start, end, meters, -1), 1, /nonnegative offset/);
     write({ ...fixture, initialLanes: { ...fixture.initialLanes, roll: { quantity: "rollRadPerSecond", value: 0.1 } } });
     diagnostic(preview("yaw"), 1, /zero rates on the other lanes/);
+    // An independently integrated taper crosses two changing-drive seams.
+    const taper = .032;
+    write({ ...fixture, energy: { ...fixture.energy, target: 6 },
+        initialLanes: { ...fixture.initialLanes, speed: { quantity: "speedMps", value: 2.5 } },
+        transitions: [{ lane: "speed", quantity: "speedMps", start: 0, end: 10,
+            to: 1.5, shape: { id: "linear", params: null } }] });
+    const tapered = [...preview("yaw"), "--taper", String(taper)];
+    diagnostic([...preview("yaw"), "--taper", String(meters)], 1, /taper at most half/);
+    const taperPlan = run(tapered).output;
+    assert.equal(JSON.parse(taperPlan).preview.taperM, taper);
+    writeFileSync(join(cwd, plan), taperPlan);
+    run(["apply", ride, "--plan-file", plan]);
+    const positions = [0];
+    let speed = 2;
+    const smooth = (u: number) => u * u * (3 - 2 * u);
+    for (let i = 0; i < length; i++) {
+        const target = i < 10 ? 2.5 - (i + .5) / 10 : 1.5;
+        const sample = parseSample(run(["sample", ride, String(i)]).output);
+        assert(Math.abs(sample.lanes.speed.value! - target) < 1e-12);
+        const change = Math.max(-.02, Math.min(.02, target - speed));
+        positions.push(positions[i] + (speed + change / 2) / 100);
+        speed += change;
+    }
+    const origin = positions[start] + offset;
+    for (let i = start; i < length; i++) {
+        const ds = (positions[i + 1] - positions[i]) / 256;
+        let total = 0;
+        for (let j = 0; j < 256; j++) {
+            const s = positions[i] + (j + .5) * ds - origin;
+            total += smooth(Math.max(0, Math.min(1, s / taper, (meters - s) / taper))) * ds;
+        }
+        const actual = parseSample(run(["sample", ride, String(i)]).output).lanes.yaw.value!;
+        assert(Math.abs(actual - 100 * curvature * total) < 7e-7, `taper angle at tick ${i}`);
+    }
+    const endpoint = parseSolve(run(["solve", ride]).output).endpoint;
+    assert(Math.abs(2 * Math.atan2(endpoint.rotation[1], endpoint.rotation[3]) - curvature * (meters - taper)) < 3e-9);
+    assert(Math.abs(endpoint.distance - positions.at(-1)!) < 5e-8);
     write({ ...fixture, energy: { kind: "free" } });
     diagnostic(["solve", ride], 2, /unsupported lane combination/);
     write({ ...fixture, initialLanes: { ...fixture.initialLanes, pitch: { quantity: "normalG", value: 1 } } });

@@ -8,7 +8,6 @@ use crate::{
 };
 use kexedit_trajectory_kernel::{
     motion::Evaluation,
-    policy::Energy,
     prescriptions::{self, Lanes, Region, Speed},
     shaped_regions::AngularSamples,
 };
@@ -95,7 +94,7 @@ impl SavedRide {
             })?,
             Self::Shaped(ride) => {
                 let regions = read_shaped_prescriptions(ride)?;
-                let tick = checked_tick(regions.speed().end as u64)? as usize;
+                let tick = checked_tick(regions.length() as u64)? as usize;
                 let [pitch, yaw, roll] = regions.angular().map(|(_, quantity, regions)| {
                     let r = at(regions, tick);
                     let value = match &r.prescription {
@@ -107,13 +106,16 @@ impl SavedRide {
                         value,
                     }
                 });
-                let speed = match regions.speed().prescription {
-                    Energy::Free => Free,
-                    Energy::Driven { target, accel } => Driven {
-                        target,
-                        acceleration_limit: accel,
-                    },
-                };
+                let speed = regions.with_lanes(|lanes| {
+                    let r = at(lanes.speed, tick);
+                    match r.prescription {
+                        Speed::Free => Free,
+                        Speed::Driven { target, accel } => Driven {
+                            target: target.at(tick - r.start),
+                            acceleration_limit: accel.at(tick - r.start),
+                        },
+                    }
+                });
                 [pitch, yaw, roll, speed]
             }
             Self::Sampled(ride) => {
