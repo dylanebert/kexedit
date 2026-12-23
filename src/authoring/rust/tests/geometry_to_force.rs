@@ -259,6 +259,90 @@ fn rail_joint_recovers_displaced_shared_boundaries_on_saved_remarch() {
 }
 
 #[test]
+fn rail_joint_corrects_amplitude_for_a_rounded_boundary() {
+    let layout = |amplitude: f64, tick: f64| {
+        let mut doc = free_coast(20.0);
+        doc.transitions = [(0.0, tick, amplitude), (tick, 18.0, 0.0)]
+            .into_iter()
+            .map(|(start, end, to)| Transition {
+                lane: Lane::Roll,
+                quantity: "rollRadPerSecond",
+                start,
+                end,
+                to,
+                shape: Shape::Preset("linear"),
+            })
+            .collect();
+        doc
+    };
+    let (_, exit, target) = targets_from(&layout(1.0, 3.0));
+    let pairs: Vec<_> = (2..4).map(|t| rail_pair(target[t], t)).collect();
+    let spec = RailFitSpec {
+        pairs: &pairs,
+        heart_to_rail_m: -1.4,
+        radius_ticks: 4,
+        guide: &[],
+        exit: &exit,
+        weights: RailWeights {
+            midpoint: 20.0,
+            axis: 20.0,
+            guide_position: 0.0,
+            guide_orientation: 0.0,
+            exit_position: 0.0,
+            exit_orientation: 0.0,
+            exit_speed: 0.0,
+        },
+        rate_costs: None,
+        rail_limit: RailError {
+            midpoint_m: 1e-9,
+            axis: 1e-9,
+        },
+        exit_limit: LIMITS.exit,
+        exit_speed_limit_mps: LIMITS.exit_speed_mps,
+        iterations: 2,
+    };
+    let cost = |doc: &LaneDocument| {
+        let path: Vec<_> = replay(doc).into_iter().map(pose).collect();
+        project_rail_pairs(&path, spec.heart_to_rail_m, &pairs, spec.radius_ticks)
+            .unwrap()
+            .iter()
+            .flat_map(|p| p.midpoint_residual.into_iter().chain(p.axis_residual))
+            .map(|r| (20.0 * r).powi(2))
+            .sum::<f64>()
+    };
+    // At this seed the joint timing step rounds back to tick 2. The rail
+    // measurements distinguish a timing move with corrected amplitudes from
+    // either an amplitude-only fit or a bare move to tick 3.
+    let amplitude = 0.82;
+    let seed = layout(amplitude, 2.0);
+    let before = cost(&seed);
+    let raw = cost(&layout(amplitude, 3.0));
+    assert!(raw > before, "bare tick: {raw} <= seed: {before}");
+    let result = fit_rails_joint(
+        &[amplitude],
+        |a| layout(a[0], 2.0),
+        &[(Lane::Roll, 2)],
+        &spec,
+    )
+    .unwrap();
+    let [left, right] = result.controls.transitions.as_slice() else {
+        panic!("changed spans")
+    };
+    let after = cost(&result.controls);
+    assert_eq!(
+        (left.end, right.start),
+        (3.0, 3.0),
+        "seed {before}, bare {raw}, fit {after}"
+    );
+    let fixed = fit_rails(&[amplitude], |a| layout(a[0], 2.0), &spec).unwrap();
+    let fixed_cost = cost(&fixed.controls);
+    assert!(
+        after < fixed_cost && after < before,
+        "fit {after}, fixed {fixed_cost}, seed {before}"
+    );
+}
+
+#[test]
 fn rail_rate_costs_cross_shared_edges_in_fixed_and_joint_fits() {
     let controls = |a: &[f64]| {
         let mut doc = free_coast(7.0);

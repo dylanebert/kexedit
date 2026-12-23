@@ -457,11 +457,12 @@ pub fn fit_rails(
 /// [`fit_rails`] and is applied before moving endpoints, so it can use seed
 /// indices or ticks for ties and fixed values.
 ///
-/// Timing columns are secants on the tick lattice. Round each joint proposal
-/// to ticks and reject collapsed spans before marching with the ordinary v5
-/// evaluator. Reserve one fifth of the iteration budget (at least one when
-/// nonzero) for an amplitude-only refit at the selected ticks. The verdict
-/// comes from the integer controls, not from the linearized proposal.
+/// Timing columns are secants on the tick lattice. Fit amplitudes for the
+/// rounded displacement. If no boundary would move, also try one tick in each
+/// direction at each selected boundary, one boundary at a time. Reject
+/// collapsed spans and judge descent by the ordinary v5 remarch. Reserve one
+/// fifth of the iteration budget (at least one when nonzero) for an
+/// amplitude-only refit at the selected ticks.
 pub fn fit_rails_joint(
     amplitudes: &[f64],
     controls: impl Fn(&[f64]) -> LaneDocument,
@@ -658,17 +659,64 @@ fn search<E: Copy>(
                         }
                     })
                     .collect();
-                if candidate.iter().all(|v| v.is_finite())
-                    && let Ok((verdict, tick, Some(next))) = evaluate(&candidate)
-                    && match (recovered, matches!(verdict, Outcome::Recovered)) {
-                        (true, false) => false,
-                        (false, true) => true,
-                        _ => {
-                            dot(&next.residual, &next.residual)
-                                < dot(&trial.residual, &trial.residual)
+                let mut best = None;
+                let mut cost = dot(&trial.residual, &trial.residual);
+                let joint = amplitude_count < values.len();
+                let mut consider = |candidate: Vec<f64>| {
+                    if candidate.iter().any(|v| !v.is_finite()) {
+                        return;
+                    }
+                    if let Ok((verdict, tick, Some(next))) = evaluate(&candidate) {
+                        let next_cost = dot(&next.residual, &next.residual);
+                        let qualifies = matches!(verdict, Outcome::Recovered);
+                        if (!recovered || qualifies)
+                            && (next_cost < cost || (!joint && !recovered && qualifies))
+                        {
+                            cost = next_cost;
+                            best = Some((candidate, verdict, tick, next));
                         }
                     }
-                {
+                };
+                let mut fit_at_ticks = |mut candidate: Vec<f64>, residual: &[f64]| {
+                    if let Some(step) = damped_step(&columns[..amplitude_count], residual, damping)
+                    {
+                        for ((v, &old), d) in candidate.iter_mut().zip(&values).zip(step) {
+                            *v = old + d;
+                        }
+                        consider(candidate);
+                    }
+                };
+                if candidate[amplitude_count..] != values[amplitude_count..] {
+                    // Condition the amplitude solve on the rounded displacement,
+                    // not the fractional timing step from the joint solve.
+                    let mut residual = trial.residual.clone();
+                    for ((&next, &old), column) in candidate[amplitude_count..]
+                        .iter()
+                        .zip(&values[amplitude_count..])
+                        .zip(&columns[amplitude_count..])
+                    {
+                        for (r, &j) in residual.iter_mut().zip(column) {
+                            *r += (next - old) * j;
+                        }
+                    }
+                    fit_at_ticks(candidate, &residual);
+                } else if joint {
+                    // A sub-tick proposal does not rule out a legal descent.
+                    // Try only the immediate neighbors, once per iteration.
+                    for i in amplitude_count..values.len() {
+                        for step in [-1.0, 1.0] {
+                            let mut neighbor = values.clone();
+                            neighbor[i] += step;
+                            if let Ok((_, _, Some(displaced))) = evaluate(&neighbor) {
+                                fit_at_ticks(neighbor, &displaced.residual);
+                            }
+                        }
+                    }
+                    fit_at_ticks(candidate, &trial.residual);
+                } else {
+                    consider(candidate);
+                }
+                if let Some((candidate, verdict, tick, next)) = best {
                     values = candidate;
                     trial = next;
                     outcome = verdict;
