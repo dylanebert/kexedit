@@ -1,5 +1,6 @@
 <script lang="ts">
     import { createApp, runApp, shallotDark, type App } from "@dylanebert/shallot";
+    import { DiagnosticsOverlayPlugin } from "@dylanebert/shallot/extras";
     import { attachCanvas } from "@dylanebert/shallot/rendering";
     import { getContext, onMount } from "svelte";
     import { assessWebGpu, blockCapability, type CapabilityOutcome } from "./capability";
@@ -33,7 +34,7 @@
             if (capability.status === "block") return;
             const loading = shallotDark({ container: document.body });
             const next = await (stepped ? createApp : runApp)({
-                plugins: [scene, {
+                plugins: [DiagnosticsOverlayPlugin, scene, {
                     name: "KexEditHost", dependencies: [scene],
                     initialize(world) {
                         attachCanvas(world, world.resource(EditorScene).camera, canvas);
