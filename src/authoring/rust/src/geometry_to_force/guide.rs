@@ -140,9 +140,10 @@ fn valid_controls(keys: &Controls, ticks: usize, gap: f64) -> bool {
     })
 }
 
-fn samples(keys: &Controls, vars: &[Variable], ticks: usize) -> (Vec<[f64; 3]>, Vec<[f64; 3]>) {
+fn samples(keys: &Controls, vars: &[Variable], ticks: usize) -> (Vec<[f64; 3]>, Vec<f64>) {
     let mut values = vec![[0.0; 3]; ticks];
-    let mut jac = vec![[0.0; 3]; ticks * vars.len()];
+    // Each variable affects only its own lane.
+    let mut jac = vec![0.0; ticks * vars.len()];
     for (lane, keys) in keys.iter().enumerate() {
         let mut i = 0;
         for tick in 0..ticks {
@@ -165,7 +166,7 @@ fn samples(keys: &Controls, vars: &[Variable], ticks: usize) -> (Vec<[f64; 3]>, 
                     Parameter::Value => (w, v.scale),
                 };
                 let affected = |k| (v.first..=v.last).contains(&k) as u8 as f64;
-                jac[tick * vars.len() + j][lane] =
+                jac[tick * vars.len() + j] =
                     scale * (affected(i) * (1.0 - f) + affected(i + 1) * f);
             }
         }
@@ -298,8 +299,10 @@ pub fn correction(
         )
         .map_err(Failure::Local)?;
         max_defect = max_defect.max(model.defect.into_iter().map(f64::abs).fold(0.0, f64::max));
-        for j in 0..m {
-            d[(i + 1) * stride + j] = model.propagate(d[i * stride + j], jac[i * m + j]);
+        for (j, var) in vars.iter().enumerate() {
+            let mut forces = [0.0; 3];
+            forces[var.lane] = jac[i * m + j];
+            d[(i + 1) * stride + j] = model.propagate(d[i * stride + j], forces);
         }
         d[(i + 2) * stride - 1] = model.correct(d[(i + 1) * stride - 1], [0.0; 3]);
     }
@@ -388,7 +391,10 @@ pub fn correction(
     if let Some(costs) = &problem.rate_costs {
         for (lane, scale) in costs.scales.into_iter().enumerate() {
             let rate = |i: usize, j: usize| {
-                let value = |t: usize| if j == m { u[t][lane] } else { jac[t*m+j][lane] } / scale;
+                if j != m && vars[j].lane != lane {
+                    return 0.0;
+                }
+                let value = |t: usize| if j == m { u[t][lane] } else { jac[t * m + j] } / scale;
                 (value(i + 1) - value(i)) * 100.0
             };
             for i in 0..n - 1 {
