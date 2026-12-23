@@ -3,7 +3,9 @@
 use kexedit_authoring::{
     Energy, FileRevision, InitialState, Lane, LaneDocument, LaneSeed, RideConstants, RideState,
     SavedRide, Shape, Transition,
-    geometry_to_force::{Exit, Limits, Outcome, Pose, PoseError, Sample, derive_seed, fit},
+    geometry_to_force::{
+        Exit, Limits, Outcome, Pose, PoseError, Sample, derive_seed, fit, fit_timing,
+    },
     open_saved_ride, save_lane_document, solve_shaped_ride,
 };
 use kexedit_trajectory_kernel::{State, march, publication::Verdict};
@@ -23,6 +25,10 @@ const LIMITS: Limits = Limits {
 };
 
 fn fixture() -> LaneDocument {
+    layout_with_reversal(59, 95)
+}
+
+fn layout_with_reversal(start: u32, end: u32) -> LaneDocument {
     use Lane::*;
     let quantities = ["normalG", "lateralG", "rollRadPerSecond"];
     LaneDocument {
@@ -62,7 +68,7 @@ fn fixture() -> LaneDocument {
             (Yaw, 4, 27, 0.29),
             (Roll, 9, 32, 1.18),
             (Yaw, 36, 55, 0.0),
-            (Roll, 59, 95, -1.42),
+            (Roll, start, end, -1.42),
             (Yaw, 88, 101, 0.29),
             (Roll, 115, 142, 0.0),
             (Pitch, 126, 155, 0.95),
@@ -114,7 +120,11 @@ fn pose(state: State) -> Pose {
 }
 
 fn targets() -> (Vec<Sample>, Exit, Vec<State>) {
-    let reference = replay(&fixture());
+    targets_from(&fixture())
+}
+
+fn targets_from(document: &LaneDocument) -> (Vec<Sample>, Exit, Vec<State>) {
+    let reference = replay(document);
     let last = *reference.last().unwrap();
     let samples = reference
         .iter()
@@ -246,6 +256,182 @@ fn geometry_to_force_seed_from_poses_recovers_on_saved_remarch() {
     for i in [2, 4] {
         assert_eq!(faster.transitions[i].to, derived.transitions[i].to);
     }
+}
+
+#[test]
+fn timing_recovers_bank_reversal_on_saved_remarch() {
+    // Same spans, including the holds and fixed zero destinations. Only the
+    // observed geometry and exit expose the timing of the reversal.
+    let (samples, exit, reference) = targets();
+    let mut layout = layout_with_reversal(63, 92);
+    let reversal = 4;
+    let radius = 4;
+    for &i in GROUPS.iter().flat_map(|g| g.iter()) {
+        layout.transitions[i].to = 0.0;
+    }
+    let start = std::time::Instant::now();
+    let seed = derive_seed(&layout, GROUPS, &samples).unwrap();
+    let baseline = fit(&seed, GROUPS, &samples, &exit, &LIMITS).unwrap();
+    assert!(matches!(baseline.outcome, Outcome::OutsideTolerance));
+    let (path, at_exit, speed) = saved_errors(&baseline.controls, &exit, &reference);
+    eprintln!(
+        "amplitude only ({:?}): path {path:?}, exit {at_exit:?}, exit speed {speed:e} m/s",
+        start.elapsed()
+    );
+    assert!(
+        path.position_m > LIMITS.path.position_m
+            || path.orientation_rad > LIMITS.path.orientation_rad
+            || at_exit.position_m > LIMITS.exit.position_m
+            || at_exit.orientation_rad > LIMITS.exit.orientation_rad
+            || speed > LIMITS.exit_speed_mps,
+        "amplitude-only saved replay unexpectedly fits"
+    );
+
+    let start = std::time::Instant::now();
+    let result = fit_timing(&layout, GROUPS, reversal, radius, &samples, &exit, &LIMITS).unwrap();
+    let elapsed = start.elapsed();
+    assert!(
+        matches!(result.outcome, Outcome::Recovered),
+        "{:?}: {:?}",
+        result.outcome,
+        result.errors
+    );
+    assert_eq!(result.end_tick, 170);
+    let mut restored = result.controls.clone();
+    let span = &mut restored.transitions[reversal];
+    let original = &layout.transitions[reversal];
+    let ticks = (span.start, span.end);
+    for (tick, original) in [(span.start, original.start), (span.end, original.end)] {
+        assert_eq!(tick.fract(), 0.0);
+        assert!((tick - original).abs() <= radius as f64);
+    }
+    (span.start, span.end) = (original.start, original.end);
+    assert_only_groups_changed(&restored, &layout);
+
+    let (path, at_exit, speed) = saved_errors(&result.controls, &exit, &reference);
+    eprintln!(
+        "timing ({elapsed:?}), ticks {ticks:?}: path {path:?}, exit {at_exit:?}, exit speed {speed:e} m/s"
+    );
+    assert!(
+        path.position_m <= LIMITS.path.position_m
+            && path.orientation_rad <= LIMITS.path.orientation_rad,
+        "path: {path:?}"
+    );
+    assert!(
+        at_exit.position_m <= LIMITS.exit.position_m
+            && at_exit.orientation_rad <= LIMITS.exit.orientation_rad
+            && speed <= LIMITS.exit_speed_mps,
+        "exit: {at_exit:?}, speed error {speed}"
+    );
+}
+
+#[test]
+fn timing_returns_canonical_order_across_lanes_and_at_equal_starts() {
+    for (yaw_start, seed_start, radius, seed_roll, recovered_roll, groups) in [
+        (
+            60.0,
+            63,
+            4,
+            5,
+            4,
+            &[&[0][..], &[1, 4], &[2], &[5], &[7]][..],
+        ),
+        (59.0, 58, 1, 4, 5, GROUPS),
+    ] {
+        let mut target = fixture();
+        target.transitions[5].start = yaw_start;
+        let (samples, exit, reference) = targets_from(&target);
+        let mut layout = layout_with_reversal(seed_start, 95);
+        layout.transitions[5].start = yaw_start;
+        if seed_roll == 5 {
+            layout.transitions.swap(4, 5);
+        }
+        for &i in groups.iter().flat_map(|g| g.iter()) {
+            layout.transitions[i].to = 0.0;
+        }
+        let result =
+            fit_timing(&layout, groups, seed_roll, radius, &samples, &exit, &LIMITS).unwrap();
+        assert!(
+            matches!(result.outcome, Outcome::Recovered),
+            "{:?}",
+            result.errors
+        );
+        let serialized = text(&result.controls);
+        let SavedRide::Shaped(reopened) = open_saved_ride(&serialized).unwrap() else {
+            panic!("expected v5");
+        };
+        assert_eq!(reopened.transitions[recovered_roll].lane, Lane::Roll);
+        let roll_start = reopened.transitions[recovered_roll].start;
+        if recovered_roll == 4 {
+            assert!(roll_start < yaw_start, "the Roll start must cross Yaw");
+        } else {
+            assert_eq!(roll_start, yaw_start, "the starts must tie");
+        }
+        assert!(
+            serialized == text(&reopened),
+            "yaw start {yaw_start}: reopening changed transition indices"
+        );
+
+        // Restore the fixture's identity order before checking the allowed edits.
+        let mut restored = result.controls.clone();
+        if recovered_roll == 5 {
+            restored.transitions.swap(4, 5);
+        }
+        restored.transitions[4].start = seed_start as f64;
+        restored.transitions[4].end = 95.0;
+        let mut original = layout;
+        if seed_roll == 5 {
+            original.transitions.swap(4, 5);
+        }
+        assert_only_groups_changed(&restored, &original);
+        let (path, at_exit, speed) = saved_errors(&reopened, &exit, &reference);
+        eprintln!(
+            "roll {roll_start}, yaw {yaw_start}: path {path:?}, exit {at_exit:?}, exit speed {speed:e} m/s"
+        );
+        assert!(
+            path.position_m <= LIMITS.path.position_m
+                && path.orientation_rad <= LIMITS.path.orientation_rad,
+            "path: {path:?}"
+        );
+        assert!(
+            at_exit.position_m <= LIMITS.exit.position_m
+                && at_exit.orientation_rad <= LIMITS.exit.orientation_rad
+                && speed <= LIMITS.exit_speed_mps,
+            "exit: {at_exit:?}, speed error {speed}"
+        );
+    }
+}
+
+#[test]
+fn timing_cannot_qualify_stalls_at_lane_neighbor() {
+    let (samples, exit, _) = targets();
+    // This one-tick span meets its predecessor. The search window contains
+    // both overlaps and nonpositive durations; every legal march stalls.
+    let mut layout = layout_with_reversal(32, 33);
+    layout.state.constants.friction = 100.0;
+    let result = fit_timing(&layout, GROUPS, 4, 2, &samples, &exit, &LIMITS).unwrap();
+    assert!(
+        matches!(result.outcome, Outcome::Stalled(_)),
+        "{:?}",
+        result.outcome
+    );
+    assert!(result.end_tick < 170);
+    assert!(result.errors.is_none());
+    assert_only_groups_changed(&result.controls, &layout);
+}
+
+fn saved_errors(
+    doc: &LaneDocument,
+    exit: &Exit,
+    reference: &[State],
+) -> (PoseError, PoseError, f64) {
+    let actual = replay(doc);
+    let last = reference.len() - 1;
+    (
+        measure(&actual, reference),
+        measure(&actual[last..], &reference[last..]),
+        (actual[last].speed - exit.speed_mps).abs(),
+    )
 }
 
 fn flip_alternate_quaternions(samples: &mut [Sample]) {

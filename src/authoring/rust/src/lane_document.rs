@@ -54,6 +54,16 @@ pub struct Transition {
     pub shape: Shape,
 }
 
+impl Transition {
+    /// Canonical order for validated ticks; signed zeros compare equal.
+    pub(crate) fn canonical_cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.start
+            .partial_cmp(&other.start)
+            .unwrap()
+            .then(self.lane.cmp(&other.lane))
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Shape {
     Preset(&'static str),
@@ -250,12 +260,7 @@ pub(crate) fn read_lane_document_order(json: &Json) -> Result<(LaneDocument, boo
         .collect::<Result<Vec<_>, _>>()?;
     // Validate every entry in input order first. Stable sorting preserves ties,
     // including -0 and +0, and the authored index survives for overlap errors.
-    ordered.sort_by(|(_, a), (_, b)| {
-        a.start
-            .partial_cmp(&b.start)
-            .unwrap()
-            .then(a.lane.cmp(&b.lane))
-    });
+    ordered.sort_by(|(_, a), (_, b)| a.canonical_cmp(b));
     let mut ends = [0.0; 4];
     for (i, entry) in &ordered {
         let end = &mut ends[entry.lane as usize];

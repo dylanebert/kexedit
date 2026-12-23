@@ -1,4 +1,4 @@
-//! Local amplitude fitting on a supplied force-authoring layout.
+//! Local amplitude and timing fitting on a supplied force-authoring layout.
 
 use crate::{LaneDocument, read_shaped_prescriptions, ride::source};
 use kexedit_trajectory_kernel::{
@@ -324,6 +324,77 @@ pub fn fit(
         errors,
         iterations,
     })
+}
+
+/// Fit both endpoints of one selected force or roll-rate transition within
+/// `radius` integer ticks of the supplied layout, without passing its lane
+/// neighbors. The layout must be validated, and samples must contain every
+/// arrival as in [`derive_seed`]. Each legal pair gets a fresh geometry seed
+/// and amplitude fit. Try the supplied ticks first, then pairs in increasing
+/// start/end order. Return the first recovered fit, or the fixed-tick fit if
+/// none qualifies. Indices refer to the supplied layout throughout fitting;
+/// returned controls are in canonical saved order. Use a small radius: the
+/// work grows quadratically in it.
+pub fn fit_timing(
+    layout: &LaneDocument,
+    groups: &[&[usize]],
+    transition: usize,
+    radius: usize,
+    samples: &[Sample],
+    exit: &Exit,
+    limits: &Limits,
+) -> Result<Fit, String> {
+    let span = layout
+        .transitions
+        .get(transition)
+        .filter(|span| (span.lane as usize) < 3)
+        .ok_or("force timing: expected a force or roll-rate transition index")?;
+    let refit = |doc: &LaneDocument| {
+        fit(
+            &derive_seed(doc, groups, samples)?,
+            groups,
+            samples,
+            exit,
+            limits,
+        )
+    };
+    let baseline = refit(layout)?;
+    if matches!(baseline.outcome, Outcome::Recovered) {
+        return Ok(baseline);
+    }
+
+    let (start, end) = (span.start as usize, span.end as usize);
+    let (before, after) = layout.transitions.split_at(transition);
+    let lower = before
+        .iter()
+        .rev()
+        .find(|other| other.lane == span.lane)
+        .map_or(0, |other| other.end as usize);
+    let upper = after[1..]
+        .iter()
+        .find(|other| other.lane == span.lane)
+        .map_or(layout.length as usize, |other| other.start as usize);
+    let mut candidate = layout.clone();
+    for s in start.saturating_sub(radius).max(lower)..=start.saturating_add(radius).min(upper - 1) {
+        for e in end.saturating_sub(radius).max(s + 1)..=end.saturating_add(radius).min(upper) {
+            if (s, e) == (start, end) {
+                continue;
+            }
+            candidate.transitions[transition].start = s as f64;
+            candidate.transitions[transition].end = e as f64;
+            let mut result = refit(&candidate)?;
+            if matches!(result.outcome, Outcome::Recovered) {
+                // A cross-lane crossing can change saved indices. Reorder
+                // only after the fit has finished using the layout's indices.
+                result
+                    .controls
+                    .transitions
+                    .sort_by(crate::Transition::canonical_cmp);
+                return Ok(result);
+            }
+        }
+    }
+    Ok(baseline)
 }
 
 fn valid_pose(pose: &Pose) -> bool {
