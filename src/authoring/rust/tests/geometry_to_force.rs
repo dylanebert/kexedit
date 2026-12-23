@@ -4,7 +4,7 @@ use kexedit_authoring::{
     Energy, FileRevision, InitialState, Lane, LaneDocument, LaneSeed, RideConstants, RideState,
     SavedRide, Shape, Transition,
     geometry_to_force::{
-        Exit, Limits, Outcome, Pose, PoseError, Sample, derive_seed, fit, fit_timing,
+        Exit, Limits, Outcome, Pose, PoseError, Sample, derive_seed, fit, fit_timing, infer_spans,
     },
     open_saved_ride, save_lane_document, solve_shaped_ride,
 };
@@ -28,9 +28,7 @@ fn fixture() -> LaneDocument {
     layout_with_reversal(59, 95)
 }
 
-fn layout_with_reversal(start: u32, end: u32) -> LaneDocument {
-    use Lane::*;
-    let quantities = ["normalG", "lateralG", "rollRadPerSecond"];
+fn free_coast(length: f64) -> LaneDocument {
     LaneDocument {
         state: RideState {
             initial: InitialState {
@@ -47,45 +45,52 @@ fn layout_with_reversal(start: u32, end: u32) -> LaneDocument {
                 heart_to_rail: None,
             },
         },
-        length: 170.0,
+        length,
         initial_lanes: [
             Some(LaneSeed {
-                quantity: quantities[0],
+                quantity: "normalG",
                 value: 0.7,
             }),
             Some(LaneSeed {
-                quantity: quantities[1],
+                quantity: "lateralG",
                 value: 0.0,
             }),
             Some(LaneSeed {
-                quantity: quantities[2],
+                quantity: "rollRadPerSecond",
                 value: 0.0,
             }),
             None,
         ],
-        transitions: [
-            (Pitch, 0, 28, 1.65),
-            (Yaw, 4, 27, 0.29),
-            (Roll, 9, 32, 1.18),
-            (Yaw, 36, 55, 0.0),
-            (Roll, start, end, -1.42),
-            (Yaw, 88, 101, 0.29),
-            (Roll, 115, 142, 0.0),
-            (Pitch, 126, 155, 0.95),
-            (Yaw, 145, 159, 0.0),
-        ]
-        .into_iter()
-        .map(|(lane, start, end, to)| Transition {
-            lane,
-            quantity: quantities[lane as usize],
-            start: start as f64,
-            end: end as f64,
-            to,
-            shape: Shape::Preset("smoothstep"),
-        })
-        .collect(),
+        transitions: Vec::new(),
         energy: Energy::Free,
     }
+}
+
+fn layout_with_reversal(start: u32, end: u32) -> LaneDocument {
+    use Lane::*;
+    let mut doc = free_coast(170.0);
+    doc.transitions = [
+        (Pitch, 0, 28, 1.65),
+        (Yaw, 4, 27, 0.29),
+        (Roll, 9, 32, 1.18),
+        (Yaw, 36, 55, 0.0),
+        (Roll, start, end, -1.42),
+        (Yaw, 88, 101, 0.29),
+        (Roll, 115, 142, 0.0),
+        (Pitch, 126, 155, 0.95),
+        (Yaw, 145, 159, 0.0),
+    ]
+    .into_iter()
+    .map(|(lane, start, end, to)| Transition {
+        lane,
+        quantity: doc.initial_lanes[lane as usize].as_ref().unwrap().quantity,
+        start: start as f64,
+        end: end as f64,
+        to,
+        shape: Shape::Preset("smoothstep"),
+    })
+    .collect();
+    doc
 }
 
 fn text(doc: &LaneDocument) -> String {
@@ -432,6 +437,116 @@ fn saved_errors(
         measure(&actual[last..], &reference[last..]),
         (actual[last].speed - exit.speed_mps).abs(),
     )
+}
+
+#[test]
+fn segmentation_recovers_and_prunes_saved_free_coast() {
+    let holds = free_coast(125.0);
+    let mut target = holds.clone();
+    target.transitions = [
+        (Lane::Pitch, 0., 43., 1.35),
+        (Lane::Roll, 0., 30., 0.9),
+        (Lane::Yaw, 0., 64., 0.24),
+        (Lane::Roll, 52., 89., -0.8),
+    ]
+    .into_iter()
+    .map(|(lane, start, end, to)| Transition {
+        lane,
+        quantity: holds.initial_lanes[lane as usize]
+            .as_ref()
+            .unwrap()
+            .quantity,
+        start,
+        end,
+        to,
+        shape: Shape::Preset("linear"),
+    })
+    .collect();
+    let (samples, exit, reference) = targets_from(&target);
+    let limits = Limits {
+        path: PoseError {
+            position_m: 0.012,
+            orientation_rad: 0.012,
+        },
+        exit: PoseError {
+            position_m: 0.004,
+            orientation_rad: 0.003,
+        },
+        exit_speed_mps: 0.003,
+        iterations: 12,
+    };
+    let qualifies = |(path, handoff, speed): (PoseError, PoseError, f64)| {
+        path.position_m <= limits.path.position_m
+            && path.orientation_rad <= limits.path.orientation_rad
+            && handoff.position_m <= limits.exit.position_m
+            && handoff.orientation_rad <= limits.exit.orientation_rad
+            && speed <= limits.exit_speed_mps
+    };
+    let baseline = saved_errors(&holds, &exit, &reference);
+    eprintln!("holds: {baseline:?}");
+    assert!(!qualifies(baseline));
+
+    let exhausted = infer_spans(&holds, &samples, &exit, &limits, 1).unwrap();
+    let exhausted_saved = saved_errors(&exhausted.fit.controls, &exit, &reference);
+    eprintln!("exhausted after one split: {exhausted_saved:?}");
+    assert!(matches!(exhausted.fit.outcome, Outcome::OutsideTolerance));
+    assert_eq!((exhausted.splits, exhausted.removal_trials), (1, 0));
+    assert!(!qualifies(exhausted_saved));
+
+    let start = std::time::Instant::now();
+    let result = infer_spans(&holds, &samples, &exit, &limits, 20).unwrap();
+    let controls = &result.fit.controls;
+    let count = controls.transitions.len();
+    eprintln!(
+        "{:?}: {:?}, {} splits, {} removal trials, {count} retained, {:?}",
+        result.fit.outcome,
+        result.fit.errors,
+        result.splits,
+        result.removal_trials,
+        start.elapsed()
+    );
+    assert!(
+        matches!(result.fit.outcome, Outcome::Recovered),
+        "{:?}",
+        result.fit.errors
+    );
+    assert!(count <= 8, "{count} transitions for 125 observations");
+    let mut unchanged = controls.clone();
+    unchanged.transitions.clear();
+    assert_eq!(
+        text(&unchanged),
+        text(&holds),
+        "inference changed the input policy or entry"
+    );
+    let saved = saved_errors(controls, &exit, &reference);
+    eprintln!("inferred saved: {saved:?}");
+    assert!(qualifies(saved));
+    assert!(count < result.splits, "no refitted removal qualified");
+    let seed = result.fit.seed_errors.unwrap();
+    eprintln!("accepted removal before forward refit: {seed:?}");
+    assert!(
+        !qualifies((seed.path, seed.exit, seed.exit_speed_mps)),
+        "removal did not need forward refitting"
+    );
+    assert!(result.fit.iterations > 0);
+
+    // Check a rejected deletion independently: Yaw has a sole transition, so
+    // deletion leaves a hold and the fit is free to adjust every remaining lane.
+    let mut fewer = controls.clone();
+    fewer.transitions.retain(|span| span.lane != Lane::Yaw);
+    assert_eq!(fewer.transitions.len() + 1, count);
+    let indices: Vec<_> = (0..fewer.transitions.len()).collect();
+    let groups: Vec<_> = indices.iter().map(std::slice::from_ref).collect();
+    let seed = derive_seed(&fewer, &groups, &samples).unwrap();
+    let rejected = fit(&seed, &groups, &samples, &exit, &limits).unwrap();
+    let rejected_saved = saved_errors(&rejected.controls, &exit, &reference);
+    eprintln!("rejected Yaw removal after refit: {rejected_saved:?}");
+    assert!(matches!(rejected.outcome, Outcome::OutsideTolerance));
+    assert!(!qualifies(rejected_saved));
+    assert!(
+        result.removal_trials >= count + 1,
+        "did not probe the final layout"
+    );
 }
 
 fn flip_alternate_quaternions(samples: &mut [Sample]) {

@@ -1,6 +1,8 @@
-//! Local amplitude and timing fitting on a supplied force-authoring layout.
+//! Fit force controls to timed heartline poses.
 
-use crate::{LaneDocument, read_shaped_prescriptions, ride::source};
+use crate::{
+    Lane, LaneDocument, Shape as SpanShape, Transition, read_shaped_prescriptions, ride::source,
+};
 use kexedit_trajectory_kernel::{
     State, march, motion,
     policy::{Intent, Refusal, Shape},
@@ -80,6 +82,10 @@ pub fn derive_seed(
     samples: &[Sample],
 ) -> Result<LaneDocument, String> {
     validate_layout(layout, groups)?;
+    project_seed(layout, groups, &observed_forces(layout, samples)?)
+}
+
+fn observed_forces(layout: &LaneDocument, samples: &[Sample]) -> Result<Vec<f64>, String> {
     let arrivals = if samples.first().is_some_and(|s| s.tick == 0) {
         &samples[1..]
     } else {
@@ -152,6 +158,14 @@ pub fn derive_seed(
         return Err("force seed: observed motion out of numeric range".into());
     }
 
+    Ok(observed)
+}
+
+fn project_seed(
+    layout: &LaneDocument,
+    groups: &[&[usize]],
+    observed: &[f64],
+) -> Result<LaneDocument, String> {
     // Preset shapes and absolute-control Béziers are affine in destinations.
     // Sample a zero baseline and one unit response per tie group through the
     // ordinary shaped evaluator so transitions and holds share its timing.
@@ -395,6 +409,150 @@ pub fn fit_timing(
         }
     }
     Ok(baseline)
+}
+
+pub struct Segmentation {
+    pub fit: Fit,
+    /// Added transitions before pruning.
+    pub splits: usize,
+    /// All refitted deletions, including refused or out-of-tolerance trials.
+    pub removal_trials: usize,
+}
+
+/// Start with a v5 document containing only entry, initial lanes, duration and
+/// free-coast policy. Supply every timed arrival as in [`derive_seed`]. Search
+/// piecewise-linear force and roll-rate lanes ending in holds. Each added knot
+/// targets a residual in the pose-derived commands; only a complete forward fit
+/// within all path and exit limits can qualify. `split_budget` bounds growth,
+/// not the desired count. Intended for short sections: site scoring is quadratic
+/// in the number of ticks in an unsplit interval. Pruning takes the first
+/// qualifying removal and restarts; it does not establish minimality.
+pub fn infer_spans(
+    holds: &LaneDocument,
+    samples: &[Sample],
+    exit: &Exit,
+    limits: &Limits,
+    split_budget: usize,
+) -> Result<Segmentation, String> {
+    if !holds.transitions.is_empty() || !matches!(holds.energy, crate::Energy::Free) {
+        return Err("force segmentation: expected transition-free free coast".into());
+    }
+    validate_layout(holds, &[])?;
+    let observed = observed_forces(holds, samples)?;
+    let refit = |layout: &mut LaneDocument| {
+        layout.transitions.sort_by(Transition::canonical_cmp);
+        let indices: Vec<_> = (0..layout.transitions.len()).collect();
+        let groups: Vec<_> = indices.iter().map(std::slice::from_ref).collect();
+        let seed = project_seed(layout, &groups, &observed)?;
+        let result = fit(&seed, &groups, samples, exit, limits)?;
+        Ok::<_, String>((seed, result))
+    };
+    let mut layout = holds.clone();
+    let mut result = fit(holds, &[], samples, exit, limits)?;
+    let mut splits = 0;
+    while !matches!(result.outcome, Outcome::Recovered) && splits < split_budget {
+        // Use the projection residual, not amplitudes traded across lanes by
+        // the pose optimizer to compensate for a still-inadequate layout.
+        if !split_residual(&mut layout, &observed)? {
+            break;
+        }
+        (layout, result) = refit(&mut layout)?;
+        splits += 1;
+    }
+
+    let mut removal_trials = 0;
+    if matches!(result.outcome, Outcome::Recovered) {
+        'prune: loop {
+            for i in 0..result.controls.transitions.len() {
+                let mut layout = result.controls.clone();
+                let removed = layout.transitions.remove(i);
+                if let Some(next) = layout.transitions[i..]
+                    .iter_mut()
+                    .find(|span| span.lane == removed.lane)
+                {
+                    next.start = removed.start;
+                }
+                removal_trials += 1;
+                let (_, trial) = refit(&mut layout)?;
+                if matches!(trial.outcome, Outcome::Recovered) {
+                    result = trial;
+                    continue 'prune;
+                }
+            }
+            break;
+        }
+    }
+    Ok(Segmentation {
+        fit: result,
+        splits,
+        removal_trials,
+    })
+}
+
+// A lane is a chain of linear transitions from tick zero with a final hold.
+// Rank integer sites by the residual reduction of a single new destination
+// with its neighbors fixed: a tent inside a transition, or ramp then hold at
+// the tail. This is only a placement heuristic, not a replay criterion.
+fn split_residual(layout: &mut LaneDocument, observed: &[f64]) -> Result<bool, String> {
+    let residual: Vec<_> = observed
+        .iter()
+        .zip(force_samples(layout)?)
+        .map(|(target, actual)| target - actual)
+        .collect();
+    let length = layout.length as usize;
+    let mut best = None;
+    let mut best_gain = 0.0;
+    for lane in [Lane::Pitch, Lane::Yaw, Lane::Roll] {
+        let spans = layout
+            .transitions
+            .iter()
+            .enumerate()
+            .filter(|(_, span)| span.lane == lane)
+            .map(|(i, span)| (Some(i), span.end as usize));
+        let mut start = 0;
+        for (next, end) in spans.chain([(None, length)]) {
+            let last = end - usize::from(next.is_some());
+            for site in start + 1..=last {
+                let (mut cross, mut square) = (0.0, 0.0);
+                for tick in start..end {
+                    let t = tick as f64 + 0.5;
+                    let weight = if t < site as f64 {
+                        (t - start as f64) / (site - start) as f64
+                    } else if next.is_some() {
+                        (end as f64 - t) / (end - site) as f64
+                    } else {
+                        1.0
+                    };
+                    cross += weight * residual[3 * tick + lane as usize];
+                    square += weight * weight;
+                }
+                let gain = cross.abs() / square.sqrt();
+                if gain > best_gain {
+                    best_gain = gain;
+                    best = Some((lane, start, site, next));
+                }
+            }
+            start = end;
+        }
+    }
+    let Some((lane, start, site, next)) = best else {
+        return Ok(false);
+    };
+    if let Some(i) = next {
+        layout.transitions[i].start = site as f64;
+    }
+    layout.transitions.push(Transition {
+        lane,
+        quantity: layout.initial_lanes[lane as usize]
+            .as_ref()
+            .unwrap()
+            .quantity,
+        start: start as f64,
+        end: site as f64,
+        to: 0.0,
+        shape: SpanShape::Preset("linear"),
+    });
+    Ok(true)
 }
 
 fn valid_pose(pose: &Pose) -> bool {
