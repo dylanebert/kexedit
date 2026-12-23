@@ -4,11 +4,76 @@ use kexedit_authoring::{
     Energy, FileRevision, InitialState, Lane, LaneDocument, LaneSeed, RideConstants, RideState,
     SavedRide, Shape, Transition,
     geometry_to_force::{
-        Exit, Limits, Outcome, Pose, PoseError, Sample, derive_seed, fit, fit_timing, infer_spans,
+        Exit, Limits, Outcome, Pose, PoseError, RailPair, Sample, derive_seed, fit, fit_timing,
+        infer_spans, project_rail_pairs,
     },
     open_saved_ride, save_lane_document, solve_shaped_ride,
 };
 use kexedit_trajectory_kernel::{State, march, publication::Verdict};
+
+#[test]
+fn rail_projection_uses_offset_chord_and_raw_residuals() {
+    let quarter = std::f64::consts::FRAC_1_SQRT_2;
+    let path = [
+        Pose {
+            position: [0.0; 3],
+            rotation: [0.0, 0.0, 0.0, 1.0],
+        },
+        Pose {
+            position: [0.0, 0.0, -4.0],
+            rotation: [0.0, 0.0, quarter, quarter],
+        },
+    ];
+    let pairs = [RailPair {
+        left: [1.0, 0.0, -0.5],
+        right: [1.0, 0.0, -2.5],
+        tick_hint: 0.5,
+    }];
+    let result = project_rail_pairs(&path, -2.0, &pairs, 0).unwrap();
+    let p = &result[0];
+    assert_eq!(p.segment, 0);
+    assert!((p.fraction - 0.5).abs() < 1e-14, "{p:?}");
+    let d = 6.0_f64.sqrt();
+    for (actual, expected) in [
+        (p.tangent, [1.0 / d, 1.0 / d, -2.0 / d]),
+        (p.midpoint_residual, [0.0, -1.0, -0.5]),
+        (p.axis_residual, [0.5, 0.5, 1.0]),
+    ] {
+        for (a, e) in actual.into_iter().zip(expected) {
+            assert!((a - e).abs() < 1e-14, "{actual:?} != {expected:?}");
+        }
+    }
+}
+
+#[test]
+fn rail_projection_truncates_hints_and_clips_segment_and_fraction() {
+    let path = [0.0, 2.0, 1.0, 0.0].map(|z| Pose {
+        position: [0.0, 0.0, z],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+    });
+    let pair = |z, tick_hint| RailPair {
+        left: [-1.0, 0.0, z],
+        right: [1.0, 0.0, z],
+        tick_hint,
+    };
+    let pairs = [
+        pair(1.5, 2.75),
+        pair(-1.0, -5.5),
+        pair(-1.0, 9.0),
+        pair(1.5, 0.9),
+    ];
+    let hits = |radius| {
+        project_rail_pairs(&path, 0.0, &pairs, radius)
+            .unwrap()
+            .into_iter()
+            .map(|p| (p.segment, p.fraction))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(hits(0), [(2, 0.0), (0, 0.0), (2, 1.0), (0, 0.75)]);
+    assert_eq!(hits(1)[0], (1, 0.5));
+    assert_eq!(hits(9)[0], (0, 0.75)); // Tied global matches prefer the earlier chord.
+    assert!(project_rail_pairs(&[path[0]; 2], 0.0, &pairs, 0).is_none());
+}
 
 const GROUPS: &[&[usize]] = &[&[0], &[1, 5], &[2], &[4], &[7]];
 const LIMITS: Limits = Limits {

@@ -18,6 +18,113 @@ pub struct Pose {
     pub rotation: [f64; 4],
 }
 
+/// Ordered left/right rail picks in world meters, with a section-local tick hint.
+pub struct RailPair {
+    pub left: [f64; 3],
+    pub right: [f64; 3],
+    pub tick_hint: f64,
+}
+
+#[derive(Debug)]
+pub struct RailProjection {
+    /// Index of the segment's starting arrival in the supplied path.
+    pub segment: usize,
+    pub fraction: f64,
+    /// Unit tangent of the offset midpoint chord, pointing toward the next arrival.
+    pub tangent: [f64; 3],
+    /// Predicted minus measured midpoint, in world meters.
+    pub midpoint_residual: [f64; 3],
+    /// Linearly interpolated local +X minus the measured unit left-to-right axis.
+    /// Neither renormalized nor projected out of the along-track direction.
+    pub axis_residual: [f64; 3],
+}
+
+/// Project each pair independently onto consecutive heartline arrivals, starting
+/// at local tick zero. `heart_to_rail_m` is the signed offset along local +Y.
+/// Search segment starts within `radius_ticks` of the hint truncated toward zero,
+/// clipping both bounds to the path. Equal distances prefer the earlier segment.
+/// Results preserve pair order. Returns `None` for invalid inputs (including a
+/// path with fewer than two poses or coincident picks) or a window without a
+/// usable rail midpoint chord.
+pub fn project_rail_pairs(
+    path: &[Pose],
+    heart_to_rail_m: f64,
+    pairs: &[RailPair],
+    radius_ticks: usize,
+) -> Option<Vec<RailProjection>> {
+    let last = path.len().checked_sub(2)?;
+    if !heart_to_rail_m.is_finite() || !path.iter().all(valid_pose) {
+        return None;
+    }
+    let rails: Vec<_> = path
+        .iter()
+        .map(|pose| {
+            let length = norm(pose.rotation);
+            let [x, y, z, w] = pose.rotation.map(|v| v / length);
+            let up = [
+                2.0 * (x * y - z * w),
+                1.0 - 2.0 * (x * x + z * z),
+                2.0 * (y * z + x * w),
+            ];
+            let right = [
+                1.0 - 2.0 * (y * y + z * z),
+                2.0 * (x * y + z * w),
+                2.0 * (x * z - y * w),
+            ];
+            let center =
+                std::array::from_fn::<_, 3, _>(|i| pose.position[i] + heart_to_rail_m * up[i]);
+            (center, right)
+        })
+        .collect();
+    pairs
+        .iter()
+        .map(|pair| {
+            if !pair.tick_hint.is_finite() {
+                return None;
+            }
+            let midpoint = std::array::from_fn::<_, 3, _>(|i| 0.5 * (pair.left[i] + pair.right[i]));
+            let axis = std::array::from_fn::<_, 3, _>(|i| pair.right[i] - pair.left[i]);
+            let length = norm(axis);
+            if !length.is_finite() || length == 0.0 {
+                return None;
+            }
+            let hint = pair.tick_hint.trunc();
+            let first = (hint - radius_ticks as f64).clamp(0.0, last as f64) as usize;
+            let end = (hint + radius_ticks as f64).clamp(0.0, last as f64) as usize;
+            let mut best = None;
+            let mut best_distance = f64::INFINITY;
+            for segment in first..=end {
+                let (center, right) = rails[segment];
+                let (next_center, next_right) = rails[segment + 1];
+                let delta = std::array::from_fn::<_, 3, _>(|i| next_center[i] - center[i]);
+                let squared = dot(&delta, &delta);
+                if squared == 0.0 || !squared.is_finite() {
+                    continue;
+                }
+                let offset = std::array::from_fn::<_, 3, _>(|i| midpoint[i] - center[i]);
+                let fraction = (dot(&offset, &delta) / squared).clamp(0.0, 1.0);
+                let miss = std::array::from_fn::<_, 3, _>(|i| offset[i] - fraction * delta[i]);
+                let distance = dot(&miss, &miss);
+                if distance < best_distance {
+                    best_distance = distance;
+                    best = Some(RailProjection {
+                        segment,
+                        fraction,
+                        tangent: delta.map(|v| v / squared.sqrt()),
+                        midpoint_residual: std::array::from_fn(|i| {
+                            center[i] + fraction * delta[i] - midpoint[i]
+                        }),
+                        axis_residual: std::array::from_fn(|i| {
+                            right[i] + fraction * (next_right[i] - right[i]) - axis[i] / length
+                        }),
+                    });
+                }
+            }
+            best
+        })
+        .collect()
+}
+
 pub struct Sample {
     /// Arrival tick at 100 Hz; zero is the entry pose.
     pub tick: usize,
