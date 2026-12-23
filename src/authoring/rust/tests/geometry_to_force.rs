@@ -3,7 +3,7 @@
 use kexedit_authoring::{
     Energy, FileRevision, InitialState, Lane, LaneDocument, LaneSeed, RideConstants, RideState,
     SavedRide, Shape, Transition,
-    geometry_to_force::{Exit, Limits, Outcome, Pose, PoseError, Sample, fit},
+    geometry_to_force::{Exit, Limits, Outcome, Pose, PoseError, Sample, derive_seed, fit},
     open_saved_ride, save_lane_document, solve_shaped_ride,
 };
 use kexedit_trajectory_kernel::{State, march, publication::Verdict};
@@ -135,7 +135,7 @@ fn targets() -> (Vec<Sample>, Exit, Vec<State>) {
     )
 }
 
-fn seed() -> LaneDocument {
+fn warm_start() -> LaneDocument {
     let mut seed = fixture();
     for (group, value) in GROUPS.iter().zip([1.18, -0.06, 0.65, -0.83, 1.28]) {
         for &i in *group {
@@ -176,16 +176,107 @@ fn measure(actual: &[State], expected: &[State]) -> PoseError {
 #[test]
 fn geometry_to_force_recovers_bank_reversal_on_saved_remarch() {
     let (mut samples, exit, reference) = targets();
-    // Geometry clients can choose the opposite quaternion representative.
-    samples[70].pose.rotation = samples[70].pose.rotation.map(|v| -v);
-    let seed = seed();
+    flip_alternate_quaternions(&mut samples);
+    let seed = warm_start();
     let before = measure(&replay(&seed), &reference);
     assert!(
         before.position_m > LIMITS.path.position_m
             && before.orientation_rad > LIMITS.path.orientation_rad,
         "seed unexpectedly fits: {before:?}"
     );
-    let result = fit(&seed, GROUPS, &samples, &exit, &LIMITS).unwrap();
+    check_saved_fit("warm", &seed, &samples, &exit, &reference);
+}
+
+#[test]
+fn geometry_to_force_seed_from_poses_recovers_on_saved_remarch() {
+    let (mut samples, exit, reference) = targets();
+    let mut layout = fixture();
+    for &i in GROUPS.iter().flat_map(|g| g.iter()) {
+        layout.transitions[i].to = 0.0;
+    }
+    let derived = derive_seed(&layout, GROUPS, &samples).unwrap();
+    assert_only_groups_changed(&derived, &layout);
+
+    let mut different_placeholders = layout.clone();
+    for &i in GROUPS.iter().flat_map(|g| g.iter()) {
+        different_placeholders.transitions[i].to = 10.0 - i as f64;
+    }
+    assert_eq!(
+        text(&derived),
+        text(&derive_seed(&different_placeholders, GROUPS, &samples).unwrap()),
+        "derivation must not read free placeholders, even within a tie"
+    );
+    flip_alternate_quaternions(&mut samples);
+    assert_eq!(
+        text(&derived),
+        text(&derive_seed(&layout, GROUPS, &samples).unwrap()),
+        "quaternion representatives changed the seed"
+    );
+    let changed: Vec<_> = replay(&warm_start())
+        .into_iter()
+        .enumerate()
+        .skip(1)
+        .map(|(tick, state)| Sample {
+            tick,
+            pose: pose(state),
+        })
+        .collect();
+    let changed_seed = derive_seed(&layout, GROUPS, &changed).unwrap();
+    for group in GROUPS {
+        let i = group[0];
+        assert!(
+            (derived.transitions[i].to - changed_seed.transitions[i].to).abs() > 0.01,
+            "changed motion did not influence group {group:?}"
+        );
+    }
+    check_saved_fit("derived", &derived, &samples, &exit, &reference);
+
+    // Keep orientation fixed but change timed travel. A rotation-only seed
+    // would miss the change to the forces (roll rate should stay the same).
+    let entry = layout.state.initial.position;
+    for sample in &mut samples {
+        for (p, origin) in sample.pose.position.iter_mut().zip(entry) {
+            *p = origin + 1.1 * (*p - origin);
+        }
+    }
+    let faster = derive_seed(&layout, GROUPS, &samples).unwrap();
+    for i in [0, 1, 7] {
+        assert!((faster.transitions[i].to - derived.transitions[i].to).abs() > 0.01);
+    }
+    for i in [2, 4] {
+        assert_eq!(faster.transitions[i].to, derived.transitions[i].to);
+    }
+}
+
+fn flip_alternate_quaternions(samples: &mut [Sample]) {
+    for sample in samples.iter_mut().step_by(2) {
+        sample.pose.rotation = sample.pose.rotation.map(|v| -v);
+    }
+}
+
+fn assert_only_groups_changed(actual: &LaneDocument, layout: &LaneDocument) {
+    let mut unchanged = actual.clone();
+    for group in GROUPS {
+        for &i in *group {
+            assert_eq!(actual.transitions[i].to, actual.transitions[group[0]].to);
+            unchanged.transitions[i].to = layout.transitions[i].to;
+        }
+    }
+    assert_eq!(
+        text(&unchanged),
+        text(layout),
+        "only grouped destinations may change"
+    );
+}
+
+fn check_saved_fit(
+    label: &str,
+    seed: &LaneDocument,
+    samples: &[Sample],
+    exit: &Exit,
+    reference: &[State],
+) {
+    let result = fit(seed, GROUPS, samples, exit, &LIMITS).unwrap();
     assert!(
         matches!(result.outcome, Outcome::Recovered),
         "{:?}: {:?}",
@@ -193,25 +284,13 @@ fn geometry_to_force_recovers_bank_reversal_on_saved_remarch() {
         result.errors
     );
     assert_eq!(result.end_tick, 170);
-    assert_eq!(
-        result.controls.transitions[1].to,
-        result.controls.transitions[5].to
-    );
-    let mut unchanged = result.controls.clone();
-    for &i in GROUPS.iter().flat_map(|g| g.iter()) {
-        unchanged.transitions[i].to = seed.transitions[i].to;
-    }
-    assert_eq!(
-        text(&unchanged),
-        text(&seed),
-        "only grouped destinations may change"
-    );
+    assert_only_groups_changed(&result.controls, seed);
     let actual = replay(&result.controls);
-    let after = measure(&actual, &reference);
+    let after = measure(&actual, reference);
     let at_exit = measure(&actual[170..], &reference[170..]);
     let speed = (actual[170].speed - exit.speed_mps).abs();
     eprintln!(
-        "seed: {:?}; remarch: {after:?}, exit: {at_exit:?}, exit speed error {speed:e} m/s, iterations {}",
+        "{label} seed: {:?}; remarch: {after:?}, exit: {at_exit:?}, exit speed error {speed:e} m/s, iterations {}",
         result.seed_errors, result.iterations
     );
     assert!(
@@ -232,7 +311,7 @@ fn geometry_to_force_rejects_exit_contradicting_final_sample() {
     let (samples, mut exit, _) = targets();
     // The final sample and exit now demand disjoint position balls at tick 170.
     exit.pose.position[0] += 1.0;
-    let result = fit(&seed(), GROUPS, &samples, &exit, &LIMITS).unwrap();
+    let result = fit(&warm_start(), GROUPS, &samples, &exit, &LIMITS).unwrap();
     assert!(
         matches!(result.outcome, Outcome::OutsideTolerance),
         "{:?}: {:?}",
@@ -285,7 +364,7 @@ fn geometry_to_force_requires_each_exit_bound_even_when_the_path_fits() {
 #[test]
 fn geometry_to_force_does_not_qualify_stalled_prefix() {
     let (samples, exit, _) = targets();
-    let mut seed = seed();
+    let mut seed = warm_start();
     // Cross zero in one energy step before the force resolver sees a speed
     // below its 5 m/s floor on a later tick.
     seed.state.constants.friction = 100.0;

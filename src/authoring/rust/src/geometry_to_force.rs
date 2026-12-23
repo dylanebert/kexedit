@@ -2,7 +2,10 @@
 
 use crate::{LaneDocument, read_shaped_prescriptions, ride::source};
 use kexedit_trajectory_kernel::{
-    State, march, motion, policy::Refusal, prescriptions, publication::Verdict,
+    State, march, motion,
+    policy::{Intent, Refusal, Shape},
+    prescriptions,
+    publication::Verdict,
 };
 
 /// Heartline pose in the motion core's world frame: meters and a unit
@@ -64,6 +67,146 @@ pub struct Fit {
     pub iterations: usize,
 }
 
+/// Estimate grouped destinations from consecutive heartline poses at 100 Hz.
+/// Supply arrivals 1 through the final tick; tick zero comes from the layout's
+/// entry (an optional sample at zero is ignored). Rotations within each tick
+/// must follow the shortest arc, strictly less than half a turn. The layout
+/// must otherwise be a validated v5 force layout; grouped placeholders need
+/// not agree and are not used. No observed speed is required. This is an
+/// initializer, not a feasibility check: pass the result to [`fit`].
+pub fn derive_seed(
+    layout: &LaneDocument,
+    groups: &[&[usize]],
+    samples: &[Sample],
+) -> Result<LaneDocument, String> {
+    validate_layout(layout, groups)?;
+    let arrivals = if samples.first().is_some_and(|s| s.tick == 0) {
+        &samples[1..]
+    } else {
+        samples
+    };
+    if arrivals.len() != layout.length as usize
+        || arrivals
+            .iter()
+            .enumerate()
+            .any(|(i, s)| s.tick != i + 1 || !valid_pose(&s.pose))
+    {
+        return Err("force seed: expected one finite pose per arrival tick".into());
+    }
+    let entry = &layout.state.initial;
+    let mut incoming = Pose {
+        position: entry.position,
+        rotation: entry.rotation,
+    };
+    let (g, h) = (
+        layout.state.constants.g,
+        layout.state.constants.heart_to_com,
+    );
+    let mut observed = Vec::new();
+    for sample in arrivals {
+        let next = sample.pose;
+        let [x, y, z, w] = incoming.rotation;
+        let [a, b, c, d] = next.rotation;
+        // conjugate(incoming) * next, on the shortest quaternion arc.
+        let scalar = dot(&incoming.rotation, &next.rotation);
+        if scalar == 0.0 {
+            return Err(format!(
+                "force seed: ambiguous half turn at arrival {}",
+                sample.tick
+            ));
+        }
+        let vector = [
+            w * a - x * d - y * c + z * b,
+            w * b - y * d - z * a + x * c,
+            w * c - z * d - x * b + y * a,
+        ];
+        let sine = norm(vector);
+        let rate = if sine == 0.0 {
+            0.0
+        } else {
+            scalar.signum() * (200.0 * sine.atan2(scalar.abs()) / sine)
+        };
+        let [pitch, yaw, roll] = [vector[0] * rate, vector[1] * rate, -vector[2] * rate];
+        let speed = if sample.tick == 1 {
+            entry.speed
+        } else {
+            // Signed chord speed approximates incoming heartline speed over
+            // this short tick. Use both headings to determine travel direction.
+            let chord = std::array::from_fn::<_, 3, _>(|i| next.position[i] - incoming.position[i]);
+            let from = forward(incoming.rotation);
+            let to = forward(next.rotation);
+            let heading = std::array::from_fn::<_, 3, _>(|i| from[i] + to[i]);
+            100.0 * norm(chord) * dot(&chord, &heading).signum()
+        };
+        // Invert the force resolver at the incoming frame and estimated speed.
+        let lift_x = 2.0 * (x * y + w * z);
+        let lift_y = 1.0 - 2.0 * (x * x + z * z);
+        observed.extend([
+            lift_y + (pitch * (speed - h * pitch) - h * roll * roll) / g,
+            lift_x - yaw * (speed - h * pitch) / g,
+            roll,
+        ]);
+        incoming = next;
+    }
+    if observed.iter().any(|v| !v.is_finite()) {
+        return Err("force seed: observed motion out of numeric range".into());
+    }
+
+    // Preset shapes and absolute-control Béziers are affine in destinations.
+    // Sample a zero baseline and one unit response per tie group through the
+    // ordinary shaped evaluator so transitions and holds share its timing.
+    let mut baseline = layout.clone();
+    for group in groups {
+        set_group(&mut baseline, group, 0.0);
+    }
+    let base = force_samples(&baseline)?;
+    let residual: Vec<_> = base.iter().zip(observed).map(|(b, o)| b - o).collect();
+    let mut columns = Vec::with_capacity(groups.len());
+    for group in groups {
+        set_group(&mut baseline, group, 1.0);
+        columns.push(
+            force_samples(&baseline)?
+                .into_iter()
+                .zip(&base)
+                .map(|(v, b)| v - b)
+                .collect(),
+        );
+        set_group(&mut baseline, group, 0.0);
+    }
+    let values = damped_step(&columns, &residual, 0.0)
+        .filter(|v| v.iter().all(|x| x.is_finite()))
+        .ok_or("force seed: could not project observed motion onto amplitude groups")?;
+    for (group, value) in groups.iter().zip(values) {
+        set_group(&mut baseline, group, value);
+    }
+    Ok(baseline)
+}
+
+fn forward([x, y, z, w]: [f64; 4]) -> [f64; 3] {
+    [
+        -2.0 * (x * z + w * y),
+        -2.0 * (y * z - w * x),
+        2.0 * (x * x + y * y) - 1.0,
+    ]
+}
+
+fn force_samples(document: &LaneDocument) -> Result<Vec<f64>, String> {
+    let intents = intents(document)?;
+    let mut samples = Vec::with_capacity(3 * intents.len());
+    for intent in intents {
+        let Shape::Forces {
+            normal,
+            lateral,
+            roll,
+        } = intent.shape
+        else {
+            return Err("force seed: expected force prescriptions throughout".into());
+        };
+        samples.extend([normal, lateral, roll]);
+    }
+    Ok(samples)
+}
+
 /// Fit only the listed transition destinations in an already validated v5
 /// document. Each nonempty group is one amplitude, with equal seed values and
 /// a common quantity. Unlisted destinations (including fixed zeros), initial
@@ -76,18 +219,7 @@ pub fn fit(
     exit: &Exit,
     limits: &Limits,
 ) -> Result<Fit, String> {
-    prescriptions::check_intent_capacity(seed.length as u64).map_err(|e| e.to_string())?;
-    for (i, quantity) in ["normalG", "lateralG", "rollRadPerSecond"]
-        .into_iter()
-        .enumerate()
-    {
-        if seed.initial_lanes[i].as_ref().map(|s| s.quantity) != Some(quantity) {
-            return Err("force fit: expected Normal, Lateral and Roll-rate lanes".into());
-        }
-    }
-    let valid_pose = |pose: &Pose| {
-        pose.position.iter().all(|v| v.is_finite()) && (norm(pose.rotation) - 1.0).abs() < 1e-8
-    };
+    validate_layout(seed, groups)?;
     if samples.is_empty()
         || samples.windows(2).any(|p| p[0].tick >= p[1].tick)
         || samples
@@ -108,32 +240,19 @@ pub fn fit(
     {
         return Err("force fit: expected ordered in-range sample ticks, finite poses and exit speed, and positive finite tolerances".into());
     }
-    let mut used = vec![false; seed.transitions.len()];
     let mut values = Vec::with_capacity(groups.len());
-    for group in groups {
-        let first = group.first().and_then(|&i| seed.transitions.get(i));
-        let Some(first) = first else {
-            return Err("force fit: invalid amplitude group".into());
-        };
-        for &i in *group {
-            let Some(span) = seed.transitions.get(i) else {
-                return Err("force fit: invalid transition index".into());
-            };
-            if used[i] || span.lane != first.lane || span.lane as usize >= 3 || span.to != first.to
-            {
-                return Err("force fit: amplitude groups must be disjoint, with equal seeds in one force or roll-rate lane".into());
-            }
-            used[i] = true;
+    for &group in groups {
+        let value = seed.transitions[group[0]].to;
+        if group.iter().any(|&i| seed.transitions[i].to != value) {
+            return Err("force fit: expected equal seeds within each amplitude group".into());
         }
-        values.push(first.to);
+        values.push(value);
     }
 
     let controls = |values: &[f64]| {
         let mut doc = seed.clone();
         for (&value, group) in values.iter().zip(groups) {
-            for &i in *group {
-                doc.transitions[i].to = value;
-            }
+            set_group(&mut doc, group, value);
         }
         doc
     };
@@ -207,6 +326,50 @@ pub fn fit(
     })
 }
 
+fn valid_pose(pose: &Pose) -> bool {
+    pose.position.iter().all(|v| v.is_finite()) && (norm(pose.rotation) - 1.0).abs() < 1e-8
+}
+
+fn validate_layout(layout: &LaneDocument, groups: &[&[usize]]) -> Result<(), String> {
+    prescriptions::check_intent_capacity(layout.length as u64).map_err(|e| e.to_string())?;
+    for (i, quantity) in ["normalG", "lateralG", "rollRadPerSecond"]
+        .into_iter()
+        .enumerate()
+    {
+        if layout.initial_lanes[i].as_ref().map(|s| s.quantity) != Some(quantity) {
+            return Err("force fit: expected Normal, Lateral and Roll-rate lanes".into());
+        }
+    }
+    let mut used = vec![false; layout.transitions.len()];
+    for &group in groups {
+        let Some(first) = group.first().and_then(|&i| layout.transitions.get(i)) else {
+            return Err("force fit: invalid amplitude group".into());
+        };
+        for &i in group {
+            let Some(span) = layout.transitions.get(i) else {
+                return Err("force fit: invalid transition index".into());
+            };
+            if used[i] || span.lane != first.lane || span.lane as usize >= 3 {
+                return Err("force fit: amplitude groups must be disjoint and each in one force or roll-rate lane".into());
+            }
+            used[i] = true;
+        }
+    }
+    Ok(())
+}
+
+fn set_group(layout: &mut LaneDocument, group: &[usize], value: f64) {
+    for &i in group {
+        layout.transitions[i].to = value;
+    }
+}
+
+fn intents(document: &LaneDocument) -> Result<Vec<Intent>, String> {
+    read_shaped_prescriptions(document)?
+        .resolve()
+        .map_err(|e| e.to_string())
+}
+
 struct Trial {
     residual: Vec<f64>,
     errors: Errors,
@@ -218,9 +381,7 @@ fn evaluate(
     exit: &Exit,
     limits: &Limits,
 ) -> Result<(Outcome, usize, Option<Trial>), String> {
-    let intents = read_shaped_prescriptions(document)?
-        .resolve()
-        .map_err(|e| e.to_string())?;
+    let intents = intents(document)?;
     let source = source(&document.state, document.length, &intents);
     let (initial, dt) = (source.initial, 1.0 / source.rate);
     let prefix = motion::evaluate_prefix(source).map_err(|e| e.diagnostic().to_owned())?;
