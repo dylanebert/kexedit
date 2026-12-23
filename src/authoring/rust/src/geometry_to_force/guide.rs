@@ -389,6 +389,7 @@ pub fn correction(
         }
     }
     let shared = rows[0].len();
+    let mut rate_ends = [shared; 3];
     if let Some(costs) = &problem.rate_costs {
         for (lane, scale) in costs.scales.into_iter().enumerate() {
             let rate = |i: usize, j: usize| {
@@ -414,6 +415,7 @@ pub fn correction(
                     }
                 }
             }
+            rate_ends[lane] = rows[0].len();
         }
     }
     for (j, col) in rows.iter_mut().enumerate() {
@@ -455,14 +457,20 @@ pub fn correction(
         }
         errors.push(error);
     }
-    // Across lanes the rate derivatives have disjoint support. Keep the full
-    // columns for diagonal and residual products.
+    // Only a shared lane contributes rate products. Continue the original
+    // accumulation rather than rounding a separate rate subtotal.
     let cross = |i: usize, j: usize| {
-        if vars[i].lane == vars[j].lane {
-            dot(&rows[i], &rows[j])
-        } else {
-            dot(&rows[i][..shared], &rows[j][..shared])
+        let sum = dot(&rows[i][..shared], &rows[j][..shared]);
+        let lane = vars[i].lane;
+        if lane != vars[j].lane {
+            return sum;
         }
+        let start = if lane == 0 {
+            shared
+        } else {
+            rate_ends[lane - 1]
+        };
+        (start..rate_ends[lane]).fold(sum, |acc, k| acc + rows[i][k] * rows[j][k])
     };
     let variables = damped_step_with_cross(&rows[..m], &rows[m], &equality, &errors, 0.0, cross)
         .ok_or(Failure::Singular)?;
