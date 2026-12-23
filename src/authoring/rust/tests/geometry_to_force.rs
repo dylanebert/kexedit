@@ -12,6 +12,177 @@ use kexedit_authoring::{
 };
 use kexedit_trajectory_kernel::{State, march, publication::Verdict};
 
+mod defect {
+    use kexedit_authoring::geometry_to_force::defect::{Components, linearize};
+    use kexedit_trajectory_kernel::{
+        State, march,
+        motion::{Source, evaluate_prefix},
+        policy::{Constants, Energy, ForceQuantity, Intent, Lane, Refusal, Shape, Stop},
+        publication::Verdict,
+    };
+
+    const CONSTANTS: Constants = Constants {
+        g: 10.0,
+        heart_to_com: 0.25,
+        heart_to_rail: Some(-1.4),
+        friction: 0.02,
+        drag: 0.15,
+        mass: 500.0,
+    };
+    const ENTRY: State = State {
+        position: [2.0, 4.0, -1.0],
+        rotation: [0.0, 0.0, 0.0, 1.0],
+        speed: 10.0,
+        distance: 0.0,
+    };
+    const DRIVE: Energy = Energy::Driven {
+        target: 12.0,
+        accel: 3.0,
+    };
+    const POLICY: [Energy; 8] = [
+        DRIVE,
+        DRIVE,
+        DRIVE,
+        Energy::Free,
+        Energy::Free,
+        Energy::Free,
+        Energy::Free,
+        Energy::Free,
+    ];
+
+    fn row(s: State) -> Components {
+        let [x, y, z] = s.position;
+        let [a, b, c, d] = s.rotation;
+        [x, y, z, a, b, c, d, s.speed]
+    }
+
+    fn remarch(initial: State, controls: [[f64; 3]; 8]) -> Vec<State> {
+        let intents = std::array::from_fn::<_, 8, _>(|i| {
+            let [normal, lateral, roll] = controls[i];
+            Intent {
+                shape: Shape::Forces {
+                    normal,
+                    lateral,
+                    roll,
+                },
+                energy: POLICY[i],
+            }
+        });
+        let trace = evaluate_prefix(Source {
+            length: 8.0,
+            intents: &intents,
+            initial,
+            rate: 100.0,
+            constants: CONSTANTS,
+        })
+        .unwrap()
+        .trajectory;
+        assert!(matches!(trace.verdict, Verdict::Complete));
+        march(initial, &trace.inputs, 0.01).collect()
+    }
+
+    #[test]
+    fn defect_prediction_is_first_order_against_remarch() {
+        let base = std::array::from_fn(|i| [1.4 - 0.08 * i as f64, 0.3, 0.6]);
+        let guide = remarch(ENTRY, base);
+        let mismatch = |scale: f64| {
+            let force_delta = [0.9 * scale, -0.7 * scale, 0.5 * scale];
+            let perturbed =
+                std::array::from_fn(|i| std::array::from_fn(|j| base[i][j] + force_delta[j]));
+            let mut correction = [
+                0.2 * scale,
+                -0.4 * scale,
+                0.7 * scale,
+                0.8 * scale,
+                -0.3 * scale,
+                0.5 * scale,
+                0.0,
+                1.5 * scale,
+            ];
+            let mut homogeneous = correction;
+            let mut initial = ENTRY;
+            initial.position = std::array::from_fn(|i| ENTRY.position[i] + correction[i]);
+            let q = [correction[3], correction[4], correction[5], 1.0];
+            let norm = q.iter().map(|v| v * v).sum::<f64>().sqrt();
+            initial.rotation = q.map(|v| v / norm);
+            initial.speed += correction[7];
+            let actual = remarch(initial, perturbed);
+            let mut max = [0.0_f64; 8];
+            for i in 0..8 {
+                // Half the control change lives in the nominal step defect,
+                // the other half enters via its homogeneous force columns.
+                let force = std::array::from_fn(|j| base[i][j] + 0.5 * force_delta[j]);
+                let step = linearize(
+                    guide[i],
+                    guide[i + 1],
+                    force,
+                    POLICY[i],
+                    100.0,
+                    CONSTANTS,
+                    i,
+                )
+                .unwrap();
+                assert!(
+                    step.defect[3].abs() > scale * 1e-4,
+                    "missing guide defect at {i}"
+                );
+                let delta = force_delta.map(|d| 0.5 * d);
+                correction = step.correct(correction, delta);
+                homogeneous = step.propagate(homogeneous, delta);
+                if i == 0 {
+                    let radial = step.propagate([0., 0., 0., 0., 0., 0., 1., 0.], [0.; 3]);
+                    assert_eq!(radial, [0.; 8], "incoming quaternion must be normalized");
+                }
+                for (j, (a, g)) in row(actual[i + 1])
+                    .into_iter()
+                    .zip(row(guide[i + 1]))
+                    .enumerate()
+                {
+                    max[j] = max[j].max((correction[j] - (a - g)).abs());
+                }
+            }
+            assert!(
+                (correction[3] - homogeneous[3]).abs() > scale * 0.003,
+                "defect must affect the accumulated result"
+            );
+            max
+        };
+        let coarse = mismatch(0.002);
+        let fine = mismatch(0.001);
+        eprintln!("coarse {coarse:?}; fine {fine:?}");
+        let bounds = [8e-7, 6e-7, 1.5e-6, 6e-8, 3e-9, 8e-8, 7e-7, 2e-7];
+        for (j, bound) in bounds.into_iter().enumerate() {
+            assert!(
+                fine[j] < bound && fine[j] < 0.30 * coarse[j],
+                "component {j}: coarse {}, fine {}, bound {bound}",
+                coarse[j],
+                fine[j]
+            );
+        }
+    }
+
+    #[test]
+    fn defect_preserves_native_base_and_probe_refusals() {
+        let mut slow = ENTRY;
+        slow.speed = 4.9;
+        assert!(matches!(
+            linearize(slow, ENTRY, [1., 0., 0.], DRIVE, 100.0, CONSTANTS, 7),
+            Err(Stop::Refused(Refusal {
+                tick: 7,
+                lane: Lane::Forces(ForceQuantity::SpeedMagnitude),
+                need: 5.,
+                have: 4.9
+            }))
+        ));
+        // The base sits at zero discriminant, so the positive Normal probe
+        // cannot resolve even though the base and earlier probes can.
+        assert!(
+            matches!(linearize(ENTRY, ENTRY, [11., 0., 0.], DRIVE, 100.0, CONSTANTS, 8),
+            Err(Stop::Refused(Refusal { tick: 8, lane: Lane::Forces(ForceQuantity::NormalDiscriminant), need: 0., have })) if have < 0.0)
+        );
+    }
+}
+
 #[test]
 fn rail_projection_uses_offset_chord_and_raw_residuals() {
     let quarter = std::f64::consts::FRAC_1_SQRT_2;

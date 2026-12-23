@@ -1,5 +1,7 @@
 //! Fit force controls to timed heartline poses or measured rail pairs.
 
+pub mod defect;
+
 use crate::{
     Lane, LaneDocument, Shape as SpanShape, Transition, read_shaped_prescriptions, ride::source,
 };
