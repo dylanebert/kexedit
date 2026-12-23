@@ -4,8 +4,8 @@ use kexedit_authoring::{
     Energy, FileRevision, InitialState, Lane, LaneDocument, LaneSeed, RideConstants, RideState,
     SavedRide, Shape, Transition,
     geometry_to_force::{
-        Exit, Limits, Outcome, Pose, PoseError, RailPair, Sample, derive_seed, fit, fit_timing,
-        infer_spans, project_rail_pairs,
+        Exit, Limits, Outcome, Pose, PoseError, RailError, RailFitSpec, RailPair, RailWeights,
+        Sample, derive_seed, fit, fit_rails, fit_timing, infer_spans, project_rail_pairs,
     },
     open_saved_ride, save_lane_document, solve_shaped_ride,
 };
@@ -73,6 +73,89 @@ fn rail_projection_truncates_hints_and_clips_segment_and_fraction() {
     assert_eq!(hits(1)[0], (1, 0.5));
     assert_eq!(hits(9)[0], (0, 0.75)); // Tied global matches prefer the earlier chord.
     assert!(project_rail_pairs(&[path[0]; 2], 0.0, &pairs, 0).is_none());
+}
+
+#[test]
+fn rail_fit_follows_changed_measurements_without_qualifying_a_missed_exit() {
+    let seed = fixture();
+    let controls = |a: &[f64]| {
+        let mut doc = seed.clone();
+        doc.transitions[4].to = a[0];
+        doc
+    };
+    let (guide, exit, _) = targets_from(&seed);
+    let pick = |state: State, tick: usize| {
+        let [x, y, z, w] = state.rotation;
+        let right = [
+            1.0 - 2.0 * (y * y + z * z),
+            2.0 * (x * y + z * w),
+            2.0 * (x * z - y * w),
+        ];
+        let up = [
+            2.0 * (x * y - z * w),
+            1.0 - 2.0 * (x * x + z * z),
+            2.0 * (y * z + x * w),
+        ];
+        let rail = |side: f64| {
+            std::array::from_fn(|i| state.position[i] - 1.4 * up[i] + side * 0.425 * right[i])
+        };
+        RailPair {
+            left: rail(-1.0),
+            right: rail(1.0),
+            tick_hint: (tick + 3) as f64,
+        }
+    };
+    let amplitude = seed.transitions[4].to;
+    for (value, recovered) in [(amplitude, true), (amplitude + 0.5, false)] {
+        let expected = replay(&controls(&[value]));
+        let pairs: Vec<_> = (45..160).step_by(8).map(|t| pick(expected[t], t)).collect();
+        let result = fit_rails(
+            &[amplitude],
+            controls,
+            &RailFitSpec {
+                pairs: &pairs,
+                heart_to_rail_m: -1.4,
+                radius_ticks: 10,
+                guide: &guide,
+                exit: &exit,
+                weights: RailWeights {
+                    midpoint: 20.0,
+                    axis: 20.0,
+                    guide_position: 0.001,
+                    guide_orientation: 0.001,
+                    exit_position: 0.0,
+                    exit_orientation: 0.0,
+                    exit_speed: 0.0,
+                },
+                rail_limit: RailError {
+                    midpoint_m: 1e-6,
+                    axis: 1e-6,
+                },
+                exit_limit: LIMITS.exit,
+                exit_speed_limit_mps: LIMITS.exit_speed_mps,
+                iterations: 25,
+            },
+        )
+        .unwrap();
+        let actual = replay(&result.controls);
+        let error = measure(&actual, &expected);
+        assert!(
+            error.position_m < 1e-6 && error.orientation_rad < 1e-6,
+            "{error:?}"
+        );
+        let errors = result.errors.unwrap();
+        assert!(
+            errors.rails.midpoint_m < 1e-6 && errors.rails.axis < 1e-6,
+            "{errors:?}"
+        );
+        if recovered {
+            assert!(matches!(result.outcome, Outcome::Recovered));
+        } else {
+            assert!(result.seed_errors.unwrap().rails.midpoint_m > 0.01);
+            assert!(errors.exit.position_m > LIMITS.exit.position_m);
+            assert!(matches!(result.outcome, Outcome::OutsideTolerance));
+        }
+    }
 }
 
 const GROUPS: &[&[usize]] = &[&[0], &[1, 5], &[2], &[4], &[7]];

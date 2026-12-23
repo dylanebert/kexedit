@@ -1,4 +1,4 @@
-//! Fit force controls to timed heartline poses.
+//! Fit force controls to timed heartline poses or measured rail pairs.
 
 use crate::{
     Lane, LaneDocument, Shape as SpanShape, Transition, read_shaped_prescriptions, ride::source,
@@ -166,13 +166,13 @@ pub enum Outcome {
     Unsatisfiable(Refusal),
 }
 
-pub struct Fit {
+pub struct Fit<E = Errors> {
     pub controls: LaneDocument,
     pub outcome: Outcome,
     pub end_tick: usize,
     /// Present only for complete marches.
-    pub seed_errors: Option<Errors>,
-    pub errors: Option<Errors>,
+    pub seed_errors: Option<E>,
+    pub errors: Option<E>,
     pub iterations: usize,
 }
 
@@ -377,17 +377,119 @@ pub fn fit(
         }
         doc
     };
-    let evaluate = |values: &[f64]| evaluate(&controls(values), samples, exit, limits);
+    optimize(values, controls, limits.iterations, |doc| {
+        evaluate(doc, samples, exit, limits)
+    })
+}
+
+/// Maximum local projection errors over the supplied pairs (not global rail scores).
+#[derive(Clone, Copy, Debug)]
+pub struct RailError {
+    pub midpoint_m: f64,
+    /// Norm of the axis residual perpendicular to the projected chord.
+    pub axis: f64,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct RailErrors {
+    pub rails: RailError,
+    pub exit: PoseError,
+    pub exit_speed_mps: f64,
+}
+
+/// Inverse objective scales, applied to each residual component without
+/// normalization by sample count. Zero disables a term, not its verdict bound.
+/// Orientation weights multiply the shortest quaternion chord times two.
+pub struct RailWeights {
+    pub midpoint: f64,
+    pub axis: f64,
+    pub guide_position: f64,
+    pub guide_orientation: f64,
+    pub exit_position: f64,
+    pub exit_orientation: f64,
+    pub exit_speed: f64,
+}
+
+pub struct RailFitSpec<'a> {
+    pub pairs: &'a [RailPair],
+    pub heart_to_rail_m: f64,
+    pub radius_ticks: usize,
+    pub guide: &'a [Sample],
+    pub exit: &'a Exit,
+    pub weights: RailWeights,
+    pub rail_limit: RailError,
+    pub exit_limit: PoseError,
+    pub exit_speed_limit_mps: f64,
+    pub iterations: usize,
+}
+
+/// Refit a fixed section to measured rails, reprojecting on every march.
+/// `controls` maps amplitudes to ordinary validated v5 documents; it must keep
+/// the layout, entry, duration and policies fixed. The caller owns the mapping
+/// (including tied, fixed and clipped controls), guide anchors and weights.
+/// `Recovered` checks only the supplied local rail and exit bounds. It is not
+/// an independent replay or a global survey score.
+pub fn fit_rails(
+    amplitudes: &[f64],
+    controls: impl Fn(&[f64]) -> LaneDocument,
+    spec: &RailFitSpec<'_>,
+) -> Result<Fit<RailErrors>, String> {
+    let seed = controls(amplitudes);
+    validate_layout(&seed, &[])?;
+    let w = &spec.weights;
+    if spec.pairs.is_empty()
+        || !spec.heart_to_rail_m.is_finite()
+        || spec
+            .guide
+            .iter()
+            .any(|s| s.tick > seed.length as usize || !valid_pose(&s.pose))
+        || !valid_pose(&spec.exit.pose)
+        || !spec.exit.speed_mps.is_finite()
+        || spec.exit.speed_mps < 0.0
+        || amplitudes.iter().any(|v| !v.is_finite())
+        || [
+            w.midpoint,
+            w.axis,
+            w.guide_position,
+            w.guide_orientation,
+            w.exit_position,
+            w.exit_orientation,
+            w.exit_speed,
+        ]
+        .iter()
+        .any(|v| !v.is_finite() || *v < 0.0)
+        || (w.midpoint == 0.0 && w.axis == 0.0)
+        || [
+            spec.rail_limit.midpoint_m,
+            spec.rail_limit.axis,
+            spec.exit_limit.position_m,
+            spec.exit_limit.orientation_rad,
+            spec.exit_speed_limit_mps,
+        ]
+        .iter()
+        .any(|v| !v.is_finite() || *v <= 0.0)
+    {
+        return Err("rail fit: expected measurements, finite amplitudes and targets, nonnegative weights and positive finite limits".into());
+    }
+    optimize(amplitudes.to_vec(), controls, spec.iterations, |doc| {
+        evaluate_march(doc, |states| rail_trial(states, spec))
+    })
+}
+
+fn optimize<E: Copy>(
+    mut values: Vec<f64>,
+    controls: impl Fn(&[f64]) -> LaneDocument,
+    budget: usize,
+    measure: impl Fn(&LaneDocument) -> Evaluation<E>,
+) -> Result<Fit<E>, String> {
+    let evaluate = |values: &[f64]| measure(&controls(values));
     let (mut outcome, mut end_tick, seed_trial) = evaluate(&values)?;
     let mut iterations = 0;
     let mut errors = None;
     let seed_errors = if let Some(mut trial) = seed_trial {
         let seed_errors = trial.errors;
         let mut damping = 1e-3;
-        while !matches!(outcome, Outcome::Recovered)
-            && iterations < limits.iterations
-            && !values.is_empty()
-        {
+        while !matches!(outcome, Outcome::Recovered) && iterations < budget && !values.is_empty() {
             iterations += 1;
             let mut columns = Vec::with_capacity(values.len());
             for (i, &value) in values.iter().enumerate() {
@@ -706,17 +808,17 @@ fn intents(document: &LaneDocument) -> Result<Vec<Intent>, String> {
         .map_err(|e| e.to_string())
 }
 
-struct Trial {
+struct Trial<E> {
     residual: Vec<f64>,
-    errors: Errors,
+    errors: E,
 }
 
-fn evaluate(
+type Evaluation<E> = Result<(Outcome, usize, Option<Trial<E>>), String>;
+
+fn evaluate_march<E>(
     document: &LaneDocument,
-    samples: &[Sample],
-    exit: &Exit,
-    limits: &Limits,
-) -> Result<(Outcome, usize, Option<Trial>), String> {
+    measure: impl FnOnce(&mut dyn Iterator<Item = State>) -> Result<(Outcome, Trial<E>), String>,
+) -> Evaluation<E> {
     let intents = intents(document)?;
     let source = source(&document.state, document.length, &intents);
     let (initial, dt) = (source.initial, 1.0 / source.rate);
@@ -727,15 +829,112 @@ fn evaluate(
         Verdict::Unsatisfiable(reason) => return Ok((Outcome::Unsatisfiable(reason), tick, None)),
         Verdict::Complete => {}
     }
-    // Replay the resolved controls from entry at full precision, not the packed
-    // publication rows or any states used by the optimizer as decision variables.
-    let mut march = march(initial, &prefix.trajectory.inputs, dt).enumerate();
+    // Replay resolved controls from entry at full precision, not publication rows.
+    let (outcome, trial) = measure(&mut march(initial, &prefix.trajectory.inputs, dt))?;
+    if !dot(&trial.residual, &trial.residual).is_finite() {
+        return Err("force fit: residual out of numeric range".into());
+    }
+    Ok((outcome, tick, Some(trial)))
+}
+
+fn rail_trial(
+    states: &mut dyn Iterator<Item = State>,
+    spec: &RailFitSpec<'_>,
+) -> Result<(Outcome, Trial<RailErrors>), String> {
+    let pose = |s: State| Pose {
+        position: s.position,
+        rotation: s.rotation,
+    };
+    let states: Vec<_> = states.collect();
+    let path: Vec<_> = states.iter().copied().map(pose).collect();
+    let projections =
+        project_rail_pairs(&path, spec.heart_to_rail_m, spec.pairs, spec.radius_ticks)
+            .ok_or("rail fit: invalid pairs or no usable projection")?;
+    let w = &spec.weights;
+    let mut residual = Vec::new();
+    let mut rails = RailError {
+        midpoint_m: 0.0,
+        axis: 0.0,
+    };
+    for p in projections {
+        let along = dot(&p.axis_residual, &p.tangent);
+        let axis = std::array::from_fn::<_, 3, _>(|i| p.axis_residual[i] - along * p.tangent[i]);
+        residual.extend(p.midpoint_residual.map(|v| v * w.midpoint));
+        residual.extend(axis.map(|v| v * w.axis));
+        rails.midpoint_m = rails.midpoint_m.max(norm(p.midpoint_residual));
+        rails.axis = rails.axis.max(norm(axis));
+    }
+    for sample in spec.guide {
+        let state = *states
+            .get(sample.tick)
+            .ok_or("rail fit: guide tick outside march")?;
+        pose_residual(
+            state,
+            &sample.pose,
+            w.guide_position,
+            w.guide_orientation,
+            &mut residual,
+        );
+    }
+    let end = *states.last().expect("complete march includes entry");
+    let exit = pose_residual(
+        end,
+        &spec.exit.pose,
+        w.exit_position,
+        w.exit_orientation,
+        &mut residual,
+    );
+    let speed = end.speed - spec.exit.speed_mps;
+    residual.push(speed * w.exit_speed);
+    let outcome = if rails.midpoint_m <= spec.rail_limit.midpoint_m
+        && rails.axis <= spec.rail_limit.axis
+        && within(exit, spec.exit_limit)
+        && speed.abs() <= spec.exit_speed_limit_mps
+    {
+        Outcome::Recovered
+    } else {
+        Outcome::OutsideTolerance
+    };
+    Ok((
+        outcome,
+        Trial {
+            residual,
+            errors: RailErrors {
+                rails,
+                exit,
+                exit_speed_mps: speed.abs(),
+            },
+        },
+    ))
+}
+
+fn within(e: PoseError, limit: PoseError) -> bool {
+    e.position_m <= limit.position_m && e.orientation_rad <= limit.orientation_rad
+}
+
+fn evaluate(
+    document: &LaneDocument,
+    samples: &[Sample],
+    exit: &Exit,
+    limits: &Limits,
+) -> Evaluation<Errors> {
+    evaluate_march(document, |states| pose_trial(states, samples, exit, limits))
+}
+
+fn pose_trial(
+    states: &mut dyn Iterator<Item = State>,
+    samples: &[Sample],
+    exit: &Exit,
+    limits: &Limits,
+) -> Result<(Outcome, Trial<Errors>), String> {
+    let mut march = states.enumerate();
     let mut residual = Vec::new();
     let mut path = PoseError {
         position_m: 0.0,
         orientation_rad: 0.0,
     };
     let mut last = None;
+    let scale = (samples.len() as f64).sqrt().recip();
     for sample in samples {
         let (_, state) = march
             .find(|(tick, _)| *tick == sample.tick)
@@ -743,9 +942,9 @@ fn evaluate(
         let error = pose_residual(
             state,
             &sample.pose,
-            limits.path,
+            scale / limits.path.position_m,
+            scale / limits.path.orientation_rad,
             &mut residual,
-            (samples.len() as f64).sqrt().recip(),
         );
         path.position_m = path.position_m.max(error.position_m);
         path.orientation_rad = path.orientation_rad.max(error.orientation_rad);
@@ -756,15 +955,15 @@ fn evaluate(
         .map(|(_, state)| state)
         .or(last)
         .expect("nonempty march");
-    let exit_error = pose_residual(state, &exit.pose, limits.exit, &mut residual, 1.0);
+    let exit_error = pose_residual(
+        state,
+        &exit.pose,
+        limits.exit.position_m.recip(),
+        limits.exit.orientation_rad.recip(),
+        &mut residual,
+    );
     let speed = state.speed - exit.speed_mps;
     residual.push(speed / limits.exit_speed_mps);
-    if !residual.iter().all(|v| v.is_finite()) || !dot(&residual, &residual).is_finite() {
-        return Err("force fit: residual out of numeric range".into());
-    }
-    let within = |e: PoseError, limit: PoseError| {
-        e.position_m <= limit.position_m && e.orientation_rad <= limit.orientation_rad
-    };
     let outcome = if within(path, limits.path)
         && within(exit_error, limits.exit)
         && speed.abs() <= limits.exit_speed_mps
@@ -775,15 +974,14 @@ fn evaluate(
     };
     Ok((
         outcome,
-        tick,
-        Some(Trial {
+        Trial {
             residual,
             errors: Errors {
                 path,
                 exit: exit_error,
                 exit_speed_mps: speed.abs(),
             },
-        }),
+        },
     ))
 }
 
@@ -794,9 +992,9 @@ fn norm<const N: usize>(v: [f64; N]) -> f64 {
 fn pose_residual(
     state: State,
     target: &Pose,
-    limit: PoseError,
+    position_weight: f64,
+    orientation_weight: f64,
     residual: &mut Vec<f64>,
-    weight: f64,
 ) -> PoseError {
     let p = std::array::from_fn::<_, 3, _>(|i| state.position[i] - target.position[i]);
     let sign = if dot(&state.rotation, &target.rotation) < 0.0 {
@@ -806,8 +1004,8 @@ fn pose_residual(
     };
     let q = std::array::from_fn::<_, 4, _>(|i| state.rotation[i] - sign * target.rotation[i]);
     let sum = std::array::from_fn::<_, 4, _>(|i| state.rotation[i] + sign * target.rotation[i]);
-    residual.extend(p.map(|v| (v / limit.position_m) * weight));
-    residual.extend(q.map(|v| (v / limit.orientation_rad) * (2.0 * weight)));
+    residual.extend(p.map(|v| v * position_weight));
+    residual.extend(q.map(|v| v * (2.0 * orientation_weight)));
     PoseError {
         position_m: norm(p),
         orientation_rad: 4.0 * norm(q).atan2(norm(sum)),
