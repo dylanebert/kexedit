@@ -533,6 +533,8 @@ async function checkLevelPitch() {
             lengthM: meters, endPitchRad: 0, durationChangeTicks: 0 });
         writeFileSync(join(cwd, plan), result);
         run(["apply", ride, "--plan-file", plan]);
+        // A yaw edit can start at level arrival.
+        run(["distance-preview", ride, String(arrival), String(length), "1", "0.05"]);
         const baked = JSON.parse(run(["get", ride]).output);
         assert.deepEqual({ ...baked, transitions: [] }, fixture);
         assert.equal(baked.transitions.length, arrival);
