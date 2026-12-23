@@ -1,7 +1,7 @@
 //! Fit sparse parameters along proposed arrivals, then qualify by native replay.
 
 use super::{
-    Pose, RailPair, RateCosts, damped_step,
+    Pose, RailPair, RateCosts, damped_step_with_cross,
     defect::{Components, linearize},
     dot, norm, project_rail_pairs,
 };
@@ -388,6 +388,7 @@ pub fn correction(
             }
         }
     }
+    let shared = rows[0].len();
     if let Some(costs) = &problem.rate_costs {
         for (lane, scale) in costs.scales.into_iter().enumerate() {
             let rate = |i: usize, j: usize| {
@@ -454,8 +455,17 @@ pub fn correction(
         }
         errors.push(error);
     }
-    let variables =
-        damped_step(&rows[..m], &rows[m], &equality, &errors, 0.0).ok_or(Failure::Singular)?;
+    // Across lanes the rate derivatives have disjoint support. Keep the full
+    // columns for diagonal and residual products.
+    let cross = |i: usize, j: usize| {
+        if vars[i].lane == vars[j].lane {
+            dot(&rows[i], &rows[j])
+        } else {
+            dot(&rows[i][..shared], &rows[j][..shared])
+        }
+    };
+    let variables = damped_step_with_cross(&rows[..m], &rows[m], &equality, &errors, 0.0, cross)
+        .ok_or(Failure::Singular)?;
     let arrivals = d
         .chunks_exact(stride)
         .map(|block| {

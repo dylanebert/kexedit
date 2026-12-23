@@ -1400,13 +1400,31 @@ fn damped_step(
     equality: &[f64],
     damping: f64,
 ) -> Option<Vec<f64>> {
+    damped_step_with_cross(
+        columns,
+        residual,
+        equality_columns,
+        equality,
+        damping,
+        |i, j| dot(&columns[i], &columns[j]),
+    )
+}
+
+fn damped_step_with_cross(
+    columns: &[Vec<f64>],
+    residual: &[f64],
+    equality_columns: &[Vec<f64>],
+    equality: &[f64],
+    damping: f64,
+    cross: impl Fn(usize, usize) -> f64,
+) -> Option<Vec<f64>> {
     let n = columns.len();
     let mut lower: Vec<Vec<f64>> = Vec::with_capacity(n);
     let mut step = Vec::with_capacity(n);
     for (i, column) in columns.iter().enumerate() {
         let mut row = Vec::with_capacity(i + 1);
         for j in 0..i {
-            row.push((dot(column, &columns[j]) - dot(&row, &lower[j][..j])) / lower[j][j]);
+            row.push((cross(i, j) - dot(&row, &lower[j][..j])) / lower[j][j]);
         }
         let square = dot(column, column);
         let pivot = square + damping * square.max(1.0) - dot(&row, &row);
