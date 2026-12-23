@@ -1,6 +1,7 @@
 //! Fit force controls to timed heartline poses or measured rail pairs.
 
 pub mod defect;
+pub mod guide;
 
 use crate::{
     Lane, LaneDocument, Shape as SpanShape, Transition, read_shaped_prescriptions, ride::source,
@@ -419,6 +420,7 @@ pub struct RailWeights {
 /// Rates are divided by `scales` (positive, in g/s, g/s and rad/s²),
 /// then excess outside ±1 and successive changes are weighted separately.
 /// These costs do not set replay bounds.
+#[derive(Clone, Copy)]
 pub struct RateCosts {
     pub scales: [f64; 3],
     pub excess_weight: f64,

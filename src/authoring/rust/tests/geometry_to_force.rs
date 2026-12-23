@@ -82,6 +82,255 @@ mod defect {
     }
 
     #[test]
+    fn guide_speed_is_not_the_saved_replay_speed() {
+        use kexedit_authoring::geometry_to_force::guide::{
+            self, Key, Parameter, Problem, Variable, Weights,
+        };
+        let n = 100;
+        let energy: Vec<_> = (0..n)
+            .map(|i| if i < 20 { DRIVE } else { Energy::Free })
+            .collect();
+        let lane = |a, b, c| {
+            vec![
+                Key {
+                    tick: 0.,
+                    value: a,
+                    skew: 1.,
+                },
+                Key {
+                    tick: 35.,
+                    value: b,
+                    skew: 1.,
+                },
+                Key {
+                    tick: 120.,
+                    value: c,
+                    skew: 1.,
+                },
+            ]
+        };
+        let known = [lane(1., 2., 1.4), lane(0., 0.15, 0.), lane(-0.3, 0.6, -0.1)];
+        let saved = |controls| {
+            let samples = guide::force_samples(controls, n).unwrap();
+            let lanes = ["pitch", "yaw", "roll"]
+                .into_iter()
+                .zip(["normalG", "lateralG", "rollRadPerSecond"])
+                .enumerate();
+            let mut lanes: serde_json::Map<_,_> = lanes.map(|(i,(lane,quantity))| (lane.into(), serde_json::json!([{ "start":0,"end":n,"quantity":quantity,"values":samples.iter().map(|a|a[i]).collect::<Vec<_>>() }]))).collect();
+            lanes.insert("speed".into(), serde_json::json!([
+                {"start":0,"end":20,"quantity":"speedMps","values":vec![12.;20],"accelerationLimit":3.},
+                {"start":20,"end":n,"quantity":"free"}
+            ]));
+            let doc = serde_json::json!({"kex":1,"version":6,"length":n,
+                "initial":{"position":ENTRY.position,"rotation":ENTRY.rotation,"speed":ENTRY.speed},
+                "constants":{"g":10.,"heartToCom":0.25,"heartToRail":-1.4,"friction":0.02,"drag":0.15,"mass":500.},
+                "lanes":lanes
+            });
+            let solved = super::open_saved_ride(&doc.to_string())
+                .unwrap()
+                .solve()
+                .unwrap();
+            assert!(matches!(
+                solved.prefix.trajectory.verdict,
+                Verdict::Complete
+            ));
+            march(ENTRY, &solved.prefix.trajectory.inputs, 0.01).collect::<Vec<_>>()
+        };
+        let guide = saved(&known);
+        let target = guide[n].speed;
+        let rails: Vec<_> = (5..n)
+            .step_by(5)
+            .map(|i| {
+                let s = guide[i];
+                let [x, y, z, w] = s.rotation;
+                let up = [
+                    2. * (x * y - z * w),
+                    1. - 2. * (x * x + z * z),
+                    2. * (y * z + x * w),
+                ];
+                let right = [
+                    1. - 2. * (y * y + z * z),
+                    2. * (x * y + z * w),
+                    2. * (x * z - y * w),
+                ];
+                super::RailPair {
+                    left: std::array::from_fn(|k| s.position[k] - 1.4 * up[k] - 0.425 * right[k]),
+                    right: std::array::from_fn(|k| s.position[k] - 1.4 * up[k] + 0.425 * right[k]),
+                    tick_hint: i as f64,
+                }
+            })
+            .collect();
+        let problem = Problem {
+            guide: &guide,
+            energy: &energy,
+            constants: CONSTANTS,
+            rails: &rails,
+            rail_offset: -1.4,
+            radius_ticks: 4,
+            exit_speed: target,
+            weights: Weights {
+                midpoint: 20.,
+                axis: 20.,
+                guide_position: 1.,
+                guide_orientation: 12.,
+                guide_speed: 2.,
+            },
+            guide_stride_ticks: 25,
+            rate_costs: None,
+        };
+        let mut seed = known.clone();
+        seed[0][1].value -= 0.3;
+        let wrong = saved(&seed);
+        assert!(
+            (wrong[n].speed - target).abs() > 0.01,
+            "an accurate guide must not qualify its seed"
+        );
+        let vars = [
+            Variable {
+                lane: 0,
+                first: 1,
+                last: 1,
+                parameter: Parameter::Time,
+                scale: 12.,
+            },
+            Variable {
+                lane: 0,
+                first: 1,
+                last: 1,
+                parameter: Parameter::Value,
+                scale: 0.25,
+            },
+        ];
+        let first = guide::correction(&problem, &guide, &seed, &vars, 10.).unwrap();
+        assert!(first.max_defect > 1e-4);
+        assert!(
+            first.arrivals[n][7].abs() < 1e-10,
+            "linear exit equality was not enforced"
+        );
+        for (term, changed) in [
+            (
+                "midpoint",
+                Problem {
+                    weights: Weights {
+                        midpoint: 300.,
+                        ..problem.weights
+                    },
+                    ..problem
+                },
+            ),
+            (
+                "axis",
+                Problem {
+                    weights: Weights {
+                        axis: 300.,
+                        ..problem.weights
+                    },
+                    ..problem
+                },
+            ),
+            (
+                "guide speed",
+                Problem {
+                    weights: Weights {
+                        guide_speed: 300.,
+                        ..problem.weights
+                    },
+                    ..problem
+                },
+            ),
+            (
+                "guide stride",
+                Problem {
+                    guide_stride_ticks: 4,
+                    ..problem
+                },
+            ),
+            (
+                "rate",
+                Problem {
+                    rate_costs: Some(super::RateCosts {
+                        scales: [1.; 3],
+                        excess_weight: 10.,
+                        change_weight: 50.,
+                    }),
+                    ..problem
+                },
+            ),
+        ] {
+            let other = guide::correction(&changed, &guide, &seed, &vars, 10.).unwrap();
+            assert!(
+                other
+                    .variables
+                    .iter()
+                    .zip(&first.variables)
+                    .any(|(a, b)| (a - b).abs() > 1e-4),
+                "{term} did not change the correction"
+            );
+            assert!(
+                other.arrivals[n][7].abs() < 1e-10,
+                "{term} changed the equality"
+            );
+        }
+        let result = guide::fit(&problem, &seed, &vars).unwrap();
+        assert_eq!(result.controls[0][2].tick, 120.);
+        assert_eq!(result.controls[0][2].value, known[0][2].value);
+        let reopened = saved(&result.controls);
+        assert!((reopened[n].speed - target).abs() < 1e-6);
+        assert_eq!(row(result.arrivals[n]), row(reopened[n]));
+        let drive_only = vec![DRIVE; n];
+        let impossible = Problem {
+            energy: &drive_only,
+            exit_speed: 30.0,
+            ..problem
+        };
+        assert!(
+            matches!(
+                guide::fit(&impossible, &seed, &vars),
+                Err(guide::Failure::Singular)
+            ),
+            "shape controls cannot change a driven speed equality"
+        );
+        let free_only = vec![Energy::Free; n];
+        let loss = Constants {
+            friction: 1000.0,
+            heart_to_rail: None,
+            ..CONSTANTS
+        };
+        let stalls = Problem {
+            energy: &free_only,
+            constants: loss,
+            ..problem
+        };
+        assert!(
+            matches!(
+                guide::replay(&stalls, &seed),
+                Err(guide::Failure::Replay(Stop::Refused(Refusal {
+                    tick: 0,
+                    lane: Lane::Energy,
+                    ..
+                })))
+            ),
+            "a refused native replay must not qualify a guide"
+        );
+        for (actual, expected) in reopened.iter().zip(&guide) {
+            assert!(
+                actual
+                    .position
+                    .iter()
+                    .zip(expected.position)
+                    .all(|(a, b)| (a - b).abs() < 0.02)
+            );
+            assert!(
+                actual
+                    .rotation
+                    .iter()
+                    .zip(expected.rotation)
+                    .all(|(a, b)| (a - b).abs() < 0.003)
+            );
+        }
+    }
+
+    #[test]
     fn defect_prediction_is_first_order_against_remarch() {
         let base = std::array::from_fn(|i| [1.4 - 0.08 * i as f64, 0.3, 0.6]);
         let guide = remarch(ENTRY, base);

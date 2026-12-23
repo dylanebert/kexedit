@@ -31,5 +31,9 @@ required-features = ["view"]
 name = "saved_ride_release"
 required-features = ["motion"]
 
+[[example]]
+name = "guide_prefix"
+required-features = ["motion"]
+
 [dev-dependencies]
 serde_json = { version = "1", features = ["float_roundtrip"] }
