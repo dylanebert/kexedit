@@ -4,9 +4,9 @@ use kexedit_authoring::{
     Energy, FileRevision, InitialState, Lane, LaneDocument, LaneSeed, RideConstants, RideState,
     SavedRide, Shape, Transition,
     geometry_to_force::{
-        Exit, Limits, Outcome, Pose, PoseError, RailError, RailFitSpec, RailPair, RailWeights,
-        RateCosts, Sample, derive_seed, fit, fit_rails, fit_rails_joint, fit_timing, infer_spans,
-        project_rail_pairs,
+        Exit, Handoff, Limits, Outcome, Pose, PoseError, RailError, RailFitSpec, RailPair,
+        RailWeights, RateCosts, Sample, derive_seed, fit, fit_rails, fit_rails_joint, fit_timing,
+        infer_spans, project_rail_pairs,
     },
     open_saved_ride, save_lane_document, solve_shaped_ride,
 };
@@ -123,6 +123,7 @@ fn rail_fit_follows_changed_measurements_without_qualifying_a_missed_exit() {
                 radius_ticks: 10,
                 guide: &guide,
                 exit: &exit,
+                handoff: None,
                 weights: RailWeights {
                     midpoint: 20.0,
                     axis: 20.0,
@@ -182,6 +183,7 @@ fn rail_joint_recovers_displaced_shared_boundaries_on_saved_remarch() {
         radius_ticks: 10,
         guide: &[],
         exit: &exit,
+        handoff: None,
         weights: RailWeights {
             midpoint: 20.0,
             axis: 20.0,
@@ -283,6 +285,7 @@ fn rail_joint_corrects_amplitude_for_a_rounded_boundary() {
         radius_ticks: 4,
         guide: &[],
         exit: &exit,
+        handoff: None,
         weights: RailWeights {
             midpoint: 20.0,
             axis: 20.0,
@@ -366,6 +369,7 @@ fn rail_rate_costs_cross_shared_edges_in_fixed_and_joint_fits() {
     let (_, mut exit, reference) = targets_from(&controls(&[amplitude]));
     exit.pose.position[0] += 1.0;
     let mut spec = RailFitSpec {
+        handoff: None,
         pairs: &[rail_pair(reference[3], 3)],
         heart_to_rail_m: -1.4,
         radius_ticks: 10,
@@ -421,6 +425,287 @@ fn rail_rate_costs_cross_shared_edges_in_fixed_and_joint_fits() {
         // A forward secant can stop up to one probe step inside the hinge.
         assert!((value - boundary).abs() <= 1.1e-5, "amplitude {value}");
     }
+}
+
+#[test]
+fn rail_handoff_competes_with_rails_and_survives_saved_timing() {
+    use Lane::*;
+    const TICK: usize = 67;
+    let layout = |a: &[f64], edge: u32| {
+        let mut doc = free_coast(170.0);
+        doc.transitions = [
+            (Pitch, 0, 23, a[0]),
+            (Yaw, 4, 27, a[1]),
+            (Roll, 9, edge, a[2]),
+            (Yaw, 36, 55, 0.0),
+            (Pitch, 42, 72, a[3]),
+            (Roll, edge, 95, a[4]),
+            (Yaw, 83, 101, a[5]),
+            (Pitch, 88, 109, a[6]),
+            (Roll, 115, 142, 0.0),
+            (Pitch, 126, 155, a[7]),
+            (Yaw, 127, 159, a[8]),
+        ]
+        .into_iter()
+        .map(|(lane, start, end, to)| Transition {
+            lane,
+            quantity: doc.initial_lanes[lane as usize].as_ref().unwrap().quantity,
+            start: start.into(),
+            end: end.into(),
+            to,
+            shape: Shape::Preset("smoothstep"),
+        })
+        .collect();
+        doc
+    };
+    let truth = [1.65, 0.29, 1.18, 0.92, -1.42, 0.29, 1.33, 0.95, -0.18];
+    let seed = [1.64, 0.30, 1.17, 0.93, -1.41, 0.28, 1.34, 0.96, -0.17];
+    let (_, mut exit, reference) = targets_from(&layout(&truth, 60));
+    // The opposite quaternion represents exactly the same terminal orientation.
+    exit.pose.rotation = exit.pose.rotation.map(|v| -v);
+    let mut competing = truth;
+    competing[3] += 0.005;
+    let competing = replay(&layout(&competing, 60));
+    let pairs: Vec<_> = (5..166)
+        .step_by(4)
+        .map(|t| rail_pair(competing[t], t))
+        .collect();
+    let mut spec = RailFitSpec {
+        pairs: &pairs,
+        heart_to_rail_m: -1.4,
+        radius_ticks: 10,
+        guide: &[],
+        exit: &exit,
+        handoff: None,
+        weights: RailWeights {
+            midpoint: 20.0,
+            axis: 20.0,
+            guide_position: 0.0,
+            guide_orientation: 0.0,
+            exit_position: 0.0,
+            exit_orientation: 0.0,
+            exit_speed: 0.0,
+        },
+        rate_costs: None,
+        rail_limit: RailError {
+            midpoint_m: 0.020,
+            axis: 0.004,
+        },
+        exit_limit: PoseError {
+            position_m: 1e-5,
+            orientation_rad: 1e-5,
+        },
+        exit_speed_limit_mps: 1e-5,
+        iterations: 40,
+    };
+    let errors = |doc: &LaneDocument| {
+        let actual = replay(doc);
+        let end = actual.last().unwrap();
+        let target = reference.last().unwrap();
+        let max = |a: &[f64], b: &[f64]| {
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f64::max)
+        };
+        let opposite = target.rotation.map(|v| -v);
+        [
+            (actual[TICK].speed - reference[TICK].speed).abs(),
+            max(&end.position, &target.position),
+            max(&end.rotation, &target.rotation).min(max(&end.rotation, &opposite)),
+            (end.speed - target.speed).abs(),
+        ]
+    };
+    let sites = [(Roll, 59)];
+    let soft = fit_rails_joint(&seed, |a| layout(a, 59), &sites, &spec).unwrap();
+    let soft_errors = errors(&soft.controls);
+    eprintln!("soft: {soft_errors:?}, {:?}", soft.errors);
+    assert!(matches!(soft.outcome, Outcome::OutsideTolerance));
+    assert!(soft_errors[0] > 1e-6 && soft_errors[1..].iter().all(|&e| e > 1e-5));
+    let soft_rails = soft.errors.unwrap().rails;
+    assert!(soft_rails.midpoint_m < 1e-6 && soft_rails.axis < 1e-6);
+    spec.handoff = Some(Handoff {
+        tick: TICK,
+        speed_mps: reference[TICK].speed,
+        speed_limit_mps: 1e-6,
+    });
+    // One joint iteration and one reserved amplitude iteration: a later
+    // restoration must not hide a soft-only solve at the proposed integer edge.
+    spec.iterations = 2;
+    let joint = fit_rails_joint(&seed, |a| layout(a, 59), &sites, &spec).unwrap();
+    spec.iterations = 40;
+    let fixed = fit_rails(&seed, |a| layout(a, 60), &spec).unwrap();
+    for (name, result) in [("joint", &joint), ("fixed", &fixed)] {
+        let actual = errors(&result.controls);
+        eprintln!(
+            "{name}: {actual:?}, {:?}, {:?}, iterations {}",
+            result.outcome, result.errors, result.iterations
+        );
+        assert!(
+            matches!(result.outcome, Outcome::Recovered),
+            "{:?}",
+            result.errors
+        );
+        assert!(
+            actual[0] < 1e-6 && actual[1..].iter().all(|&e| e <= 1e-5),
+            "{actual:?}"
+        );
+    }
+    let rolls: Vec<_> = joint
+        .controls
+        .transitions
+        .iter()
+        .filter(|s| s.lane == Roll)
+        .collect();
+    assert_eq!((rolls[0].end, rolls[1].start), (60.0, 60.0));
+    assert_eq!(rolls[2].to, 0.0);
+
+    // Exact handoffs do not waive the independently supplied rail limit.
+    spec.rail_limit.midpoint_m = 1e-4;
+    let rail_miss = fit_rails(&[], |_| layout(&truth, 60), &spec).unwrap();
+    assert!(matches!(rail_miss.outcome, Outcome::OutsideTolerance));
+    spec.rail_limit.midpoint_m = 0.020;
+
+    // Make the speed demand incompatible with the controls: only a late
+    // pitch can move, so the earlier speed row has no sensitivity.
+    spec.handoff.as_mut().unwrap().speed_mps += 1.0;
+    let impossible = fit_rails(
+        &[truth[7]],
+        |a| {
+            let mut values = truth;
+            values[7] = a[0];
+            layout(&values, 60)
+        },
+        &spec,
+    )
+    .unwrap();
+    assert!(matches!(impossible.outcome, Outcome::MissedHandoff));
+    assert_eq!(impossible.end_tick, 170);
+    assert!(impossible.errors.unwrap().interior_speed_mps.unwrap() > 0.99);
+    let stalled = fit_rails(
+        &truth,
+        |a| {
+            let mut doc = layout(a, 60);
+            doc.state.constants.friction = 100.0;
+            doc
+        },
+        &spec,
+    )
+    .unwrap();
+    assert!(matches!(stalled.outcome, Outcome::Stalled(_)));
+    assert!(stalled.end_tick < 170 && stalled.errors.is_none());
+}
+
+#[test]
+fn rail_handoff_refits_exit_with_fixed_interior_speed_within_bound() {
+    const TICK: usize = 40;
+    let seed = fixture();
+    let amplitude = seed.transitions[4].to;
+    let controls = |a: &[f64]| {
+        let mut doc = seed.clone();
+        doc.transitions[4].to = a[0]; // Starts at tick 59, after the interior arrival.
+        doc
+    };
+    let (_, exit, reference) = targets_from(&seed);
+    let pairs: Vec<_> = (5..166)
+        .step_by(4)
+        .map(|t| rail_pair(reference[t], t))
+        .collect();
+    let mut spec = RailFitSpec {
+        pairs: &pairs,
+        heart_to_rail_m: -1.4,
+        radius_ticks: 10,
+        guide: &[],
+        exit: &exit,
+        handoff: Some(Handoff {
+            tick: TICK,
+            speed_mps: reference[TICK].speed + 5e-7,
+            speed_limit_mps: 1e-6,
+        }),
+        weights: RailWeights {
+            midpoint: 20.0,
+            axis: 20.0,
+            guide_position: 0.0,
+            guide_orientation: 0.0,
+            exit_position: 0.0,
+            exit_orientation: 0.0,
+            exit_speed: 0.0,
+        },
+        rate_costs: None,
+        rail_limit: RailError {
+            midpoint_m: 1e-5,
+            axis: 1e-5,
+        },
+        exit_limit: PoseError {
+            position_m: 1e-5,
+            orientation_rad: 1e-5,
+        },
+        exit_speed_limit_mps: 1e-5,
+        iterations: 25,
+    };
+    let result = fit_rails(&[amplitude + 0.1], controls, &spec).unwrap();
+    assert!(result.seed_errors.unwrap().exit.position_m > 1e-3);
+    assert!(
+        matches!(result.outcome, Outcome::Recovered),
+        "{:?}",
+        result.errors
+    );
+    let actual = replay(&result.controls);
+    let speed_error = (actual[TICK].speed - spec.handoff.as_ref().unwrap().speed_mps).abs();
+    let exit_error = measure(&actual[170..], &reference[170..]);
+    let exit_speed_error = (actual[170].speed - exit.speed_mps).abs();
+    eprintln!(
+        "fixed interior: {speed_error:.3e} m/s; exit {exit_error:?}, {exit_speed_error:.3e} m/s"
+    );
+    assert!((4.9e-7..5.1e-7).contains(&speed_error));
+    assert!(
+        exit_error.position_m <= 1e-5
+            && exit_error.orientation_rad <= 1e-5
+            && exit_speed_error <= 1e-5
+    );
+
+    spec.handoff.as_mut().unwrap().speed_mps = reference[TICK].speed + 1.5e-6;
+    let missed = fit_rails(&[amplitude + 0.1], controls, &spec).unwrap();
+    assert!(matches!(missed.outcome, Outcome::MissedHandoff));
+    let errors = missed.errors.unwrap();
+    assert!(errors.interior_speed_mps.unwrap() > 1e-6);
+    assert!(errors.exit.position_m <= 1e-5);
+    assert_eq!(missed.end_tick, 170);
+
+    // Component-wise tolerances would accept these offsets, but their norm
+    // exceeds the pose bound. No amplitude is free to correct this exit.
+    let mut offset_exit = Exit {
+        pose: exit.pose,
+        speed_mps: exit.speed_mps,
+    };
+    offset_exit.pose.position[0] += 8e-6;
+    offset_exit.pose.position[1] += 8e-6;
+    spec.exit = &offset_exit;
+    spec.handoff.as_mut().unwrap().speed_mps = reference[TICK].speed;
+    let missed = fit_rails(&[0.0], |_| seed.clone(), &spec).unwrap();
+    assert!(matches!(missed.outcome, Outcome::MissedHandoff));
+    assert!(missed.errors.unwrap().exit.position_m > 1e-5);
+
+    // Likewise, two ~8 µrad rotation components exceed a 10 µrad angle.
+    let [x, y, z, w] = exit.pose.rotation;
+    let a = 4e-6;
+    let b = (1.0_f64 - 2.0 * a * a).sqrt();
+    let rotated_exit = Exit {
+        pose: Pose {
+            position: exit.pose.position,
+            rotation: [
+                b * x + a * (w - z),
+                b * y + a * (w + z),
+                b * z + a * (x - y),
+                b * w - a * (x + y),
+            ],
+        },
+        speed_mps: exit.speed_mps,
+    };
+    spec.exit = &rotated_exit;
+    let missed = fit_rails(&[0.0], |_| seed.clone(), &spec).unwrap();
+    assert!(matches!(missed.outcome, Outcome::MissedHandoff));
+    assert!(missed.errors.unwrap().exit.orientation_rad > 1e-5);
 }
 
 const GROUPS: &[&[usize]] = &[&[0], &[1, 5], &[2], &[4], &[7]];

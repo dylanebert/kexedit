@@ -162,6 +162,8 @@ pub struct Errors {
 pub enum Outcome {
     Recovered,
     OutsideTolerance,
+    /// The march completed, but a required handoff exceeded its replay bounds.
+    MissedHandoff,
     Stalled(Refusal),
     Unsatisfiable(Refusal),
 }
@@ -294,7 +296,7 @@ fn project_seed(
         );
         set_group(&mut baseline, group, 0.0);
     }
-    let values = damped_step(&columns, &residual, 0.0)
+    let values = damped_step(&columns, &residual, &[], &[], 0.0)
         .filter(|v| v.iter().all(|x| x.is_finite()))
         .ok_or("force seed: could not project observed motion onto amplitude groups")?;
     for (group, value) in groups.iter().zip(values) {
@@ -395,6 +397,7 @@ pub struct RailErrors {
     pub rails: RailError,
     pub exit: PoseError,
     pub exit_speed_mps: f64,
+    pub interior_speed_mps: Option<f64>,
 }
 
 /// Inverse objective scales, applied to each residual component without
@@ -420,12 +423,22 @@ pub struct RateCosts {
     pub change_weight: f64,
 }
 
+/// Require native speed at an interior arrival and the spec's terminal state.
+/// The limits judge the remarch; they do not scale the equality equations.
+pub struct Handoff {
+    pub tick: usize,
+    pub speed_mps: f64,
+    pub speed_limit_mps: f64,
+}
+
 pub struct RailFitSpec<'a> {
     pub pairs: &'a [RailPair],
     pub heart_to_rail_m: f64,
     pub radius_ticks: usize,
     pub guide: &'a [Sample],
     pub exit: &'a Exit,
+    /// When present, the exit is an equality rather than a weighted objective term.
+    pub handoff: Option<Handoff>,
     pub weights: RailWeights,
     pub rate_costs: Option<RateCosts>,
     pub rail_limit: RailError,
@@ -438,8 +451,9 @@ pub struct RailFitSpec<'a> {
 /// `controls` maps amplitudes to ordinary validated v5 documents; it must keep
 /// the layout, entry, duration and policies fixed. The caller owns the mapping
 /// (including tied, fixed and clipped controls), guide anchors and weights.
-/// `Recovered` checks only the supplied local rail and exit bounds. It is not
-/// an independent replay or a global survey score.
+/// `Recovered` checks the supplied local rail, exit and any interior speed
+/// bounds. It is not an independent replay or a global survey score.
+/// `MissedHandoff` does not prove infeasibility; the search is local.
 pub fn fit_rails(
     amplitudes: &[f64],
     controls: impl Fn(&[f64]) -> LaneDocument,
@@ -552,6 +566,14 @@ fn validate_rail_fit(
         || !valid_pose(&spec.exit.pose)
         || !spec.exit.speed_mps.is_finite()
         || spec.exit.speed_mps < 0.0
+        || spec.handoff.as_ref().is_some_and(|h| {
+            h.tick == 0
+                || h.tick >= seed.length as usize
+                || !h.speed_mps.is_finite()
+                || h.speed_mps < 0.0
+                || !h.speed_limit_mps.is_finite()
+                || h.speed_limit_mps <= 0.0
+        })
         || amplitudes.iter().any(|v| !v.is_finite())
         || [
             w.midpoint,
@@ -620,6 +642,7 @@ fn search<E: Copy>(
             }
             iterations += 1;
             let mut columns = Vec::with_capacity(values.len());
+            let mut equality_columns = Vec::with_capacity(values.len());
             for (i, &value) in values.iter().enumerate() {
                 let h = if i < amplitude_count {
                     1e-5 * value.abs().max(1.0)
@@ -631,21 +654,36 @@ fn search<E: Copy>(
                 for step in [h, -h] {
                     probe[i] = value + step;
                     if let Ok((_, _, Some(probe))) = evaluate(&probe) {
-                        column = Some(
-                            probe
-                                .residual
-                                .iter()
-                                .zip(&trial.residual)
+                        let secant = |next: &[f64], previous: &[f64]| {
+                            next.iter()
+                                .zip(previous)
                                 .map(|(p, r)| (p - r) / step)
-                                .collect::<Vec<_>>(),
-                        );
+                                .collect()
+                        };
+                        column = Some((
+                            secant(&probe.residual, &trial.residual),
+                            secant(&probe.equality, &trial.equality),
+                        ));
                         break;
                     }
                 }
                 // No usable local linearization in this direction.
-                columns.push(column.unwrap_or_else(|| vec![0.0; trial.residual.len()]));
+                let (objective, equality) = column.unwrap_or_else(|| {
+                    (
+                        vec![0.0; trial.residual.len()],
+                        vec![0.0; trial.equality.len()],
+                    )
+                });
+                columns.push(objective);
+                equality_columns.push(equality);
             }
-            if let Some(delta) = damped_step(&columns, &trial.residual, damping) {
+            if let Some(delta) = damped_step(
+                &columns,
+                &trial.residual,
+                &equality_columns,
+                &trial.equality,
+                damping,
+            ) {
                 let candidate: Vec<_> = values
                     .iter()
                     .zip(delta)
@@ -660,46 +698,69 @@ fn search<E: Copy>(
                     })
                     .collect();
                 let mut best = None;
-                let mut cost = dot(&trial.residual, &trial.residual);
+                // Restore the handoff before trading soft cost, and never
+                // leave a met handoff to improve rail or rate residuals.
+                let score = |verdict: &Outcome, trial: &Trial<E>| {
+                    let missed = matches!(verdict, Outcome::MissedHandoff);
+                    (
+                        missed,
+                        if missed {
+                            dot(&trial.equality, &trial.equality)
+                        } else {
+                            0.0
+                        },
+                        dot(&trial.residual, &trial.residual),
+                    )
+                };
+                let mut cost = score(&outcome, &trial);
                 let joint = amplitude_count < values.len();
                 let mut consider = |candidate: Vec<f64>| {
                     if candidate.iter().any(|v| !v.is_finite()) {
-                        return;
+                        return false;
                     }
                     if let Ok((verdict, tick, Some(next))) = evaluate(&candidate) {
-                        let next_cost = dot(&next.residual, &next.residual);
+                        let next_cost = score(&verdict, &next);
                         let qualifies = matches!(verdict, Outcome::Recovered);
                         if (!recovered || qualifies)
                             && (next_cost < cost || (!joint && !recovered && qualifies))
                         {
                             cost = next_cost;
                             best = Some((candidate, verdict, tick, next));
+                            return true;
                         }
                     }
+                    false
                 };
-                let mut fit_at_ticks = |mut candidate: Vec<f64>, residual: &[f64]| {
-                    if let Some(step) = damped_step(&columns[..amplitude_count], residual, damping)
-                    {
-                        for ((v, &old), d) in candidate.iter_mut().zip(&values).zip(step) {
-                            *v = old + d;
+                let mut fit_at_ticks =
+                    |mut candidate: Vec<f64>, residual: &[f64], equality: &[f64]| {
+                        if let Some(step) = damped_step(
+                            &columns[..amplitude_count],
+                            residual,
+                            &equality_columns[..amplitude_count],
+                            equality,
+                            damping,
+                        ) {
+                            for ((v, &old), d) in candidate.iter_mut().zip(&values).zip(step) {
+                                *v = old + d;
+                            }
+                            consider(candidate);
                         }
-                        consider(candidate);
-                    }
-                };
+                    };
                 if candidate[amplitude_count..] != values[amplitude_count..] {
                     // Condition the amplitude solve on the rounded displacement,
                     // not the fractional timing step from the joint solve.
                     let mut residual = trial.residual.clone();
-                    for ((&next, &old), column) in candidate[amplitude_count..]
-                        .iter()
-                        .zip(&values[amplitude_count..])
-                        .zip(&columns[amplitude_count..])
-                    {
-                        for (r, &j) in residual.iter_mut().zip(column) {
-                            *r += (next - old) * j;
+                    let mut equality = trial.equality.clone();
+                    for i in amplitude_count..values.len() {
+                        let dt = candidate[i] - values[i];
+                        for (r, &j) in residual.iter_mut().zip(&columns[i]) {
+                            *r += dt * j;
+                        }
+                        for (r, &j) in equality.iter_mut().zip(&equality_columns[i]) {
+                            *r += dt * j;
                         }
                     }
-                    fit_at_ticks(candidate, &residual);
+                    fit_at_ticks(candidate, &residual, &equality);
                 } else if joint {
                     // A sub-tick proposal does not rule out a legal descent.
                     // Try only the immediate neighbors, once per iteration.
@@ -708,13 +769,27 @@ fn search<E: Copy>(
                             let mut neighbor = values.clone();
                             neighbor[i] += step;
                             if let Ok((_, _, Some(displaced))) = evaluate(&neighbor) {
-                                fit_at_ticks(neighbor, &displaced.residual);
+                                fit_at_ticks(neighbor, &displaced.residual, &displaced.equality);
                             }
                         }
                     }
-                    fit_at_ticks(candidate, &trial.residual);
-                } else {
+                    fit_at_ticks(candidate, &trial.residual, &trial.equality);
+                } else if trial.equality.is_empty() {
                     consider(candidate);
+                } else if !consider(candidate.clone()) {
+                    // Damping cannot shrink a required equality correction.
+                    // Try shorter steps when the linear model is too local.
+                    for fraction in [0.5, 0.25, 0.125] {
+                        if consider(
+                            values
+                                .iter()
+                                .zip(&candidate)
+                                .map(|(v, c)| v + fraction * (c - v))
+                                .collect(),
+                        ) {
+                            break;
+                        }
+                    }
                 }
                 if let Some((candidate, verdict, tick, next)) = best {
                     values = candidate;
@@ -1009,6 +1084,7 @@ fn intents(document: &LaneDocument) -> Result<Vec<Intent>, String> {
 
 struct Trial<E> {
     residual: Vec<f64>,
+    equality: Vec<f64>,
     errors: E,
 }
 
@@ -1038,7 +1114,9 @@ fn evaluate_march<E>(
         &intents,
         dt,
     )?;
-    if !dot(&trial.residual, &trial.residual).is_finite() {
+    if !dot(&trial.residual, &trial.residual).is_finite()
+        || !dot(&trial.equality, &trial.equality).is_finite()
+    {
         return Err("force fit: residual out of numeric range".into());
     }
     Ok((outcome, tick, Some(trial)))
@@ -1128,19 +1206,47 @@ fn rail_trial(
         );
     }
     let end = *states.last().expect("complete march includes entry");
-    let exit = pose_residual(
-        end,
-        &spec.exit.pose,
-        w.exit_position,
-        w.exit_orientation,
-        &mut residual,
-    );
+    let (p, q, exit) = pose_difference(end, &spec.exit.pose);
     let speed = end.speed - spec.exit.speed_mps;
-    residual.push(speed * w.exit_speed);
-    let outcome = if rails.midpoint_m <= spec.rail_limit.midpoint_m
+    let exit_met = within(exit, spec.exit_limit) && speed.abs() <= spec.exit_speed_limit_mps;
+    let mut equality = Vec::new();
+    let mut handoff_met = exit_met;
+    let interior_speed_mps = if let Some(h) = &spec.handoff {
+        let interior = states
+            .get(h.tick)
+            .ok_or("rail fit: handoff tick outside march")?
+            .speed
+            - h.speed_mps;
+        handoff_met &= interior.abs() <= h.speed_limit_mps;
+        equality.push(interior);
+        equality.extend(p);
+        // Vector part of target⁻¹ · actual, in the target hemisphere.
+        // Three rotation rows, with no redundant quaternion norm row.
+        let [x, y, z, w] = spec.exit.pose.rotation;
+        let [a, b, c, d] = q;
+        let scale = if dot(&end.rotation, &spec.exit.pose.rotation) < 0.0 {
+            -2.0
+        } else {
+            2.0
+        };
+        equality.extend([
+            scale * (w * a - x * d - y * c + z * b),
+            scale * (w * b - y * d - z * a + x * c),
+            scale * (w * c - z * d - x * b + y * a),
+        ]);
+        equality.push(speed);
+        Some(interior.abs())
+    } else {
+        residual.extend(p.map(|v| v * w.exit_position));
+        residual.extend(q.map(|v| v * (2.0 * w.exit_orientation)));
+        residual.push(speed * w.exit_speed);
+        None
+    };
+    let outcome = if spec.handoff.is_some() && !handoff_met {
+        Outcome::MissedHandoff
+    } else if rails.midpoint_m <= spec.rail_limit.midpoint_m
         && rails.axis <= spec.rail_limit.axis
-        && within(exit, spec.exit_limit)
-        && speed.abs() <= spec.exit_speed_limit_mps
+        && exit_met
     {
         Outcome::Recovered
     } else {
@@ -1150,10 +1256,12 @@ fn rail_trial(
         outcome,
         Trial {
             residual,
+            equality,
             errors: RailErrors {
                 rails,
                 exit,
                 exit_speed_mps: speed.abs(),
+                interior_speed_mps,
             },
         },
     ))
@@ -1229,6 +1337,7 @@ fn pose_trial(
         outcome,
         Trial {
             residual,
+            equality: Vec::new(),
             errors: Errors {
                 path,
                 exit: exit_error,
@@ -1249,29 +1358,44 @@ fn pose_residual(
     orientation_weight: f64,
     residual: &mut Vec<f64>,
 ) -> PoseError {
-    let p = std::array::from_fn::<_, 3, _>(|i| state.position[i] - target.position[i]);
+    let (p, q, error) = pose_difference(state, target);
+    residual.extend(p.map(|v| v * position_weight));
+    residual.extend(q.map(|v| v * (2.0 * orientation_weight)));
+    error
+}
+
+fn pose_difference(state: State, target: &Pose) -> ([f64; 3], [f64; 4], PoseError) {
+    let p = std::array::from_fn(|i| state.position[i] - target.position[i]);
     let sign = if dot(&state.rotation, &target.rotation) < 0.0 {
         -1.0
     } else {
         1.0
     };
-    let q = std::array::from_fn::<_, 4, _>(|i| state.rotation[i] - sign * target.rotation[i]);
-    let sum = std::array::from_fn::<_, 4, _>(|i| state.rotation[i] + sign * target.rotation[i]);
-    residual.extend(p.map(|v| v * position_weight));
-    residual.extend(q.map(|v| v * (2.0 * orientation_weight)));
-    PoseError {
-        position_m: norm(p),
-        orientation_rad: 4.0 * norm(q).atan2(norm(sum)),
-    }
+    let q = std::array::from_fn(|i| state.rotation[i] - sign * target.rotation[i]);
+    let sum: [f64; 4] = std::array::from_fn(|i| state.rotation[i] + sign * target.rotation[i]);
+    (
+        p,
+        q,
+        PoseError {
+            position_m: norm(p),
+            orientation_rad: 4.0 * norm(q).atan2(norm(sum)),
+        },
+    )
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(a, b)| a * b).sum()
 }
 
-/// Solve the damped normal equations by Cholesky. The diagonal scale keeps
-/// damping relative to each amplitude's influence on the measured residual.
-fn damped_step(columns: &[Vec<f64>], residual: &[f64], damping: f64) -> Option<Vec<f64>> {
+/// Solve the damped least squares step subject to CΔ = -e. The diagonal
+/// scale keeps damping relative to each control's influence on the objective.
+fn damped_step(
+    columns: &[Vec<f64>],
+    residual: &[f64],
+    equality_columns: &[Vec<f64>],
+    equality: &[f64],
+    damping: f64,
+) -> Option<Vec<f64>> {
     let n = columns.len();
     let mut lower: Vec<Vec<f64>> = Vec::with_capacity(n);
     let mut step = Vec::with_capacity(n);
@@ -1288,6 +1412,42 @@ fn damped_step(columns: &[Vec<f64>], residual: &[f64], damping: f64) -> Option<V
         row.push(pivot.sqrt());
         step.push((-dot(column, residual) - dot(&row[..i], &step)) / row[i]);
         lower.push(row);
+    }
+    // In y = Lᵀ Δ coordinates, the constrained optimum is the closest
+    // point to the unconstrained step y on (C L⁻ᵀ)y = -e. Orthogonalize
+    // the equality rows there rather than factor an indefinite KKT matrix.
+    let mut basis: Vec<Vec<f64>> = Vec::new();
+    for (k, &error) in equality.iter().enumerate() {
+        let mut row = Vec::with_capacity(n);
+        for i in 0..n {
+            row.push((equality_columns[i][k] - dot(&lower[i][..i], &row)) / lower[i][i]);
+        }
+        let original_rhs = -error - dot(&row, &step);
+        let original_norm = dot(&row, &row).sqrt();
+        for axis in &basis {
+            let projection = dot(axis, &row);
+            for (v, a) in row.iter_mut().zip(axis) {
+                *v -= projection * a;
+            }
+        }
+        let length = dot(&row, &row).sqrt();
+        if !length.is_finite() {
+            return None;
+        }
+        if basis.len() == n || length <= 1e-10 * original_norm {
+            // No remaining direction can correct this row independently.
+            // The remarch still checks the entire handoff in physical units,
+            // including pose norms that cannot be tested one row at a time.
+            continue;
+        }
+        if !original_rhs.is_finite() {
+            return None;
+        }
+        for (v, y) in row.iter_mut().zip(&mut step) {
+            *v /= length;
+            *y += original_rhs / length * *v;
+        }
+        basis.push(row);
     }
     for i in (0..n).rev() {
         let tail: f64 = (i + 1..n).map(|j| lower[j][i] * step[j]).sum();
