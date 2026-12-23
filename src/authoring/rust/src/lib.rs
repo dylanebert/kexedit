@@ -45,6 +45,8 @@ mod driven_arc;
 #[cfg(feature = "motion")]
 pub use driven_arc::{DrivenArcError, bake_driven_yaw_smoothstep, resolve_driven_arc};
 #[cfg(feature = "motion")]
+pub mod geometry_to_force;
+#[cfg(feature = "motion")]
 mod legacy_ride;
 #[cfg(feature = "motion")]
 pub use legacy_ride::{LegacyPrescriptions, LegacyRide};
