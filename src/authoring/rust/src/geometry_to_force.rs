@@ -1402,7 +1402,7 @@ fn damped_step(
 ) -> Option<Vec<f64>> {
     damped_step_with_cross(
         columns,
-        residual,
+        |_| residual,
         equality_columns,
         equality,
         damping,
@@ -1410,9 +1410,9 @@ fn damped_step(
     )
 }
 
-fn damped_step_with_cross(
+fn damped_step_with_cross<'a>(
     columns: &[Vec<f64>],
-    residual: &[f64],
+    residual: impl Fn(usize) -> &'a [f64],
     equality_columns: &[Vec<f64>],
     equality: &[f64],
     damping: f64,
@@ -1432,7 +1432,7 @@ fn damped_step_with_cross(
             return None;
         }
         row.push(pivot.sqrt());
-        step.push((-dot(column, residual) - dot(&row[..i], &step)) / row[i]);
+        step.push((-dot(column, residual(i)) - dot(&row[..i], &step)) / row[i]);
         lower.push(row);
     }
     // In y = Lᵀ Δ coordinates, the constrained optimum is the closest

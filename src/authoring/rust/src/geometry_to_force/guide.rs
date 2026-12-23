@@ -388,38 +388,50 @@ pub fn correction(
             }
         }
     }
-    let shared = rows[0].len();
-    let mut rate_ends = [shared; 3];
+    // Each variable shares the rail and guide rows, then pairs only with
+    // its own lane's rate residuals (including that lane's excess rows).
+    let residual = rows.pop().unwrap();
+    let shared = residual.len();
+    let mut residuals = [residual.clone(), residual.clone(), residual];
     if let Some(costs) = &problem.rate_costs {
         for (lane, scale) in costs.scales.into_iter().enumerate() {
+            let mut columns: Vec<_> = rows
+                .iter_mut()
+                .enumerate()
+                .filter(|(j, _)| vars[*j].lane == lane)
+                .collect();
+            columns.push((m, &mut residuals[lane]));
             let rate = |i: usize, j: usize| {
-                if j != m && vars[j].lane != lane {
-                    return 0.0;
-                }
                 let value = |t: usize| if j == m { u[t][lane] } else { jac[t * m + j] } / scale;
                 (value(i + 1) - value(i)) * 100.0
             };
             for i in 0..n - 1 {
                 let actual = rate(i, m);
                 if actual.abs() > 1.0 {
-                    for (j, col) in rows.iter_mut().enumerate() {
+                    for (j, col) in &mut columns {
                         col.push(
-                            (rate(i, j) - if j == m { actual.signum() } else { 0.0 })
+                            (rate(i, *j) - if *j == m { actual.signum() } else { 0.0 })
                                 * costs.excess_weight,
                         );
                     }
                 }
                 if i + 2 < n {
-                    for (j, col) in rows.iter_mut().enumerate() {
-                        col.push((rate(i + 1, j) - rate(i, j)) * costs.change_weight);
+                    for (j, col) in &mut columns {
+                        col.push((rate(i + 1, *j) - rate(i, *j)) * costs.change_weight);
                     }
                 }
             }
-            rate_ends[lane] = rows[0].len();
         }
     }
     for (j, col) in rows.iter_mut().enumerate() {
         col.extend((0..m).map(|k| if k == j { drag } else { 0.0 }));
+    }
+    for residual in &mut residuals {
+        // A lane without variables never enters the step's dot products.
+        if residual.iter().any(|v| !v.is_finite()) {
+            return Err(Failure::Singular);
+        }
+        residual.extend(std::iter::repeat_n(0.0, m));
     }
     let mut equalities = Vec::new();
     if let Some((tick, target)) = problem.launch_speed {
@@ -457,23 +469,22 @@ pub fn correction(
         }
         errors.push(error);
     }
-    // Only a shared lane contributes rate products. Continue the original
-    // accumulation rather than rounding a separate rate subtotal.
     let cross = |i: usize, j: usize| {
-        let sum = dot(&rows[i][..shared], &rows[j][..shared]);
-        let lane = vars[i].lane;
-        if lane != vars[j].lane {
-            return sum;
-        }
-        let start = if lane == 0 {
-            shared
+        if vars[i].lane == vars[j].lane {
+            dot(&rows[i], &rows[j])
         } else {
-            rate_ends[lane - 1]
-        };
-        (start..rate_ends[lane]).fold(sum, |acc, k| acc + rows[i][k] * rows[j][k])
+            dot(&rows[i][..shared], &rows[j][..shared])
+        }
     };
-    let variables = damped_step_with_cross(&rows[..m], &rows[m], &equality, &errors, 0.0, cross)
-        .ok_or(Failure::Singular)?;
+    let variables = damped_step_with_cross(
+        &rows,
+        |i| &residuals[vars[i].lane],
+        &equality,
+        &errors,
+        0.0,
+        cross,
+    )
+    .ok_or(Failure::Singular)?;
     let arrivals = d
         .chunks_exact(stride)
         .map(|block| {
