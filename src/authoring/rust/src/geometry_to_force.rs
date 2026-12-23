@@ -434,8 +434,102 @@ pub fn fit_rails(
     controls: impl Fn(&[f64]) -> LaneDocument,
     spec: &RailFitSpec<'_>,
 ) -> Result<Fit<RailErrors>, String> {
+    validate_rail_fit(&controls(amplitudes), amplitudes, spec)?;
+    optimize(amplitudes.to_vec(), controls, spec.iterations, |doc| {
+        evaluate_march(doc, |states| rail_trial(states, spec))
+    })
+}
+
+/// Jointly fit amplitudes and selected shared boundaries of force or roll-rate
+/// spans. Each `(lane, tick)` identifies a shared end/start in the seed; only
+/// those endpoints move. The amplitude mapping has the same contract as in
+/// [`fit_rails`] and is applied before moving endpoints, so it can use seed
+/// indices or ticks for ties and fixed values.
+///
+/// Timing columns are secants on the tick lattice. Round each joint proposal
+/// to ticks and reject collapsed spans before marching with the ordinary v5
+/// evaluator. Reserve one fifth of the iteration budget (at least one when
+/// nonzero) for an amplitude-only refit at the selected ticks. The verdict
+/// comes from the integer controls, not from the linearized proposal.
+pub fn fit_rails_joint(
+    amplitudes: &[f64],
+    controls: impl Fn(&[f64]) -> LaneDocument,
+    boundaries: &[(Lane, u32)],
+    spec: &RailFitSpec<'_>,
+) -> Result<Fit<RailErrors>, String> {
+    if boundaries.is_empty() {
+        return fit_rails(amplitudes, controls, spec);
+    }
     let seed = controls(amplitudes);
-    validate_layout(&seed, &[])?;
+    validate_rail_fit(&seed, amplitudes, spec)?;
+    let mut sites = Vec::new();
+    for (i, &(lane, tick)) in boundaries.iter().enumerate() {
+        let tick_f = f64::from(tick);
+        if lane == Lane::Speed || boundaries[..i].contains(&(lane, tick)) {
+            return Err("rail timing: expected distinct force or roll-rate boundaries".into());
+        }
+        let left = seed
+            .transitions
+            .iter()
+            .position(|s| s.lane == lane && s.end == tick_f);
+        let right = seed
+            .transitions
+            .iter()
+            .position(|s| s.lane == lane && s.start == tick_f);
+        let (Some(left), Some(right)) = (left, right) else {
+            return Err("rail timing: expected a shared lane boundary".into());
+        };
+        if tick_f <= 0.0 || tick_f >= seed.length || left == right {
+            return Err("rail timing: expected an interior lane boundary".into());
+        }
+        sites.push((left, right));
+    }
+    let n = amplitudes.len();
+    let build = |values: &[f64]| {
+        let mut doc = controls(&values[..n]);
+        for (&(left, right), &tick) in sites.iter().zip(&values[n..]) {
+            doc.transitions[left].end = tick;
+            doc.transitions[right].start = tick;
+        }
+        // Shared edges move as a unit, so crossing a lane neighbor would
+        // collapse or reverse one of these spans.
+        if doc.transitions.iter().any(|s| s.start >= s.end) {
+            return None;
+        }
+        doc.transitions.sort_by(Transition::canonical_cmp);
+        Some(doc)
+    };
+    let mut values = amplitudes.to_vec();
+    values.extend(boundaries.iter().map(|&(_, tick)| f64::from(tick)));
+    let measure = |doc: &LaneDocument| evaluate_march(doc, |states| rail_trial(states, spec));
+    let reserved = (spec.iterations / 5).max(1).min(spec.iterations);
+    let (joint, values) = search(
+        values,
+        build,
+        spec.iterations - reserved,
+        n,
+        false,
+        &measure,
+    )?;
+    let (mut refit, _) = search(
+        values[..n].to_vec(),
+        |a| build(&[a, &values[n..]].concat()),
+        spec.iterations - joint.iterations,
+        n,
+        true,
+        measure,
+    )?;
+    refit.seed_errors = joint.seed_errors;
+    refit.iterations += joint.iterations;
+    Ok(refit)
+}
+
+fn validate_rail_fit(
+    seed: &LaneDocument,
+    amplitudes: &[f64],
+    spec: &RailFitSpec<'_>,
+) -> Result<(), String> {
+    validate_layout(seed, &[])?;
     let w = &spec.weights;
     if spec.pairs.is_empty()
         || !spec.heart_to_rail_m.is_finite()
@@ -471,29 +565,49 @@ pub fn fit_rails(
     {
         return Err("rail fit: expected measurements, finite amplitudes and targets, nonnegative weights and positive finite limits".into());
     }
-    optimize(amplitudes.to_vec(), controls, spec.iterations, |doc| {
-        evaluate_march(doc, |states| rail_trial(states, spec))
-    })
+    Ok(())
 }
 
 fn optimize<E: Copy>(
-    mut values: Vec<f64>,
+    values: Vec<f64>,
     controls: impl Fn(&[f64]) -> LaneDocument,
     budget: usize,
     measure: impl Fn(&LaneDocument) -> Evaluation<E>,
 ) -> Result<Fit<E>, String> {
-    let evaluate = |values: &[f64]| measure(&controls(values));
+    let n = values.len();
+    search(values, |v| Some(controls(v)), budget, n, false, measure).map(|(fit, _)| fit)
+}
+
+fn search<E: Copy>(
+    mut values: Vec<f64>,
+    controls: impl Fn(&[f64]) -> Option<LaneDocument>,
+    budget: usize,
+    amplitude_count: usize,
+    refit: bool,
+    measure: impl Fn(&LaneDocument) -> Evaluation<E>,
+) -> Result<(Fit<E>, Vec<f64>), String> {
+    let evaluate = |values: &[f64]| {
+        measure(&controls(values).ok_or("rail timing: proposal collapses a span")?)
+    };
     let (mut outcome, mut end_tick, seed_trial) = evaluate(&values)?;
     let mut iterations = 0;
     let mut errors = None;
     let seed_errors = if let Some(mut trial) = seed_trial {
         let seed_errors = trial.errors;
         let mut damping = 1e-3;
-        while !matches!(outcome, Outcome::Recovered) && iterations < budget && !values.is_empty() {
+        while iterations < budget && !values.is_empty() {
+            let recovered = matches!(outcome, Outcome::Recovered);
+            if recovered && !(refit && iterations == 0) {
+                break;
+            }
             iterations += 1;
             let mut columns = Vec::with_capacity(values.len());
             for (i, &value) in values.iter().enumerate() {
-                let h = 1e-5 * value.abs().max(1.0);
+                let h = if i < amplitude_count {
+                    1e-5 * value.abs().max(1.0)
+                } else {
+                    1.0
+                };
                 let mut probe = values.clone();
                 let mut column = None;
                 for step in [h, -h] {
@@ -514,12 +628,29 @@ fn optimize<E: Copy>(
                 columns.push(column.unwrap_or_else(|| vec![0.0; trial.residual.len()]));
             }
             if let Some(delta) = damped_step(&columns, &trial.residual, damping) {
-                let candidate: Vec<_> = values.iter().zip(delta).map(|(v, d)| v + d).collect();
+                let candidate: Vec<_> = values
+                    .iter()
+                    .zip(delta)
+                    .enumerate()
+                    .map(|(i, (v, d))| {
+                        let next = v + d;
+                        if i < amplitude_count {
+                            next
+                        } else {
+                            next.round()
+                        }
+                    })
+                    .collect();
                 if candidate.iter().all(|v| v.is_finite())
                     && let Ok((verdict, tick, Some(next))) = evaluate(&candidate)
-                    && (matches!(verdict, Outcome::Recovered)
-                        || dot(&next.residual, &next.residual)
-                            < dot(&trial.residual, &trial.residual))
+                    && match (recovered, matches!(verdict, Outcome::Recovered)) {
+                        (true, false) => false,
+                        (false, true) => true,
+                        _ => {
+                            dot(&next.residual, &next.residual)
+                                < dot(&trial.residual, &trial.residual)
+                        }
+                    }
                 {
                     values = candidate;
                     trial = next;
@@ -539,14 +670,17 @@ fn optimize<E: Copy>(
     } else {
         None
     };
-    Ok(Fit {
-        controls: controls(&values),
-        outcome,
-        end_tick,
-        seed_errors,
-        errors,
-        iterations,
-    })
+    Ok((
+        Fit {
+            controls: controls(&values).expect("accepted controls were marched"),
+            outcome,
+            end_tick,
+            seed_errors,
+            errors,
+            iterations,
+        },
+        values,
+    ))
 }
 
 /// Fit both endpoints of one selected force or roll-rate transition within

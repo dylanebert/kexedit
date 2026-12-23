@@ -5,7 +5,8 @@ use kexedit_authoring::{
     SavedRide, Shape, Transition,
     geometry_to_force::{
         Exit, Limits, Outcome, Pose, PoseError, RailError, RailFitSpec, RailPair, RailWeights,
-        Sample, derive_seed, fit, fit_rails, fit_timing, infer_spans, project_rail_pairs,
+        Sample, derive_seed, fit, fit_rails, fit_rails_joint, fit_timing, infer_spans,
+        project_rail_pairs,
     },
     open_saved_ride, save_lane_document, solve_shaped_ride,
 };
@@ -75,6 +76,28 @@ fn rail_projection_truncates_hints_and_clips_segment_and_fraction() {
     assert!(project_rail_pairs(&[path[0]; 2], 0.0, &pairs, 0).is_none());
 }
 
+fn rail_pair(state: State, tick: usize) -> RailPair {
+    let [x, y, z, w] = state.rotation;
+    let right = [
+        1.0 - 2.0 * (y * y + z * z),
+        2.0 * (x * y + z * w),
+        2.0 * (x * z - y * w),
+    ];
+    let up = [
+        2.0 * (x * y - z * w),
+        1.0 - 2.0 * (x * x + z * z),
+        2.0 * (y * z + x * w),
+    ];
+    let rail = |side: f64| {
+        std::array::from_fn(|i| state.position[i] - 1.4 * up[i] + side * 0.425 * right[i])
+    };
+    RailPair {
+        left: rail(-1.0),
+        right: rail(1.0),
+        tick_hint: (tick + 3) as f64,
+    }
+}
+
 #[test]
 fn rail_fit_follows_changed_measurements_without_qualifying_a_missed_exit() {
     let seed = fixture();
@@ -84,31 +107,13 @@ fn rail_fit_follows_changed_measurements_without_qualifying_a_missed_exit() {
         doc
     };
     let (guide, exit, _) = targets_from(&seed);
-    let pick = |state: State, tick: usize| {
-        let [x, y, z, w] = state.rotation;
-        let right = [
-            1.0 - 2.0 * (y * y + z * z),
-            2.0 * (x * y + z * w),
-            2.0 * (x * z - y * w),
-        ];
-        let up = [
-            2.0 * (x * y - z * w),
-            1.0 - 2.0 * (x * x + z * z),
-            2.0 * (y * z + x * w),
-        ];
-        let rail = |side: f64| {
-            std::array::from_fn(|i| state.position[i] - 1.4 * up[i] + side * 0.425 * right[i])
-        };
-        RailPair {
-            left: rail(-1.0),
-            right: rail(1.0),
-            tick_hint: (tick + 3) as f64,
-        }
-    };
     let amplitude = seed.transitions[4].to;
     for (value, recovered) in [(amplitude, true), (amplitude + 0.5, false)] {
         let expected = replay(&controls(&[value]));
-        let pairs: Vec<_> = (45..160).step_by(8).map(|t| pick(expected[t], t)).collect();
+        let pairs: Vec<_> = (45..160)
+            .step_by(8)
+            .map(|t| rail_pair(expected[t], t))
+            .collect();
         let result = fit_rails(
             &[amplitude],
             controls,
@@ -156,6 +161,99 @@ fn rail_fit_follows_changed_measurements_without_qualifying_a_missed_exit() {
             assert!(matches!(result.outcome, Outcome::OutsideTolerance));
         }
     }
+}
+
+#[test]
+fn rail_joint_recovers_displaced_shared_boundaries_on_saved_remarch() {
+    let mut expected = fixture();
+    expected.transitions[2].end = expected.transitions[4].start;
+    expected.transitions[6].start = expected.transitions[4].end;
+    expected.transitions[3].start = expected.transitions[1].end;
+    expected.transitions[5].start = expected.transitions[3].end;
+    let (_, exit, reference) = targets_from(&expected);
+    let pairs: Vec<_> = (5..166)
+        .step_by(4)
+        .map(|t| rail_pair(reference[t], t))
+        .collect();
+    let spec = RailFitSpec {
+        pairs: &pairs,
+        heart_to_rail_m: -1.4,
+        radius_ticks: 10,
+        guide: &[],
+        exit: &exit,
+        weights: RailWeights {
+            midpoint: 20.0,
+            axis: 20.0,
+            guide_position: 0.0,
+            guide_orientation: 0.0,
+            exit_position: 10.0,
+            exit_orientation: 10.0,
+            exit_speed: 2.0,
+        },
+        rail_limit: RailError {
+            midpoint_m: 0.0001,
+            axis: 0.00002,
+        },
+        exit_limit: LIMITS.exit,
+        exit_speed_limit_mps: LIMITS.exit_speed_mps,
+        iterations: 80,
+    };
+    let controls = |a: &[f64]| {
+        let mut doc = expected.clone();
+        for ((left, right), tick) in [((2, 4), 67.0), ((4, 6), 85.0), ((3, 5), 62.0)] {
+            doc.transitions[left].end = tick;
+            doc.transitions[right].start = tick;
+        }
+        for (group, &value) in GROUPS.iter().zip(a) {
+            for &i in *group {
+                doc.transitions[i].to = value;
+            }
+        }
+        doc
+    };
+    let amplitudes = [1.3, 0.23, 0.97, -1.1, 1.1];
+    let fixed = fit_rails(&amplitudes, controls, &spec).unwrap();
+    assert!(
+        matches!(fixed.outcome, Outcome::OutsideTolerance),
+        "{:?}",
+        fixed.errors
+    );
+    assert!(fixed.errors.unwrap().rails.midpoint_m > 0.001);
+    let sites = [(Lane::Roll, 67), (Lane::Roll, 85), (Lane::Yaw, 62)];
+    let joint = fit_rails_joint(&amplitudes, controls, &sites, &spec).unwrap();
+    assert!(
+        matches!(joint.outcome, Outcome::Recovered),
+        "{:?}",
+        joint.errors
+    );
+    let error = measure(&replay(&joint.controls), &reference);
+    assert!(
+        error.position_m < 0.0001 && error.orientation_rad < 0.00005,
+        "{error:?}"
+    );
+    for lane in [Lane::Pitch, Lane::Yaw, Lane::Roll] {
+        let spans = |doc: &LaneDocument| {
+            doc.transitions
+                .iter()
+                .filter(|s| s.lane == lane)
+                .map(|s| (s.start, s.end, s.to))
+                .collect::<Vec<_>>()
+        };
+        let actual = spans(&joint.controls);
+        let target = spans(&expected);
+        assert_eq!(actual.len(), target.len());
+        for (&(start, end, value), &(s, e, v)) in actual.iter().zip(&target) {
+            assert_eq!((start, end), (s, e), "{lane:?}");
+            if v == 0.0 {
+                assert_eq!(value, 0.0);
+            }
+        }
+        if lane == Lane::Yaw {
+            assert_eq!(actual[0].2, actual[2].2);
+        }
+    }
+    assert!(fit_rails_joint(&amplitudes, controls, &[sites[0], sites[0]], &spec).is_err());
+    assert!(fit_rails_joint(&amplitudes, controls, &[(Lane::Yaw, 101)], &spec).is_err());
 }
 
 const GROUPS: &[&[usize]] = &[&[0], &[1, 5], &[2], &[4], &[7]];
