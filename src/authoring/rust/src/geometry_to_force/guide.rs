@@ -48,6 +48,19 @@ pub struct Weights {
     pub guide_speed: f64,
 }
 
+#[derive(Clone, Copy)]
+pub struct SpeedTarget {
+    pub mps: f64,
+    /// The replay error must be strictly below this limit in m/s.
+    pub limit_mps: f64,
+}
+
+impl SpeedTarget {
+    fn valid(self) -> bool {
+        self.mps.is_finite() && positive_limit(self.limit_mps)
+    }
+}
+
 pub struct Problem<'a> {
     /// Reference arrivals, starting at the immutable native entry state.
     pub guide: &'a [State],
@@ -56,7 +69,11 @@ pub struct Problem<'a> {
     pub rails: &'a [RailPair],
     pub rail_offset: f64,
     pub radius_ticks: usize,
-    pub exit_speed: f64,
+    /// Optional interior arrival tick and required speed.
+    pub launch_speed: Option<(usize, SpeedTarget)>,
+    pub exit_speed: SpeedTarget,
+    /// Terminal position and unit rotation with an inclusive component limit.
+    pub exit_pose: Option<(Pose, f64)>,
     pub weights: Weights,
     pub guide_stride_ticks: usize,
     pub rate_costs: Option<RateCosts>,
@@ -69,7 +86,19 @@ pub enum Failure {
     Replay(Stop),
     Singular,
     CollapsedSpan,
-    ExitSpeed { actual: f64, target: f64 },
+    LaunchSpeed {
+        tick: usize,
+        actual: f64,
+        target: f64,
+    },
+    ExitSpeed {
+        actual: f64,
+        target: f64,
+    },
+    ExitPose {
+        position: f64,
+        orientation: f64,
+    },
 }
 
 pub struct Correction {
@@ -195,8 +224,8 @@ fn rail_frame(q: [f64; 4], offset: f64) -> [[f64; 3]; 2] {
     ]
 }
 
-/// The caller's rail, guide and rate objective, with only the prefix exit
-/// speed as equality. This computes a local model, not a qualified motion.
+/// The caller's rail, guide and rate objective with arrival equalities.
+/// This computes a local model, not a qualified motion.
 pub fn correction(
     problem: &Problem<'_>,
     path: &[State],
@@ -228,7 +257,16 @@ pub fn correction(
         || path.len() != n + 1
         || problem.guide.len() != n + 1
         || components(path[0]) != components(problem.guide[0])
-        || !problem.exit_speed.is_finite()
+        || problem
+            .launch_speed
+            .is_some_and(|(tick, speed)| tick == 0 || tick >= n || !speed.valid())
+        || problem.exit_pose.is_some_and(|(pose, limit)| {
+            !positive_limit(limit)
+                || !pose.position.iter().all(|v| v.is_finite())
+                || (norm(pose.rotation) - 1.0).abs() > 1e-6
+                || !pose.rotation.iter().all(|v| v.is_finite())
+        })
+        || !problem.exit_speed.valid()
         || !drag.is_finite()
         || drag <= 0.0
         || !valid_controls(keys, n, 0.99)
@@ -374,16 +412,44 @@ pub fn correction(
     for (j, col) in rows.iter_mut().enumerate() {
         col.extend((0..m).map(|k| if k == j { drag } else { 0.0 }));
     }
-    let equality: Vec<_> = d[n * stride..n * stride + m]
-        .iter()
-        .map(|s| vec![s[7]])
-        .collect();
-    let error = path[n].speed - problem.exit_speed + d[(n + 1) * stride - 1][7];
-    if equality.iter().all(|v| v[0] == 0.0) && error.abs() >= 1e-6 {
-        return Err(Failure::Singular);
+    let mut equalities = Vec::new();
+    if let Some((tick, target)) = problem.launch_speed {
+        equalities.push((tick, 7, target.mps, target.limit_mps));
+    }
+    if let Some((pose, limit)) = problem.exit_pose {
+        let q = aligned(pose.rotation, path[n].rotation);
+        // The remaining component follows from unit length on this hemisphere.
+        let dependent = (0..4)
+            .max_by(|&a, &b| q[a].abs().total_cmp(&q[b].abs()))
+            .unwrap()
+            + 3;
+        for (k, target) in pose.position.into_iter().chain(q).enumerate() {
+            if k != dependent {
+                equalities.push((n, k, target, limit));
+            }
+        }
+    }
+    equalities.push((n, 7, problem.exit_speed.mps, problem.exit_speed.limit_mps));
+    let mut equality = vec![Vec::new(); m];
+    let mut errors = Vec::new();
+    for (tick, k, target, tolerance) in equalities {
+        let block = &d[tick * stride..(tick + 1) * stride];
+        let error = components(path[tick])[k] - target + block[m][k];
+        let misses = if k == 7 {
+            speed_misses(error, tolerance)
+        } else {
+            pose_misses(error, tolerance)
+        };
+        if misses && block[..m].iter().all(|v| v[k] == 0.0) {
+            return Err(Failure::Singular);
+        }
+        for (col, v) in equality.iter_mut().zip(block) {
+            col.push(v[k]);
+        }
+        errors.push(error);
     }
     let variables =
-        damped_step(&rows[..m], &rows[m], &equality, &[error], 0.0).ok_or(Failure::Singular)?;
+        damped_step(&rows[..m], &rows[m], &equality, &errors, 0.0).ok_or(Failure::Singular)?;
     let arrivals = d
         .chunks_exact(stride)
         .map(|block| {
@@ -404,8 +470,66 @@ pub fn correction(
     })
 }
 
+fn aligned(target: [f64; 4], actual: [f64; 4]) -> [f64; 4] {
+    if dot(&target, &actual) < 0.0 {
+        target.map(|v| -v)
+    } else {
+        target
+    }
+}
+
+fn positive_limit(limit: f64) -> bool {
+    limit.is_finite() && limit > 0.0
+}
+
+fn speed_misses(error: f64, limit: f64) -> bool {
+    error.abs() >= limit
+}
+
+fn pose_misses(error: f64, limit: f64) -> bool {
+    error.abs() > limit
+}
+
+fn check_handoffs(problem: &Problem<'_>, arrivals: &[State]) -> Result<(), Failure> {
+    if let Some((tick, target)) = problem.launch_speed {
+        let actual = arrivals[tick].speed;
+        if speed_misses(actual - target.mps, target.limit_mps) {
+            return Err(Failure::LaunchSpeed {
+                tick,
+                actual,
+                target: target.mps,
+            });
+        }
+    }
+    let end = arrivals.last().unwrap();
+    let target = problem.exit_speed;
+    if speed_misses(end.speed - target.mps, target.limit_mps) {
+        return Err(Failure::ExitSpeed {
+            actual: end.speed,
+            target: target.mps,
+        });
+    }
+    if let Some((pose, limit)) = problem.exit_pose {
+        let max_error = |a: &[f64], b: &[f64]| {
+            a.iter()
+                .zip(b)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0.0, f64::max)
+        };
+        let position = max_error(&end.position, &pose.position);
+        let orientation = max_error(&end.rotation, &aligned(pose.rotation, end.rotation));
+        if pose_misses(position, limit) || pose_misses(orientation, limit) {
+            return Err(Failure::ExitPose {
+                position,
+                orientation,
+            });
+        }
+    }
+    Ok(())
+}
+
 /// First move times and values, then round and refit values. Only the final
-/// uninterrupted native replay determines whether the speed equality was met.
+/// uninterrupted native replay determines whether the handoffs were met.
 pub fn fit(problem: &Problem<'_>, seed: &Controls, vars: &[Variable]) -> Result<Fit, Failure> {
     let mut path = problem.guide.to_vec();
     let mut controls = seed.clone();
@@ -471,13 +595,7 @@ pub fn fit(problem: &Problem<'_>, seed: &Controls, vars: &[Variable]) -> Result<
         }
     }
     let arrivals = replay(problem, &controls)?;
-    let actual = arrivals.last().unwrap().speed;
-    if (actual - problem.exit_speed).abs() >= 1e-6 {
-        return Err(Failure::ExitSpeed {
-            actual,
-            target: problem.exit_speed,
-        });
-    }
+    check_handoffs(problem, &arrivals)?;
     Ok(Fit {
         controls,
         arrivals,

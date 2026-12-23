@@ -1,4 +1,4 @@
-"""Translate Taiga's A-free source data for the native guide-prefix example."""
+"""Translate Taiga's A-free source data for the native guide fit."""
 
 import argparse
 import json
@@ -51,12 +51,12 @@ def mapped_controls(original, history, map_ticks, end):
     return lanes
 
 
-def active_variables(keys):
+def active_variables(keys, end):
     result = []
     for lane, name in enumerate(LANES):
         a = keys[name]
         for i in range(1, len(a)-1):
-            if a[i-1][0] >= EXIT:
+            if a[i-1][0] >= end:
                 break
             if i < len(a)-2:
                 result.append([lane, i, i, 0, 12.0])
@@ -71,6 +71,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for arg in ('archive', 'guide', 'rust_example', 'out'):
         parser.add_argument(arg, type=Path)
+    parser.add_argument('--through', action='store_true', help='fit both free coasts through brake entry')
     a = parser.parse_args()
     a.out.mkdir(mode=0o700)
 
@@ -88,7 +89,7 @@ def main():
     old = distance('old-map.kex', truncate(read(a.archive / 'rides/A-full-prefix-comparison.kex'), 5755))
     guide = read(a.guide)
     end = guide['lanes']['speed'][3]['end']
-    ref = distance('guide-map.kex', truncate(guide, end))
+    ref = distance('guide-map.kex', truncate(read(a.guide), end))
 
     def map_ticks(ticks):
         return np.interp(np.interp(ticks, np.arange(len(old)), old), ref, np.arange(len(ref)))
@@ -96,15 +97,24 @@ def main():
     root = a.archive / 'sparse'
     keys = mapped_controls(read(a.archive / 'rides/02-Drift-Recovered.ride.json'),
                            read(root / 'history/seed.json'), map_ticks, end)
-    variables = active_variables(keys)
+    fit_end = end if a.through else EXIT
+    variables = active_variables(keys, fit_end)
     with np.load(root / 'survey/pairs.npz') as survey:
         fit = survey['fit']
+        assert np.count_nonzero(fit) == 349 and np.count_nonzero(~fit) == 86
         times = map_ticks(survey['ticks'][fit])
-        prefix = times <= EXIT
-        pairs = [[float(t), *p.tolist()] for t, p in zip(times[prefix], survey['pairs'][fit][prefix])]
-    assert len(variables) == 76 and len(pairs) == 114
-    save('guide.kex', truncate(guide, EXIT))
-    save('fit-input.json', dict(keys=keys, variables=variables, fit_pairs=pairs))
+        within = times <= fit_end
+        pairs = [[float(t), *p.tolist()] for t, p in zip(times[within], survey['pairs'][fit][within])]
+    assert len(pairs) == (349 if a.through else 114)
+    data = dict(keys=keys, variables=variables, fit_pairs=pairs)
+    if a.through:
+        assert guide['lanes']['speed'][2]['start'] == EXIT
+        data.update(fit_end=end, launch_tick=EXIT)
+    else:
+        assert len(variables) == 76
+        truncate(guide, EXIT)
+    save('guide.kex', guide)
+    save('fit-input.json', data)
 
 
 if __name__ == '__main__':

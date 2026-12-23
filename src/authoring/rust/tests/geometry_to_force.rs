@@ -13,7 +13,10 @@ use kexedit_authoring::{
 use kexedit_trajectory_kernel::{State, march, publication::Verdict};
 
 mod defect {
-    use kexedit_authoring::geometry_to_force::defect::{Components, linearize};
+    use kexedit_authoring::geometry_to_force::{
+        defect::{Components, linearize},
+        guide::SpeedTarget,
+    };
     use kexedit_trajectory_kernel::{
         State, march,
         motion::{Source, evaluate_prefix},
@@ -167,7 +170,12 @@ mod defect {
             rails: &rails,
             rail_offset: -1.4,
             radius_ticks: 4,
-            exit_speed: target,
+            launch_speed: None,
+            exit_speed: SpeedTarget {
+                mps: target,
+                limit_mps: 1e-6,
+            },
+            exit_pose: None,
             weights: Weights {
                 midpoint: 20.,
                 axis: 20.,
@@ -277,10 +285,84 @@ mod defect {
         let reopened = saved(&result.controls);
         assert!((reopened[n].speed - target).abs() < 1e-6);
         assert_eq!(row(result.arrivals[n]), row(reopened[n]));
+        let full = Problem {
+            launch_speed: Some((
+                55,
+                SpeedTarget {
+                    mps: guide[55].speed,
+                    limit_mps: 1e-6,
+                },
+            )),
+            exit_pose: Some((
+                super::Pose {
+                    position: guide[n].position,
+                    rotation: guide[n].rotation,
+                },
+                1e-5,
+            )),
+            ..problem
+        };
+        assert!((wrong[55].speed - guide[55].speed).abs() > 1e-6);
+        let fitted = guide::fit(&full, &seed, &vars).unwrap();
+        let replay = saved(&fitted.controls);
+        assert!((replay[55].speed - guide[55].speed).abs() < 1e-6);
+        for (actual, target) in row(replay[n]).into_iter().zip(row(guide[n])) {
+            assert!((actual - target).abs() <= 1e-5);
+        }
+        for (changed, expected) in [
+            (
+                Problem {
+                    exit_speed: SpeedTarget {
+                        mps: target + 5e-6,
+                        ..full.exit_speed
+                    },
+                    ..full
+                },
+                "speed",
+            ),
+            (
+                Problem {
+                    exit_pose: full.exit_pose.map(|(mut pose, limit)| {
+                        pose.position[1] += 0.01;
+                        (pose, limit)
+                    }),
+                    ..full
+                },
+                "pose",
+            ),
+        ] {
+            let error = guide::fit(&changed, &seed, &vars).err().unwrap();
+            assert!(
+                matches!(
+                    (&error, expected),
+                    (guide::Failure::ExitSpeed { .. }, "speed")
+                        | (guide::Failure::ExitPose { .. }, "pose")
+                ),
+                "expected terminal {expected} miss, got {error:?}"
+            );
+        }
+        let launch_miss = Problem {
+            launch_speed: Some((
+                55,
+                SpeedTarget {
+                    mps: guide[55].speed + 0.01,
+                    limit_mps: 1e-6,
+                },
+            )),
+            ..full
+        };
+        let limited = vars.map(|v| Variable { scale: 1e-5, ..v });
+        assert!(matches!(
+            guide::fit(&launch_miss, &known, &limited),
+            Err(guide::Failure::LaunchSpeed { tick: 55, .. })
+        ));
         let drive_only = vec![DRIVE; n];
         let impossible = Problem {
             energy: &drive_only,
-            exit_speed: 30.0,
+            exit_speed: SpeedTarget {
+                mps: 30.0,
+                ..problem.exit_speed
+            },
             ..problem
         };
         assert!(
@@ -328,6 +410,98 @@ mod defect {
                     .all(|(a, b)| (a - b).abs() < 0.003)
             );
         }
+    }
+
+    #[test]
+    fn guide_fixed_rows_respect_speed_and_pose_limits() {
+        use kexedit_authoring::geometry_to_force::guide::{
+            self, Key, Parameter, Problem, Variable, Weights,
+        };
+        let entry = State {
+            position: [0.; 3],
+            ..ENTRY
+        };
+        let energy = [DRIVE; 4];
+        let keys = [1., 0., 0.].map(|value| {
+            [0., 2., 4.]
+                .map(|tick| Key {
+                    tick,
+                    value,
+                    skew: 1.,
+                })
+                .to_vec()
+        });
+        let vars = [Variable {
+            lane: 0,
+            first: 1,
+            last: 1,
+            parameter: Parameter::Value,
+            scale: 1.,
+        }];
+        let template = Problem {
+            guide: &[entry],
+            energy: &energy,
+            constants: CONSTANTS,
+            rails: &[],
+            rail_offset: -1.4,
+            radius_ticks: 4,
+            launch_speed: None,
+            exit_speed: SpeedTarget {
+                mps: entry.speed,
+                limit_mps: 1e-6,
+            },
+            exit_pose: None,
+            weights: Weights {
+                midpoint: 0.,
+                axis: 0.,
+                guide_position: 0.,
+                guide_orientation: 0.,
+                guide_speed: 0.,
+            },
+            guide_stride_ticks: 1,
+            rate_costs: None,
+        };
+        let path = guide::replay(&template, &keys).unwrap();
+        let end = path[4];
+        assert_eq!(end.position[0], 0.);
+        let pose = super::Pose {
+            position: end.position,
+            rotation: end.rotation,
+        };
+        let problem = Problem {
+            guide: &path,
+            exit_speed: SpeedTarget {
+                mps: end.speed,
+                ..template.exit_speed
+            },
+            ..template
+        };
+        let speed_miss = Problem {
+            exit_speed: SpeedTarget {
+                mps: end.speed + 5e-6,
+                ..problem.exit_speed
+            },
+            ..problem
+        };
+        let with_pose = Problem {
+            exit_pose: Some((pose, 1e-5)),
+            ..speed_miss
+        };
+        let mut boundary = pose;
+        boundary.position[0] = 1e-5;
+        let at_boundary = Problem {
+            exit_pose: Some((boundary, 1e-5)),
+            ..problem
+        };
+        assert_eq!(
+            (
+                guide::fit(&speed_miss, &keys, &vars).is_ok(),
+                guide::fit(&with_pose, &keys, &vars).is_ok(),
+                guide::fit(&at_boundary, &keys, &vars).is_ok(),
+            ),
+            (false, false, true),
+            "a 5e-6 fixed speed miss must fail with or without pose; an exact 1e-5 fixed pose miss must pass",
+        );
     }
 
     #[test]
