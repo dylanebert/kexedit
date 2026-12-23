@@ -5,7 +5,7 @@ use kexedit_authoring::{
     SavedRide, Shape, Transition,
     geometry_to_force::{
         Exit, Limits, Outcome, Pose, PoseError, RailError, RailFitSpec, RailPair, RailWeights,
-        Sample, derive_seed, fit, fit_rails, fit_rails_joint, fit_timing, infer_spans,
+        RateCosts, Sample, derive_seed, fit, fit_rails, fit_rails_joint, fit_timing, infer_spans,
         project_rail_pairs,
     },
     open_saved_ride, save_lane_document, solve_shaped_ride,
@@ -132,6 +132,7 @@ fn rail_fit_follows_changed_measurements_without_qualifying_a_missed_exit() {
                     exit_orientation: 0.0,
                     exit_speed: 0.0,
                 },
+                rate_costs: None,
                 rail_limit: RailError {
                     midpoint_m: 1e-6,
                     axis: 1e-6,
@@ -190,6 +191,7 @@ fn rail_joint_recovers_displaced_shared_boundaries_on_saved_remarch() {
             exit_orientation: 10.0,
             exit_speed: 2.0,
         },
+        rate_costs: None,
         rail_limit: RailError {
             midpoint_m: 0.0001,
             axis: 0.00002,
@@ -254,6 +256,87 @@ fn rail_joint_recovers_displaced_shared_boundaries_on_saved_remarch() {
     }
     assert!(fit_rails_joint(&amplitudes, controls, &[sites[0], sites[0]], &spec).is_err());
     assert!(fit_rails_joint(&amplitudes, controls, &[(Lane::Yaw, 101)], &spec).is_err());
+}
+
+#[test]
+fn rail_rate_costs_cross_shared_edges_in_fixed_and_joint_fits() {
+    let controls = |a: &[f64]| {
+        let mut doc = free_coast(7.0);
+        // The one-tick linear spans are sampled at their midpoints:
+        // [a/2, a/2, .01, .015, .005, 0, 0].
+        doc.transitions = [a[0], 0.0, 0.02, 0.01, 0.0]
+            .into_iter()
+            .enumerate()
+            .map(|(i, to)| Transition {
+                lane: Lane::Yaw,
+                quantity: "lateralG",
+                start: i as f64,
+                end: (i + 1) as f64,
+                to,
+                shape: Shape::Preset("linear"),
+            })
+            .collect();
+        doc
+    };
+    let amplitude = 0.08;
+    let (_, mut exit, reference) = targets_from(&controls(&[amplitude]));
+    exit.pose.position[0] += 1.0;
+    let mut spec = RailFitSpec {
+        pairs: &[rail_pair(reference[3], 3)],
+        heart_to_rail_m: -1.4,
+        radius_ticks: 10,
+        guide: &[],
+        exit: &exit,
+        weights: RailWeights {
+            midpoint: 1e-6,
+            axis: 0.0,
+            guide_position: 0.0,
+            guide_orientation: 0.0,
+            exit_position: 0.0,
+            exit_orientation: 0.0,
+            exit_speed: 0.0,
+        },
+        rate_costs: Some(RateCosts {
+            scales: [10.0, 2.0, 5.9],
+            excess_weight: 4.0,
+            change_weight: 20.0,
+        }),
+        rail_limit: RailError {
+            midpoint_m: 1.0,
+            axis: 1.0,
+        },
+        exit_limit: PoseError {
+            position_m: 1e-9,
+            orientation_rad: 1e-9,
+        },
+        exit_speed_limit_mps: 1.0,
+        iterations: 25,
+    };
+    // The only variable sample difference is d=.01-a/2, bracketed by
+    // differences 0 and .005. The change cost minimizes d²+(.005-d)²
+    // at d=.0025, inside the ±.02 excess dead zone. The shared edge cannot
+    // move between its one-tick neighbors, so both paths have this minimum.
+    for result in [
+        fit_rails(&[amplitude], controls, &spec),
+        fit_rails_joint(&[amplitude], controls, &[(Lane::Yaw, 1)], &spec),
+    ] {
+        let result = result.unwrap();
+        let value = result.controls.transitions[0].to;
+        assert!(
+            (value - 0.015).abs() < 1e-6,
+            "amplitude {value}, {:?}",
+            result.outcome
+        );
+        assert!(matches!(result.outcome, Outcome::OutsideTolerance));
+    }
+    // With only excess, the optimizer must at least enter the dead zone.
+    spec.rate_costs.as_mut().unwrap().change_weight = 0.0;
+    for (seed, boundary) in [(0.08, 0.06), (-0.08, -0.02)] {
+        let result = fit_rails(&[seed], controls, &spec).unwrap();
+        let value = result.controls.transitions[0].to;
+        // A forward secant can stop up to one probe step inside the hinge.
+        assert!((value - boundary).abs() <= 1.1e-5, "amplitude {value}");
+    }
 }
 
 const GROUPS: &[&[usize]] = &[&[0], &[1, 5], &[2], &[4], &[7]];

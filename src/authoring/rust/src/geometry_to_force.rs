@@ -410,6 +410,16 @@ pub struct RailWeights {
     pub exit_speed: f64,
 }
 
+/// Optional objective costs on authored Normal, Lateral and Roll samples.
+/// Rates are divided by `scales` (positive, in g/s, g/s and rad/s²),
+/// then excess outside ±1 and successive changes are weighted separately.
+/// These costs do not set replay bounds.
+pub struct RateCosts {
+    pub scales: [f64; 3],
+    pub excess_weight: f64,
+    pub change_weight: f64,
+}
+
 pub struct RailFitSpec<'a> {
     pub pairs: &'a [RailPair],
     pub heart_to_rail_m: f64,
@@ -417,6 +427,7 @@ pub struct RailFitSpec<'a> {
     pub guide: &'a [Sample],
     pub exit: &'a Exit,
     pub weights: RailWeights,
+    pub rate_costs: Option<RateCosts>,
     pub rail_limit: RailError,
     pub exit_limit: PoseError,
     pub exit_speed_limit_mps: f64,
@@ -436,7 +447,7 @@ pub fn fit_rails(
 ) -> Result<Fit<RailErrors>, String> {
     validate_rail_fit(&controls(amplitudes), amplitudes, spec)?;
     optimize(amplitudes.to_vec(), controls, spec.iterations, |doc| {
-        evaluate_march(doc, |states| rail_trial(states, spec))
+        evaluate_rails(doc, spec)
     })
 }
 
@@ -501,7 +512,7 @@ pub fn fit_rails_joint(
     };
     let mut values = amplitudes.to_vec();
     values.extend(boundaries.iter().map(|&(_, tick)| f64::from(tick)));
-    let measure = |doc: &LaneDocument| evaluate_march(doc, |states| rail_trial(states, spec));
+    let measure = |doc: &LaneDocument| evaluate_rails(doc, spec);
     let reserved = (spec.iterations / 5).max(1).min(spec.iterations);
     let (joint, values) = search(
         values,
@@ -552,6 +563,12 @@ fn validate_rail_fit(
         ]
         .iter()
         .any(|v| !v.is_finite() || *v < 0.0)
+        || spec.rate_costs.as_ref().is_some_and(|c| {
+            c.scales.iter().any(|v| !v.is_finite() || *v <= 0.0)
+                || [c.excess_weight, c.change_weight]
+                    .iter()
+                    .any(|v| !v.is_finite() || *v < 0.0)
+        })
         || (w.midpoint == 0.0 && w.axis == 0.0)
         || [
             spec.rail_limit.midpoint_m,
@@ -951,7 +968,11 @@ type Evaluation<E> = Result<(Outcome, usize, Option<Trial<E>>), String>;
 
 fn evaluate_march<E>(
     document: &LaneDocument,
-    measure: impl FnOnce(&mut dyn Iterator<Item = State>) -> Result<(Outcome, Trial<E>), String>,
+    measure: impl FnOnce(
+        &mut dyn Iterator<Item = State>,
+        &[Intent],
+        f64,
+    ) -> Result<(Outcome, Trial<E>), String>,
 ) -> Evaluation<E> {
     let intents = intents(document)?;
     let source = source(&document.state, document.length, &intents);
@@ -964,11 +985,59 @@ fn evaluate_march<E>(
         Verdict::Complete => {}
     }
     // Replay resolved controls from entry at full precision, not publication rows.
-    let (outcome, trial) = measure(&mut march(initial, &prefix.trajectory.inputs, dt))?;
+    let (outcome, trial) = measure(
+        &mut march(initial, &prefix.trajectory.inputs, dt),
+        &intents,
+        dt,
+    )?;
     if !dot(&trial.residual, &trial.residual).is_finite() {
         return Err("force fit: residual out of numeric range".into());
     }
     Ok((outcome, tick, Some(trial)))
+}
+
+fn evaluate_rails(document: &LaneDocument, spec: &RailFitSpec<'_>) -> Evaluation<RailErrors> {
+    evaluate_march(document, |states, intents, dt| {
+        let (outcome, mut trial) = rail_trial(states, spec)?;
+        if let Some(costs) = &spec.rate_costs {
+            append_rate_costs(&mut trial.residual, intents, dt, costs)?;
+        }
+        Ok((outcome, trial))
+    })
+}
+
+fn append_rate_costs(
+    residual: &mut Vec<f64>,
+    intents: &[Intent],
+    dt: f64,
+    costs: &RateCosts,
+) -> Result<(), String> {
+    let mut previous: Option<[f64; 3]> = None;
+    let mut previous_rate: Option<[f64; 3]> = None;
+    for intent in intents {
+        let Shape::Forces {
+            normal,
+            lateral,
+            roll,
+        } = intent.shape
+        else {
+            return Err("rail fit: rate costs require force prescriptions throughout".into());
+        };
+        let sample = [normal, lateral, roll];
+        if let Some(before) = previous.replace(sample) {
+            let rate = std::array::from_fn(|i| (sample[i] - before[i]) / dt / costs.scales[i]);
+            if costs.excess_weight != 0.0 {
+                // Keep zero rows so secants align even when a rate crosses ±1.
+                residual.extend(rate.map(|r| (r - r.clamp(-1.0, 1.0)) * costs.excess_weight));
+            }
+            if let Some(before) = previous_rate.replace(rate) {
+                if costs.change_weight != 0.0 {
+                    residual.extend((0..3).map(|i| (rate[i] - before[i]) * costs.change_weight));
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 fn rail_trial(
@@ -1052,7 +1121,9 @@ fn evaluate(
     exit: &Exit,
     limits: &Limits,
 ) -> Evaluation<Errors> {
-    evaluate_march(document, |states| pose_trial(states, samples, exit, limits))
+    evaluate_march(document, |states, _, _| {
+        pose_trial(states, samples, exit, limits)
+    })
 }
 
 fn pose_trial(
