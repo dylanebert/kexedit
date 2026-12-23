@@ -1,6 +1,6 @@
-import type { Lane } from "../authoring/prescriptions";
+import type { Lane, PrescriptionLanes } from "../authoring/prescriptions";
 import { type MotionObservation, type ReadObservation } from "../trajectory/motion-types";
-import { emptyRange, fixedRange, include, laneRows, tracePath, type DisplayRanges } from "./lanes";
+import { displayRanges, laneRows, projectSpans, tracePath, type DisplayRanges } from "./lanes";
 
 type Quantity = keyof DisplayRanges;
 type Selector = Readonly<{ quantity: Quantity; value: (sample: MotionObservation) => number | null }>;
@@ -29,17 +29,17 @@ export function observationSeries(read: ReadObservation, selectors = defaultLane
 export type ObservationTrace = { quantity: Quantity; path: string };
 
 /** Project integer-tick samples on the lane scales. Never bridge missing coverage. */
-export function projectObservations(series: ObservationSeries, endTick: number, ranges: DisplayRanges): ObservationTrace[] {
-    return laneRows.map(([lane]) => {
+export function projectTimeline(lanes: PrescriptionLanes, fixed: DisplayRanges, series: ObservationSeries, endTick: number) {
+    const samples = laneRows.map(([lane]) => {
         const { quantity, valueAt } = series[lane];
-        const fixed = fixedRange(ranges, quantity);
-        const bounds = fixed ?? emptyRange();
         const values = Array.from({ length: endTick + 1 }, (_, tick) => {
             const value = valueAt(tick);
-            if (value === null || !Number.isFinite(value)) return null;
-            if (!fixed) include(bounds, value);
-            return value;
+            return Number.isFinite(value) ? value : null;
         });
-        return { quantity, path: tracePath(values, bounds) };
+        return { quantity, values };
     });
+    const ranges = displayRanges(lanes, fixed, samples);
+    const traces = samples.map(({ quantity, values }) => ({ quantity, path: tracePath(values, ranges[quantity]!) }));
+    const speed = samples.find(sample => sample.quantity === "speedMps");
+    return { lanes: projectSpans(lanes, ranges, speed?.values), traces };
 }

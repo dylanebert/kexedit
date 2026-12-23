@@ -3,7 +3,7 @@ import { LaneDisplay, readRide, RideHeader, Transport, type RideEntity } from ".
 import { scrub } from "./trajectory/transport";
 import { MotionPlugin, TransportSystem } from "./playback";
 import { projectLanes, type LaneSpan } from "./timeline/lanes";
-import { observationSeries, projectObservations, type ObservationTrace } from "./timeline/observations";
+import { observationSeries, projectTimeline, type ObservationTrace } from "./timeline/observations";
 import { RiderView } from "./rider-view";
 
 type Observations = { traces: ObservationTrace[]; error?: undefined } | { traces?: undefined; error: string };
@@ -45,8 +45,9 @@ export function createTransport() {
             try {
                 const series = observationSeries(ride.observe(offset));
                 const { endTick } = ride.header;
-                observations = { traces: projectObservations(series, endTick, ranges) };
-                lanes = projectLanes(ride.lanes, ranges, tick => tick <= endTick ? series.speed.valueAt(tick) : null);
+                const timeline = projectTimeline(ride.lanes, ranges, series, endTick);
+                observations = { traces: timeline.traces };
+                lanes = timeline.lanes;
             } catch (error) {
                 observations = { error: error instanceof Error ? error.message : String(error) };
             }

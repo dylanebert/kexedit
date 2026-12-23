@@ -181,7 +181,7 @@ function focused(read: ReturnType<typeof createSavedRideReader>) {
     const preview = projectLanes(seams.lanes);
     expect(preview[3].map(span => [span.start, span.end, span.kind])).toEqual([[0, 3, "sampled"], [3, 6, "sampled"], [6, 9, "free"]]);
     expect(preview[3][1]).toMatchObject({ accelerationLimit: [2, 3, 4] });
-    expect(preview[0][1]).toMatchObject({ curve: [{ tick: 2.5, y: 1 }, { tick: 3.5, y: 0 }] });
+    expect(preview[0][1]).toMatchObject({ curve: [{ tick: 2.5, y: 0.5 }, { tick: 3.5, y: 0 }] });
 
     const handoff = read(pick(legacy, "v4-handoffs").text);
     expect(handoff.lanes.pitch).toEqual([

@@ -4,7 +4,7 @@ import straight from "../authoring/straight.ride.json";
 import { loadHeadlessRideReader } from "../authoring/view-module-headless";
 import { bendDocument } from "../trajectory/observation.fixture";
 import { accelerationTitle, curvePreview, projectLanes } from "./lanes";
-import { defaultLaneSelectors, observationSeries } from "./observations";
+import { defaultLaneSelectors, observationSeries, projectTimeline } from "./observations";
 
 const read = await loadHeadlessRideReader();
 function project(document: object) {
@@ -55,8 +55,8 @@ test("lane curves use evaluator tick centers and share a range across adjacent s
     });
     expect(yaw).toEqual([{ kind: "hold", quantity: "lateralG", start: 0, end: 12, y: 0.5 }]);
     expect(roll).toEqual([
-        { kind: "transition", quantity: "rollRadPerSecond", start: 0, end: 1, curve: [{ tick: 0.5, y: 0.5 }] },
-        { kind: "hold", quantity: "rollRadPerSecond", start: 1, end: 12, y: 0.5 },
+        { kind: "transition", quantity: "rollRadPerSecond", start: 0, end: 1, curve: [{ tick: 0.5, y: 0 }] },
+        { kind: "hold", quantity: "rollRadPerSecond", start: 1, end: 12, y: 0 },
     ]);
     expect(speed).toEqual([{ kind: "free", quantity: "free", start: 0, end: 12 }]);
 });
@@ -66,12 +66,15 @@ test("free velocity follows solved ticks on the prescribed speed scale without b
         { start: 0, end: 2, quantity: "speedMps", value: 20, accelerationLimit: 5 },
         { start: 2, end: 8, quantity: "free" },
     ] } as const;
-    const speedAt = (tick: number) => [100, 100, 10, 15, null, 12.5, 17.5][tick] ?? null;
-    const [hold, free] = projectLanes(lanes, {}, speedAt)[3];
+    const series = observationSeries(tick => {
+        const speedMps = [20, 20, 10, 15, null, 12.5, 17.5][tick];
+        return speedMps == null ? null : { normal: 1, lateral: 0, longitudinal: 0, rollRadPerSecond: 0, speedMps };
+    });
+    const [hold, free] = projectTimeline(lanes, {}, series, 6).lanes[3];
     expect(hold).toMatchObject({ y: 0 });
-    expect(free).toMatchObject({ path: "M2,1L3,0.5M5,0.75L6,0.25" });
-    expect(projectLanes(lanes, { speedMps: { min: 0, max: 20 } }, speedAt)[3][1])
-        .toMatchObject({ path: "M2,0.5L3,0.25M5,0.375L6,0.125" });
+    expect(free).toMatchObject({ path: "M2,0.5L3,0.25M5,0.375L6,0.125" });
+    expect(projectTimeline(lanes, { speedMps: { min: 10, max: 20 } }, series, 6).lanes[3][1])
+        .toMatchObject({ path: "M2,1L3,0.5M5,0.75L6,0.25" });
     expect(projectLanes(lanes)[3][1]).not.toHaveProperty("path");
 });
 
@@ -91,12 +94,12 @@ test("legacy keys retain half-open hold and interpolation boundaries", () => {
     ]);
     const ramp = roll[2];
     if (!("curve" in ramp)) throw new Error("expected a legacy roll curve");
-    expect(ramp.curve[0]).toEqual({ tick: 20.5, y: 0.5 }); // Legacy samples at the input tick, not the center.
+    expect(ramp.curve[0]).toEqual({ tick: 20.5, y: 0.25 }); // Legacy samples at the input tick, not the center.
 });
 
 test("only driven energy draws a ride-wide target speed hold", () => {
     expect(project({ ...firstDrop, energy: { kind: "driven", target: 10, accel: 1 } })[3]).toEqual([
-        { kind: "hold", quantity: "speedMps", start: 0, end: 650, y: 0.5,
+        { kind: "hold", quantity: "speedMps", start: 0, end: 650, y: 0,
             accelerationLimit: 1 },
     ]);
 });
