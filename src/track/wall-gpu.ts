@@ -100,10 +100,11 @@ export function prepareBlitzWall(frames: readonly TrackFrame[], profile: TrackPr
         const q = ring * quantStride;
         pointError2.fill(0); radius2.fill(0);
         for (let a = 0; a < 3; a++) {
+            const rAxis = right[a], uAxis = up[a], pos = position[a];
             let min = Infinity, max = -Infinity;
             for (let i = 0; i < points.length; i++) {
                 const x = xy[i*2], y = xy[i*2+1];
-                const local = x*right[a] + y*up[a];
+                const local = x*rAxis + y*uAxis;
                 min = Math.min(min, local); max = Math.max(max, local);
             }
             const low = f(origin[a] + min), padding = Math.abs(low - (origin[a] + min));
@@ -111,7 +112,8 @@ export function prepareBlitzWall(frames: readonly TrackFrame[], profile: TrackPr
             const extent = max - min + padding;
             // A positive divisor must survive shader implementations that flush subnormals.
             quant[q+vecStride+a] = extent === 0 ? 0 : Math.max(extent, minNormal);
-            const scale = quant[q+vecStride+a], rx = f(right[a]), uy = f(up[a]), shift = f(origin[a]-low);
+            const scale = quant[q+vecStride+a], rx = f(rAxis), uy = f(uAxis), shift = f(origin[a]-low);
+            let lower = lo[a], upper = hi[a];
             for (let i = 0; i < points.length; i++) {
                 const x = xy[i*2], y = xy[i*2+1];
                 const u = rx*x, v = uy*y, relative = shift + u + v;
@@ -122,11 +124,12 @@ export function prepareBlitzWall(frames: readonly TrackFrame[], profile: TrackPr
                 const p1 = f(low + (scale*(last/65535 + rounding) + flush));
                 const center = (p0+p1)/2;
                 row[i*4+a] = center;
-                const [px, py] = points[i], ideal = position[a] + px*right[a] + py*up[a];
+                const [px, py] = points[i], ideal = pos + px*rAxis + py*uAxis;
                 pointError2[i] += Math.max(Math.abs(p0-ideal), Math.abs(p1-ideal)) ** 2;
                 radius2[i] += ((p1-p0)/2) ** 2;
-                lo[a] = Math.min(lo[a], p0); hi[a] = Math.max(hi[a], p1);
+                lower = Math.min(lower, p0); upper = Math.max(upper, p1);
             }
+            lo[a] = lower; hi[a] = upper;
         }
         for (let i = 0; i < points.length; i++) {
             if (!(pointError2[i] <= BLITZ_WALL_ERROR ** 2))
