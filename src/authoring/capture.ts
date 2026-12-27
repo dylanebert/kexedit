@@ -5,6 +5,7 @@ import { link, lstat, mkdtemp, rename, rm, stat, writeFile } from "node:fs/promi
 import { dirname, join } from "node:path";
 import { PNG } from "pngjs";
 import { EditorScene, editorWorld, openSceneRide } from "../world";
+import { settleBlitz } from "../track/view";
 import { loadHeadlessRideReader } from "./view-module-headless";
 
 /** Draw the editor's initial view and publish only a complete PNG. */
@@ -58,6 +59,8 @@ export async function renderRide(text: string) {
         await world.frameFence;
         openSceneRide(world, read, text);
         world.step(1 / 60);
+        const constructionError = await settleBlitz(world);
+        if (constructionError) throw new Error(constructionError);
         const { rgba } = await captureTexture(world, eid);
         await world.frameFence;
         const { translation, rotation } = world.storage(Transform);

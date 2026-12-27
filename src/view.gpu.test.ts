@@ -11,6 +11,7 @@ import { RIDE_INTENTS, SEGMENTS } from "./trajectory/ride.fixture";
 import straight from "./authoring/straight.ride.json";
 import { withHeldKey } from "./testing/legacy-ride";
 import { PathGeometry } from "./path/view";
+import { settleBlitz } from "./track/view";
 import { CAR_EDGE_WIDTH } from "./presentation";
 import { createTransport } from "./transport";
 
@@ -52,6 +53,7 @@ afterAll(() => app?.dispose());
 
 async function frame() {
     app.world.step(0);
+    await settleBlitz(app.world);
     const capture = await captureTexture(app.world, app.world.resource(EditorScene).camera);
     await app.world.frameFence;
     return capture.rgba;

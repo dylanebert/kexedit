@@ -8,7 +8,7 @@ import { expect, test } from "bun:test";
 import { EditorScene, editorWorld, projectRideFrame } from "../world";
 import { createTransport } from "../transport";
 import { motionFixture, level, straight } from "./fixture";
-import { BlitzEmitSystem, BlitzView } from "./view";
+import { BlitzEmitSystem, BlitzView, settleBlitz } from "./view";
 import { resolveBlitz } from "./blitz";
 import type { Vec3 } from "../path/path";
 
@@ -56,7 +56,7 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
     const publish = (trajectory = ride) => projectRideFrame(world, {
         trajectory, length: 200, lanes: { pitch: [], yaw: [], roll: [], speed: [] },
     });
-    const draw = async () => { world.step(0); await world.frameFence; };
+    const draw = async () => { world.step(0); await settleBlitz(world); await world.frameFence; };
     const handles = () => [...world.query([MeshInstance])].map(eid => world.storage(MeshInstance).mesh.get(eid) as MeshHandle);
     let last: Mesh | undefined;
     device.pushErrorScope("validation");
@@ -70,15 +70,12 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
         world.addSystem(abort);
         try { expect(() => world.step(0)).toThrow("abort Blitz draw"); }
         finally { world.removeSystem(abort); }
-        expect(view.emitters).toHaveLength(2);
-        const pending = [...meshes].find(m => m.name === "Blitz rail walls")!;
-        for (const stream of [pending.vertices, pending.position!, pending.indices]) {
-            expect(new Uint32Array(await readBuffer(device, stream.buffer)).every(word => word === 0)).toBe(true);
-        }
+        expect(view.pending).toBeDefined();
+        expect(view.pending?.task).toBeUndefined();
+        expect([...meshes].some(m => m.name.startsWith("Blitz"))).toBe(false);
         await draw();
         expect(view.state.diagnostic).toBeUndefined();
-        expect([...meshes].find(m => m.name === pending.name)).toBe(pending);
-        expect(view.emitters).toHaveLength(0);
+        expect(view.pending).toBeUndefined();
         expect(view.parts.size).toBe(7);
         expect(view.paints.size).toBe(3);
         expect(new Set([...view.paints.values()].map(p => p.material)).size).toBe(3);
@@ -186,7 +183,9 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
             return create.call(this, descriptor);
         };
         try {
-            publish(); await draw();
+            publish(); world.step(0);
+            await view.pending?.task;
+            world.step(0);
             expect(handles()).toEqual([]);
             expect([...meshes].some(m => m.name.startsWith("Blitz") && m.name.endsWith("walls"))).toBe(false);
             expect(view.state.diagnostic).toContain("mapped allocation probe");
@@ -217,6 +216,7 @@ test("Dawn: 7.5 km GPU wall streams fit capacity and retain packed precision", a
         projectRideFrame(world, { trajectory: ride, length: count, lanes: { pitch: [], yaw: [], roll: [], speed: [] } });
         const start = performance.now();
         world.step(0);
+        await settleBlitz(world);
         await world.frameFence;
         const elapsed = performance.now() - start;
         expect(world.resource(BlitzView).state.diagnostic).toBeUndefined();

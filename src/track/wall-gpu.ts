@@ -174,13 +174,13 @@ export function allocateBlitzWall(world: World, name: string, input: ReturnType<
         const binding = root.unwrap(group);
         return {
             mesh: { name, vertices, position, indices, quant, indexBase: 0, indexCount: i.elementCount, bounds }, dispose,
-            emit(world: World) {
-                const pass = world.frameEncoder()!.beginComputePass({ label: name });
+            releaseInputs,
+            emit(encoder: GPUCommandEncoder) {
+                const pass = encoder.beginComputePass({ label: name });
                 pass.setPipeline(pipeline);
                 pass.setBindGroup(0, binding);
                 pass.dispatchWorkgroups(groups);
                 pass.end();
-                world.onFrameSubmit(releaseInputs);
             },
         };
     } catch (error) { dispose(); throw error; }

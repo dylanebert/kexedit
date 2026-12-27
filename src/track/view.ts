@@ -19,7 +19,7 @@ type State = { seen?: Revision; release?: Release; diagnostic?: string; retry?: 
 /** A changed revision invalidates the previous draw, even when the replacement fails.
  * A transient submission failure gets one retry; deterministic refusals wait for a new input. */
 export function syncBlitz(state: State, current: () => Revision,
-    prepare: (frame: RideFrame) => () => Release) {
+    prepare: (frame: RideFrame, canRetry: boolean) => () => Release) {
     const next = current(), unchanged = same(state.seen, next);
     if (unchanged && !state.retry) return;
     state.release?.();
@@ -30,7 +30,7 @@ export function syncBlitz(state: State, current: () => Revision,
     if (!next.frame) return;
     let commit: () => Release;
     try {
-        commit = prepare(next.frame);
+        commit = prepare(next.frame, !unchanged);
     } catch (error) {
         state.diagnostic = String(error);
         return;
@@ -53,9 +53,15 @@ export function syncBlitz(state: State, current: () => Revision,
 }
 
 type RegisteredMesh = { handle: MeshHandle; release: Release };
+type Staged = { mesh: Mesh; dispose: Release };
+type Pending = {
+    assembly: BlitzAssembly; canRetry: boolean;
+    run: () => void; task?: Promise<void>; ready?: { walls: Staged[]; parts: Map<TrackPart, Staged> };
+    error?: string; cancelled: boolean; discard?: Release;
+};
 export const BlitzView = { create(world: World) {
     const view = {
-        ride: -1, emitters: [] as ((world: World) => void)[], state: {} as State,
+        ride: -1, pending: undefined as Pending | undefined, state: {} as State,
         parts: new Map<TrackPart, RegisteredMesh>(),
         paints: new Map<BlitzOwner, MaterialHandle>(),
     };
@@ -86,11 +92,9 @@ function register(world: World, { mesh, dispose }: { mesh: Mesh; dispose: Releas
     }
 }
 
-function submit(world: World, view: View, assembly: BlitzAssembly,
-    walls: ReturnType<typeof prepareBlitzWall>[], parts: Map<TrackPart, ReturnType<typeof packBlitzPart>>) {
-    const entities: EntityRef[] = [], sweeps: RegisteredMesh[] = [];
+function publish(world: World, view: View, assembly: BlitzAssembly, { walls, parts }: NonNullable<Pending["ready"]>) {
+    const entities: EntityRef[] = [], sweeps: RegisteredMesh[] = [], rigid = new Map<TrackPart, RegisteredMesh>();
     const release = () => {
-        view.emitters.length = 0;
         if (!world.disposed) for (const ref of entities) {
             const eid = world.resolve(ref);
             if (eid) world.destroy(eid);
@@ -112,20 +116,79 @@ function submit(world: World, view: View, assembly: BlitzAssembly,
                 baseColor: [linear(r), linear(g), linear(b), a], perceptualRoughness: 0.5,
             })));
         }
-        for (const [part, packed] of parts) view.parts.set(part, register(world, uploadBlitzMesh(world, "Blitz rigid part", packed)));
+        for (const [part, staged] of parts) rigid.set(part, register(world, staged));
         assembly.walls.forEach(({ owner }, i) => {
-            const wall = allocateBlitzWall(world, `Blitz ${owner} walls`, walls[i]);
-            const mesh = register(world, wall);
-            view.emitters.push(wall.emit);
+            const mesh = register(world, walls[i]);
             sweeps.push(mesh);
             place(owner, mesh.handle);
         });
-        for (const { owner, mesh, frame } of assembly.parts) place(owner, view.parts.get(mesh)!.handle, frame);
+        for (const { owner, mesh, frame } of assembly.parts) place(owner, (rigid.get(mesh) ?? view.parts.get(mesh))!.handle, frame);
+        for (const [part, registered] of rigid) view.parts.set(part, registered);
         return release;
     } catch (error) {
         release();
+        for (const part of rigid.values()) part.release();
+        disposeStaged({ walls, parts });
         throw error;
     }
+}
+
+function disposeStaged({ walls, parts }: NonNullable<Pending["ready"]>) {
+    for (const mesh of walls) mesh.dispose();
+    for (const mesh of parts.values()) mesh.dispose();
+}
+
+/** Scope only Blitz allocations, encoding and submission. The host draw uses a separate
+ * encoder and finishes outside these scopes. Never expose an unacknowledged mesh to it. */
+function stage(world: World, view: View, assembly: BlitzAssembly, canRetry: boolean,
+    walls: ReturnType<typeof prepareBlitzWall>[], parts: Map<TrackPart, ReturnType<typeof packBlitzPart>>) {
+    const pending: Pending = {
+        assembly, canRetry, cancelled: false,
+        run() {
+            const { device } = world.gpu;
+            const staged = { walls: [] as ReturnType<typeof allocateBlitzWall>[], parts: new Map<TrackPart, Staged>() };
+            pending.discard = () => { disposeStaged(staged); pending.discard = undefined; };
+            device.pushErrorScope("internal");
+            device.pushErrorScope("out-of-memory");
+            device.pushErrorScope("validation");
+            let syncError: string | undefined;
+            try {
+                for (const [part, packed] of parts) staged.parts.set(part, uploadBlitzMesh(world, "Blitz rigid part", packed));
+                const encoder = device.createCommandEncoder({ label: "Blitz wall publication" });
+                assembly.walls.forEach(({ owner }, i) => {
+                    const wall = allocateBlitzWall(world, `Blitz ${owner} walls`, walls[i]);
+                    staged.walls.push(wall);
+                    wall.emit(encoder);
+                });
+                device.queue.submit([encoder.finish()]);
+            } catch (error) { syncError = String(error); }
+            // Pop synchronously, before any other system can issue GPU calls.
+            const scopes = [device.popErrorScope(), device.popErrorScope(), device.popErrorScope()];
+            pending.task = (async () => {
+                let failure = syncError;
+                try {
+                    const errors = await Promise.all(scopes);
+                    const gpuError = errors.find(error => error !== null);
+                    if (gpuError) failure ??= gpuError.message || gpuError.constructor.name || "WebGPU rejected construction";
+                }
+                catch (error) { failure ??= String(error); }
+                walls.length = 0; parts.clear();
+                if (pending.cancelled || failure) pending.discard?.();
+                else {
+                    for (const wall of staged.walls) wall.releaseInputs();
+                    pending.ready = staged;
+                }
+                pending.error = failure;
+            })();
+        },
+    };
+    view.pending = pending;
+    return () => {
+        pending.cancelled = true;
+        pending.discard?.();
+        pending.ready = undefined;
+        if (view.pending === pending) view.pending = undefined;
+    };
 }
 
 export const BlitzSyncSystem: System = {
@@ -134,27 +197,50 @@ export const BlitzSyncSystem: System = {
     update(world) {
         const view = world.resource(BlitzView);
         if (!world.gpu.device) return;
-        syncBlitz(view.state, () => revision(world, view.ride), ({ trajectory }) => {
+        syncBlitz(view.state, () => revision(world, view.ride), ({ trajectory }, canRetry) => {
             const assembly = resolveBlitz(trajectory);
             checkBlitzCapacity(assembly, world.gpu.device.limits);
             const walls = assembly.walls.map(({ profile }) => prepareBlitzWall(assembly.frames, profile));
             const parts = new Map<TrackPart, ReturnType<typeof packBlitzPart>>();
             for (const { mesh } of assembly.parts) if (!view.parts.has(mesh) && !parts.has(mesh))
                 parts.set(mesh, packBlitzPart(mesh));
-            return () => submit(world, view, assembly, walls, parts);
+            return () => stage(world, view, assembly, canRetry, walls, parts);
         });
+        const pending = view.pending;
+        if (!pending || (!pending.ready && !pending.error)) return;
+        view.pending = undefined;
+        view.state.release = undefined;
+        if (pending.ready) {
+            const ready = pending.ready;
+            pending.ready = pending.discard = undefined;
+            try {
+                view.state.release = publish(world, view, pending.assembly, ready);
+                return;
+            } catch (error) { view.state.diagnostic = `Blitz publication: ${String(error)}`; }
+        } else view.state.diagnostic = `Blitz GPU: ${pending.error}`;
+        view.state.retry = pending.canRetry;
     },
 };
 
 export const BlitzEmitSystem: System = {
     name: "KexEditBlitzEmit", group: "draw", before: [MeshPreprocessSystem],
     update(world) {
-        const { emitters } = world.resource(BlitzView);
-        if (!emitters.length) return;
-        for (const emit of emitters) emit(world);
-        world.onFrameSubmit(() => { emitters.length = 0; });
+        const pending = world.resource(BlitzView).pending;
+        if (!pending || pending.task) return;
+        world.onFrameSubmit(() => { if (!pending.cancelled) pending.run(); });
     },
 };
+
+/** Headless capture has no next animation frame to publish acknowledgements or retries. */
+export async function settleBlitz(world: World) {
+    const view = world.resource(BlitzView);
+    while (view.pending || view.state.retry) {
+        await view.pending?.task;
+        if (world.disposed) return;
+        world.step(0);
+    }
+    return view.state.diagnostic;
+}
 
 export const BlitzPlugin: Plugin = {
     name: "KexEditBlitz", dependencies: [RidePlugin, StandardRenderingPlugin], systems: [BlitzSyncSystem, BlitzEmitSystem],
