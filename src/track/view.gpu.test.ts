@@ -2,7 +2,7 @@ import { Meshes, MeshInstance, MeshMaterial, Transform } from "@dylanebert/shall
 import { Orbit } from "@dylanebert/shallot/extras";
 import type { Mesh, MeshHandle } from "@dylanebert/shallot/mesh";
 import { Draws, MeshPreprocessSystem } from "@dylanebert/shallot/standard/rendering";
-import { attachTexture, captureTexture } from "@dylanebert/shallot/rendering";
+import { attachTexture, captureTexture, presentingViews } from "@dylanebert/shallot/rendering";
 import { openGpuApp } from "@dylanebert/shallot/testing/gpu";
 import { expect, test } from "bun:test";
 import { EditorScene, editorWorld, projectRideFrame } from "../world";
@@ -221,8 +221,16 @@ test("a compatible edit reaches the same preprocessing and draw, or gates every 
     try {
         attachTexture(world, scene.camera, { width: 256, height: 192 });
         publish(0); world.step(0); await settleBlitz(world); await world.frameFence;
-        const before = await captureTexture(world, scene.camera);
-        const instanceCount = [...world.query([MeshInstance])].length;
+        const visible = [...world.query([MeshInstance])];
+        const instanceCount = visible.length;
+        const expectedInstances = new Map<MeshHandle, number>();
+        const transforms = world.storage(Transform);
+        const rigidX = new Map<number, number>();
+        for (const eid of visible) {
+            const handle = world.storage(MeshInstance).mesh.get(eid) as MeshHandle;
+            expectedInstances.set(handle, (expectedInstances.get(handle) ?? 0) + 1);
+            if (!meshes.get(handle)!.name.endsWith("walls")) rigidX.set(eid, transforms.translation.x.get(eid));
+        }
         const handles = [...meshes.entries()].filter(([, mesh]) => mesh.name.startsWith("Blitz"));
         const wallHandles = handles.filter(([, mesh]) => mesh.name.endsWith("walls"));
         const walls = wallHandles.map(([, mesh]) => mesh);
@@ -263,8 +271,22 @@ test("a compatible edit reaches the same preprocessing and draw, or gates every 
         for (const [handle, mesh] of handles) expect(meshes.get(handle)).toBe(mesh);
         wallEntities.forEach((eid, i) => expect(instances.cullBounds.x.get(eid)-centers[i]).toBeCloseTo(.5, 5));
         await world.frameFence;
-        const after = await captureTexture(world, scene.camera);
-        expect(after.rgba).not.toEqual(before.rgba);
+        // Read the records consumed by the camera in the edit's own step.
+        // A changed image alone would also pass if the edit drew no track.
+        const slot = presentingViews(world).find(v => world.resolve(v.camera) === scene.camera)!.slot;
+        const drawn = new Map<MeshHandle, number>();
+        for (const draw of world.resource(Draws)) {
+            if (!expectedInstances.has(draw.mesh)) continue;
+            const args = await draw.args.indirect.read();
+            const offset = (draw.args.offset ?? 0) + slot * (draw.args.viewStride ?? 0);
+            const row = Array.isArray(args) ? args[offset/20] : args;
+            if (!row.instanceCount) continue;
+            const mesh = meshes.get(draw.mesh)!;
+            expect(row.indexCount, mesh.name).toBe(mesh.indexCount);
+            drawn.set(draw.mesh, (drawn.get(draw.mesh) ?? 0) + row.instanceCount);
+        }
+        expect(drawn).toEqual(expectedInstances);
+        for (const [eid, x] of rigidX) expect(transforms.translation.x.get(eid)-x).toBeCloseTo(.5, 5);
         // Translation may retain relative position words, but depth pulls the
         // changed quant origin that the color stream uses as well.
         for (const [i, mesh] of walls.entries()) {
