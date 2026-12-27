@@ -11,6 +11,7 @@ import { createRideEntity, editorWorld, projectRideDocument } from "./testing/sa
 import { EditorScene, liveRideStartup, toggleRiderView } from "./world";
 import { sampledFixture, straightRates } from "./testing/sampled-ride";
 import { TransportSystem } from "./playback";
+import { PathSyncSystem } from "./path/view";
 import type { Intent } from "./trajectory/motion-types";
 
 import { BlitzPlugin } from "./track/view";
@@ -27,13 +28,16 @@ test("rider camera derives the solved midpoint at a scrubbed fractional playhead
             span: { ...document.span, parameters: { ...document.span.parameters, rollRadPerSecond: -1 } },
         }));
         editor.initialize!(world);
-        for (const system of [TransportSystem, ...OrbitPlugin.systems!, ...editor.systems!, ...TransformPlugin.systems!]) {
+        for (const system of [TransportSystem, PathSyncSystem, ...OrbitPlugin.systems!, ...editor.systems!, ...TransformPlugin.systems!]) {
             world.addSystem(system);
         }
-        const { camera } = world.resource(EditorScene);
+        const { camera, path } = world.resource(EditorScene);
+        const opacity = world.storage(Gizmo).opacity;
+        opacity.set(path, 0.5);
         const transport = createTransport();
         transport.bind(world);
         expect(toggleRiderView(world)).toBe(true);
+        expect(opacity.get(path), "entering with a shown heartline").toBe(0);
         const { translation, rotation } = world.storage(GlobalTransform);
         for (const tick of [26.5, 73]) {
             transport.scrub(tick);
@@ -48,6 +52,17 @@ test("rider camera derives the solved midpoint at a scrubbed fractional playhead
             expect(rotation.z.get(camera)).toBeCloseTo(Math.sin(seconds / 2), 5);
             expect(rotation.w.get(camera)).toBeCloseTo(Math.cos(seconds / 2), 5);
         }
+        projectRideDocument(world, straightRates(200));
+        world.step(0);
+        expect(opacity.get(world.resource(EditorScene).path), "after replacing the ride in POV").toBe(0);
+        expect(toggleRiderView(world)).toBe(true);
+        expect(opacity.get(path), "exiting with a previously shown heartline").toBe(0.5);
+
+        opacity.set(path, 0);
+        expect(toggleRiderView(world)).toBe(true);
+        expect(opacity.get(path), "entering with a hidden heartline").toBe(0);
+        expect(toggleRiderView(world)).toBe(true);
+        expect(opacity.get(path), "exiting with a previously hidden heartline").toBe(0);
     } finally { world.dispose(); }
 });
 

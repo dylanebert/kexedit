@@ -1,7 +1,7 @@
 import { rotate, slerp, type Vec3 } from "./path/path";
 import { tickAt, type Trajectory } from "./trajectory/trajectory";
 
-export const RiderView = { create: () => ({ active: false, orbitSmoothness: undefined as number | undefined }) };
+export const RiderView = { create: () => ({ active: false, orbitSmoothness: undefined as number | undefined, pathOpacity: 0 }) };
 
 /** The reference trajectory is at the train midpoint. Estimate eyes 0.30 m above its heartline. */
 export function riderPose(trajectory: Trajectory, playhead: number) {

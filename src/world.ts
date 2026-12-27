@@ -34,10 +34,15 @@ const FinishOpeningOrbit: System = {
 };
 
 export function toggleRiderView(world: World): boolean {
-    const { camera, ride } = world.resource(EditorScene);
+    const { camera, ride, path } = world.resource(EditorScene);
     if (ride === -1) return false;
     const view = world.resource(RiderView);
     view.active = !view.active;
+    const opacity = world.storage(Gizmo).opacity;
+    if (view.active) {
+        view.pathOpacity = opacity.get(path);
+        opacity.set(path, 0);
+    } else opacity.set(path, view.pathOpacity);
     // Disable input immediately, including deltas queued before the next simulation step.
     const orbit = world.storage(Orbit);
     if (orbit.mode.get(camera) !== OrbitMode.Manual) {
