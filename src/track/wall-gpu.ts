@@ -70,16 +70,23 @@ function facing(a: Float64Array, i: number, b: Float64Array, j: number,
 export function prepareBlitzWall(frames: readonly TrackFrame[], profile: TrackProfile) {
     const edges = profile.contours.flat(), count = edges.length * 2;
     const corners = new Float32Array(count * vecStride);
+    // Shading needs both corners per edge, but validation only needs each referenced position once.
+    const slots = new Map<number, number>();
     for (const [i, edge] of edges.entries()) for (let c = 0; c < 2; c++) {
-        corners.set([...profile.points[c ? edge.to : edge.from], ...edge.normals[c]], (i*2+c)*vecStride);
+        const index = c ? edge.to : edge.from;
+        corners.set([...profile.points[index], ...edge.normals[c]], (i*2+c)*vecStride);
+        if (!slots.has(index)) slots.set(index, slots.size);
     }
+    const points = Array.from(slots.keys(), index => profile.points[index]);
+    const xy = new Float32Array(points.flatMap(([x, y]) => [x, y]));
     const axes = new Float32Array(frames.length * basisStride), quant = new Float32Array(frames.length * quantStride);
     const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
-    let row = new Float64Array(count*4), prev = new Float64Array(count*4);
-    const pointError2 = new Float64Array(count), radius2 = new Float64Array(count);
-    const points = edges.flatMap(({ from, to }) => [profile.points[from], profile.points[to]]);
-    const directions = edges.map(({ from, to }) => [profile.points[to][1] - profile.points[from][1],
-        profile.points[from][0] - profile.points[to][0]]);
+    let row = new Float64Array(points.length*4), prev = new Float64Array(points.length*4);
+    const pointError2 = new Float64Array(points.length), radius2 = new Float64Array(points.length);
+    const directions = edges.map(({ from, to }) => ({
+        a: slots.get(from)!*4, b: slots.get(to)!*4,
+        dx: profile.points[to][1] - profile.points[from][1], dy: profile.points[from][0] - profile.points[to][0],
+    }));
     const expected = (base: number, dx: number, dy: number): Vec3 => [
         dx * axes[base+vecStride] + dy * axes[base+2*vecStride],
         dx * axes[base+vecStride+1] + dy * axes[base+2*vecStride+1],
@@ -94,8 +101,8 @@ export function prepareBlitzWall(frames: readonly TrackFrame[], profile: TrackPr
         pointError2.fill(0); radius2.fill(0);
         for (let a = 0; a < 3; a++) {
             let min = Infinity, max = -Infinity;
-            for (let i = 0; i < count; i++) {
-                const x = corners[i*vecStride], y = corners[i*vecStride+1];
+            for (let i = 0; i < points.length; i++) {
+                const x = xy[i*2], y = xy[i*2+1];
                 const local = x*right[a] + y*up[a];
                 min = Math.min(min, local); max = Math.max(max, local);
             }
@@ -105,8 +112,8 @@ export function prepareBlitzWall(frames: readonly TrackFrame[], profile: TrackPr
             // A positive divisor must survive shader implementations that flush subnormals.
             quant[q+vecStride+a] = extent === 0 ? 0 : Math.max(extent, minNormal);
             const scale = quant[q+vecStride+a], rx = f(right[a]), uy = f(up[a]), shift = f(origin[a]-low);
-            for (let i = 0; i < count; i++) {
-                const x = corners[i*vecStride], y = corners[i*vecStride+1];
+            for (let i = 0; i < points.length; i++) {
+                const x = xy[i*2], y = xy[i*2+1];
                 const u = rx*x, v = uy*y, relative = shift + u + v;
                 const error = rounding*(Math.abs(shift) + Math.abs(u) + Math.abs(v) + scale) + flush;
                 const first = scale === 0 ? 0 : Math.max(0, Math.min(65535, Math.ceil((relative-error)/scale*65535-0.5)));
@@ -121,13 +128,13 @@ export function prepareBlitzWall(frames: readonly TrackFrame[], profile: TrackPr
                 lo[a] = Math.min(lo[a], p0); hi[a] = Math.max(hi[a], p1);
             }
         }
-        for (let i = 0; i < count; i++) {
+        for (let i = 0; i < points.length; i++) {
             if (!(pointError2[i] <= BLITZ_WALL_ERROR ** 2))
                 fail(`packed position exceeds 0.25 mm precision budget at ring ${ring}`);
             row[i*4+3] = Math.sqrt(radius2[i]);
         }
         if (ring) for (let i = 0; i < directions.length; i++) {
-            const [dx, dy] = directions[i], a = i*8, b = a+4;
+            const { dx, dy, a, b } = directions[i];
             if (!(facing(row, a, row, b, prev, b, expected(base, dx, dy)) > 0 &&
                 facing(row, a, prev, b, prev, a, expected(base-basisStride, dx, dy)) > 0))
                 fail(`wall folds or collapses at ring ${ring}, edge ${i}`);
