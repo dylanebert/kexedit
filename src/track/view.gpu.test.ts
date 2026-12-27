@@ -1,14 +1,14 @@
 import { Meshes, MeshInstance, MeshMaterial, Transform } from "@dylanebert/shallot";
 import { Orbit } from "@dylanebert/shallot/extras";
 import type { Mesh, MeshHandle } from "@dylanebert/shallot/mesh";
-import { MeshPreprocessSystem } from "@dylanebert/shallot/standard/rendering";
+import { Draws, MeshPreprocessSystem } from "@dylanebert/shallot/standard/rendering";
 import { attachTexture, captureTexture } from "@dylanebert/shallot/rendering";
 import { openGpuApp } from "@dylanebert/shallot/testing/gpu";
 import { expect, test } from "bun:test";
 import { EditorScene, editorWorld, projectRideFrame } from "../world";
 import { createTransport } from "../transport";
 import { motionFixture, level, straight } from "./fixture";
-import { BlitzEmitSystem, BlitzView, settleBlitz } from "./view";
+import { BlitzEmitSystem, BlitzGateSystem, BlitzView, settleBlitz } from "./view";
 import { resolveBlitz } from "./blitz";
 import type { Vec3 } from "../path/path";
 
@@ -46,7 +46,7 @@ async function streams(device: GPUDevice, mesh: Mesh) {
 
 const error = (a: Vec3, b: Vec3) => Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]);
 
-test("Dawn publishes authored Blitz streams, retains them on playback, and retires stale sweeps", async () => {
+test("Dawn publishes authored Blitz streams and retains capacity through playback and shrink", async () => {
     const app = await openGpuApp({ plugins: [editorWorld()] });
     const { world } = app, { device } = world.gpu;
     const view = world.resource(BlitzView), scene = world.resource(EditorScene), meshes = world.resource(Meshes);
@@ -158,8 +158,9 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
         expect(world.exists(unrelated)).toBe(true);
         expect(world.has(unrelated, MeshInstance)).toBe(false);
         expect(handles().length).toBeLessThan(old.length);
-        expect(meshes.has(old[0]!)).toBe(false);
-        expect(sweep.vertices.destroyed).toBe(true);
+        expect(handles().slice(0, 2)).toEqual(old.slice(0, 2));
+        expect(meshes.get(old[0]!)).toBe(sweep);
+        expect(sweep.vertices.destroyed).toBe(false);
         expect([...view.parts.values()]).toEqual(rigid);
         publish(); await draw();
         expect(handles()).toHaveLength(old.length);
@@ -175,15 +176,14 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
         expect(transport.snapshot()!.playhead).toBeCloseTo(2, 5);
         expect(handles()).toEqual([]);
         transport.setPlaying(false);
-        // Abort after the first sweep has been registered; retry the same input
-        // on the next step rather than publishing half a ride for one frame.
+        // A failed growth replaces neither sweep with a partial assembly.
         const create = device.createBuffer;
         device.createBuffer = function (descriptor) {
             if (descriptor.label === "Blitz spine walls depth positions") throw new RangeError("mapped allocation probe");
             return create.call(this, descriptor);
         };
         try {
-            publish(); world.step(0);
+            publish(straight(120)); world.step(0);
             await view.pending?.task;
             world.step(0);
             expect(handles()).toEqual([]);
@@ -192,7 +192,8 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
         } finally { device.createBuffer = create; }
         await draw();
         expect(view.state.diagnostic).toBeUndefined();
-        expect(handles()).toHaveLength(old.length);
+        expect(handles()).toHaveLength(resolveBlitz(straight(120)).parts.length + 2);
+        expect(sweep.vertices.destroyed).toBe(true);
         last = meshes.get(handles()[0]!);
         expect(last?.vertices.destroyed).toBe(false);
     } finally {
@@ -203,6 +204,115 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
     expect(last?.vertices.destroyed).toBe(true);
     expect(view.parts.size).toBe(0);
 }, 20_000);
+
+test("a compatible edit reaches the same preprocessing and draw, or gates every part on GPU error", async () => {
+    const app = await openGpuApp({ plugins: [editorWorld()] });
+    const { world } = app, { device } = world.gpu;
+    const scene = world.resource(EditorScene), view = world.resource(BlitzView), meshes = world.resource(Meshes);
+    const publish = (x: number) => projectRideFrame(world, {
+        trajectory: motionFixture(24, t => [[x, 1, -t/4], level], 0), length: 24,
+        lanes: { pitch: [], yaw: [], roll: [], speed: [] },
+    });
+    const create = device.createBuffer, write = device.queue.writeBuffer;
+    const allocations: string[] = [];
+    let failUpload: "throw" | "validation" | undefined, tracing = false, uploads = 0, reachedPreprocess = 0;
+    const witness = { name: "Blitz producer ordering witness", group: "draw" as const,
+        after: [BlitzEmitSystem], before: [MeshPreprocessSystem], update() { reachedPreprocess = uploads; } };
+    try {
+        attachTexture(world, scene.camera, { width: 256, height: 192 });
+        publish(0); world.step(0); await settleBlitz(world); await world.frameFence;
+        const before = await captureTexture(world, scene.camera);
+        const instanceCount = [...world.query([MeshInstance])].length;
+        const handles = [...meshes.entries()].filter(([, mesh]) => mesh.name.startsWith("Blitz"));
+        const wallHandles = handles.filter(([, mesh]) => mesh.name.endsWith("walls"));
+        const walls = wallHandles.map(([, mesh]) => mesh);
+        const instances = world.storage(MeshInstance);
+        const wallEntities = wallHandles.map(([handle]) => [...world.query([MeshInstance])]
+            .find(eid => instances.mesh.get(eid) === handle)!);
+        const centers = wallEntities.map(eid => instances.cullBounds.x.get(eid));
+        const offsets = await Promise.all(walls.map(async mesh =>
+            new Float32Array(await readBuffer(device, mesh.quant!.buffer))[0]));
+        world.addSystem(witness);
+        device.createBuffer = function (descriptor) {
+            if (tracing && (descriptor.usage & GPUBufferUsage.MAP_READ)) throw Error("producer readback before draw");
+            if (descriptor.label?.startsWith("Blitz")) allocations.push(descriptor.label);
+            return create.call(this, descriptor);
+        };
+        device.queue.writeBuffer = function (buffer, offset, data, dataOffset, size) {
+            if (buffer.label === "Blitz frame upload") {
+                uploads++;
+                if (failUpload === "throw") throw Error("frame upload fault");
+                if (failUpload === "validation") offset = buffer.size; // Validation error, no write.
+            }
+            write.call(this, buffer, offset, data as ArrayBuffer, dataOffset, size);
+        };
+        const profiles = resolveBlitz(straight(24)).walls.map(({ profile }) => profile);
+        const properties = profiles.map(profile => Object.getOwnPropertyDescriptor(profile, "points")!);
+        try {
+            for (const profile of profiles) Object.defineProperty(profile, "points", {
+                get() { throw Error("compatible edit traversed the wall section"); },
+            });
+            tracing = true;
+            publish(.5); world.step(0);
+        } finally {
+            tracing = false;
+            profiles.forEach((profile, i) => Object.defineProperty(profile, "points", properties[i]));
+        }
+        expect(allocations).toEqual([]);
+        expect(reachedPreprocess).toBe(1);
+        for (const [handle, mesh] of handles) expect(meshes.get(handle)).toBe(mesh);
+        wallEntities.forEach((eid, i) => expect(instances.cullBounds.x.get(eid)-centers[i]).toBeCloseTo(.5, 5));
+        await world.frameFence;
+        const after = await captureTexture(world, scene.camera);
+        expect(after.rgba).not.toEqual(before.rgba);
+        // Translation may retain relative position words, but depth pulls the
+        // changed quant origin that the color stream uses as well.
+        for (const [i, mesh] of walls.entries()) {
+            const current = await streams(device, mesh);
+            expect(new Float32Array(await readBuffer(device, mesh.quant!.buffer))[0] - offsets[i]).toBeCloseTo(.5, 5);
+            if (!Number.isFinite(current.point(0)[0])) throw Error(`invalid position in ${mesh.name}`);
+        }
+        async function expectHidden() {
+            const hidden = new Set<MeshHandle>();
+            for (const draw of world.resource(Draws)) {
+                const mesh = meshes.get(draw.mesh);
+                if (!mesh?.name.startsWith("Blitz")) continue;
+                const args = await draw.args.indirect.read();
+                expect((Array.isArray(args) ? args[draw.args.offset!/20] : args).indexCount).toBe(0);
+                hidden.add(draw.mesh);
+            }
+            expect(hidden.size).toBe(handles.length);
+        }
+        const replaced = [...world.query([MeshInstance])][2];
+        world.destroy(replaced);
+        const recycled = world.create();
+        expect(recycled).toBe(replaced);
+        publish(.75); world.step(0); await world.frameFence;
+        expect(world.has(recycled, MeshInstance)).toBe(false);
+        expect([...world.query([MeshInstance])]).toHaveLength(instanceCount);
+        // Settle the previous attempt, then replace the ride late in the draw
+        // schedule, with no update pending during simulation.
+        await settleBlitz(world);
+        const late = { name: "late Blitz revision", group: "draw" as const,
+            after: [BlitzEmitSystem], before: [BlitzGateSystem], update() { publish(.25); } };
+        world.addSystem(late); world.step(0); world.removeSystem(late);
+        await world.frameFence;
+        await expectHidden();
+        const beforeSettle = uploads;
+        expect(await settleBlitz(world)).toBeUndefined();
+        expect(uploads).toBe(beforeSettle+1);
+        for (const injected of ["throw", "validation"] as const) {
+            failUpload = injected;
+            const previousUploads = uploads;
+            publish(.125); world.step(0); await world.frameFence;
+            expect(reachedPreprocess).toBe(previousUploads+1);
+            await expectHidden();
+            failUpload = undefined;
+            expect(await settleBlitz(world)).toBeUndefined();
+            expect([...world.query([MeshInstance])]).toHaveLength(instanceCount);
+        }
+    } finally { device.createBuffer = create; device.queue.writeBuffer = write; app.dispose(); }
+}, 10_000);
 
 test("Dawn: 7.5 km GPU wall streams fit capacity and retain packed precision", async () => {
     const app = await openGpuApp({ plugins: [editorWorld()] });

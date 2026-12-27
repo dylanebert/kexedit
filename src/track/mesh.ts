@@ -8,7 +8,12 @@ import { BLITZ_WALL_ERROR, type BlitzAssembly, type TrackPart } from "./blitz";
 const vertexSchema = d.vec4u, positionSchema = d.vec2u, indexSchema = d.u32;
 const quantStride = d.sizeOf(MeshQuant) / d.sizeOf(d.f32);
 export const WallBasis = d.struct({ origin: d.vec4f, right: d.vec4f, up: d.vec4f });
-export const wallInputs = (rings: number, corners: number) => [d.arrayOf(WallBasis, rings), d.arrayOf(d.vec4f, corners), d.vec4u] as const;
+export const WallInput = d.struct({ basis: WallBasis, boxes: d.arrayOf(d.f32, 12) });
+export const wallSection = (corners: number) => d.arrayOf(d.vec4f, corners);
+export const blitzCountSlots = 9; // Two sweeps, six end pieces and a shared tie.
+export const blitzPublicationBytes = (1+blitzCountSlots)*4; // Stamp followed by source counts.
+export const blitzStampTableBytes = 256*4;
+export const blitzFrameOffset = (alignment: number) => Math.ceil(blitzPublicationBytes/alignment)*alignment;
 const fail = (why: string): never => { throw new Error(`Blitz mesh: ${why}`); };
 
 type Size = readonly [vertices: number, indices: number, quantRows: number];
@@ -20,9 +25,11 @@ export const wallSize = (frames: number, edges: number): Size => [frames * edges
 const partSize = (part: TrackPart): Size => [part.positions.length / 3, part.indices.length, 1];
 
 /** Preflight the entire publication before allocating any stream. Each quant row is addressed
- * by a 16-bit ID. Bound aggregate memory independently of the device's per-buffer limits. */
+ * by a 16-bit ID. Bound the buffers owned by one publication independently of the
+ * device's per-buffer limits; submitted work may still hold retired buffers during growth. */
 export function checkBlitzCapacity(assembly: BlitzAssembly,
-    limits: Pick<GPUSupportedLimits, "maxBufferSize" | "maxStorageBufferBindingSize">): number {
+    limits: Pick<GPUSupportedLimits, "maxBufferSize" | "maxStorageBufferBindingSize"> &
+        Partial<Pick<GPUSupportedLimits, "minStorageBufferOffsetAlignment">>): number {
     const wallSizes = assembly.walls.map(wall => wallSize(assembly.frames.length, wall.profile.contours.flat().length));
     const sizes = [...wallSizes, ...[...new Set(assembly.parts.map(p => p.mesh))].map(partSize)];
     function checked(bytes: number) {
@@ -35,8 +42,13 @@ export function checkBlitzCapacity(assembly: BlitzAssembly,
         if (size[2] > 65536) fail("quantization table exceeds 16-bit addressing");
         for (const schema of schemas(size)) retained += checked(d.sizeOf(schema));
     }
-    for (const [vertices, , rings] of wallSizes)
-        for (const schema of wallInputs(rings, vertices/rings)) temporary += checked(d.sizeOf(schema));
+    const rings = assembly.frames.length;
+    const frames = checked(d.sizeOf(d.arrayOf(WallInput, rings)));
+    const upload = frames + blitzFrameOffset(limits.minStorageBufferOffsetAlignment ?? 256);
+    if (upload > limits.maxBufferSize) fail("frame upload exceeds device capacity");
+    temporary += upload + blitzPublicationBytes + blitzCountSlots*4 + blitzStampTableBytes + 16;
+    for (const [vertices] of wallSizes)
+        temporary += checked(d.sizeOf(wallSection(vertices/rings))) + d.sizeOf(d.vec4u);
     const peak = retained + temporary;
     if (peak > 128 * 1024 ** 2) fail(`publication peak of ${peak} bytes exceeds 128 MiB`);
     return retained;

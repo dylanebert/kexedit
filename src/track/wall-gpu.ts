@@ -5,53 +5,48 @@ import tgpu from "typegpu";
 import * as d from "typegpu/data";
 import { rotate, type Vec3 } from "../path/path";
 import { BLITZ_WALL_ERROR, type TrackFrame, type TrackProfile } from "./blitz";
-import { mappedCopy, schemas, wallInputs, wallSize, WallBasis } from "./mesh";
+import { blitzCountSlots, mappedCopy, schemas, wallSection, wallSize, WallBasis, WallInput } from "./mesh";
+const frameLayout = tgpu.bindGroupLayout({ frames: { storage: d.arrayOf(WallInput) } }).$idx(0);
 const layout = tgpu.bindGroupLayout({
-    frames: { storage: d.arrayOf(WallBasis) }, corners: { storage: d.arrayOf(d.vec4f) },
-    quant: { storage: d.arrayOf(MeshQuant) }, size: { uniform: d.vec4u },
+    corners: { storage: d.arrayOf(d.vec4f) }, size: { uniform: d.vec4u },
+    quant: { storage: d.arrayOf(MeshQuant), access: "mutable" },
     vertices: { storage: d.arrayOf(d.vec4u), access: "mutable" },
     position: { storage: d.arrayOf(d.vec2u), access: "mutable" },
-    indices: { storage: d.arrayOf(d.u32), access: "mutable" },
-});
+}).$idx(1);
 const workgroup = 64;
 const emit = tgpu.computeFn({ workgroupSize: [workgroup], in: { gid: d.builtin.globalInvocationId } })(input => {
     "use gpu";
     const stride = layout.$.size.x;
-    const rings = layout.$.size.y;
+    const rings = d.u32(frameLayout.$.frames[0].basis.origin.w);
     const at = input.gid.x;
     if (at >= stride * rings) return;
     const ring = d.u32(at / stride);
     const corner = at % stride;
-    const frame = layout.$.frames[ring];
+    const frame = frameLayout.$.frames[ring].basis;
     const c = layout.$.corners[corner];
-    const q = layout.$.quant[ring];
+    const box = layout.$.size.y;
+    const values = frameLayout.$.frames[ring].boxes;
+    const offset = d.vec3f(values[box], values[box+1], values[box+2]);
+    const scale = d.vec4f(values[box+3], values[box+4], values[box+5], 0);
+    const zero = d.vec4f(0);
+    if (corner === 0) layout.$.quant[ring] = MeshQuant({ posOffset: d.vec4f(offset, 0), posScale: scale, uvScale: zero });
     // Work near zero until decode: adding the world origin here would quantize
     // distant vertices twice and could collapse a thin section.
-    const relative = frame.origin.xyz.sub(q.posOffset.xyz).add(frame.right.xyz.mul(c.x).add(frame.up.xyz.mul(c.y)));
-    const packed = encodePos(relative, ring, { posOffset: d.vec4f(0), posScale: q.posScale, uvScale: q.uvScale });
+    const relative = frame.origin.xyz.sub(offset).add(frame.right.xyz.mul(c.x).add(frame.up.xyz.mul(c.y)));
+    const packed = encodePos(relative, ring, { posOffset: zero, posScale: scale, uvScale: zero });
     const normal = octEncodeNormal(frame.right.xyz.mul(c.z).add(frame.up.xyz.mul(c.w)));
     layout.$.position[at] = d.vec2u(packed);
     layout.$.vertices[at] = d.vec4u(packed.x, packed.y, normal, 0);
-    if (ring + 1 < rings && corner % 2 === 0) {
-        const next = at + stride;
-        const i = at * 3;
-        layout.$.indices[i] = next;
-        layout.$.indices[i+1] = next+1;
-        layout.$.indices[i+2] = at+1;
-        layout.$.indices[i+3] = next;
-        layout.$.indices[i+4] = at+1;
-        layout.$.indices[i+5] = at;
-    }
 }).$name("BlitzEmitWalls");
 
-const f = Math.fround, vecStride = d.sizeOf(d.vec4f) / d.sizeOf(d.f32);
-const basisStride = d.sizeOf(WallBasis) / d.sizeOf(d.f32), quantStride = d.sizeOf(MeshQuant) / d.sizeOf(d.f32);
+export const f = Math.fround, vecStride = d.sizeOf(d.vec4f) / d.sizeOf(d.f32);
+export const basisStride = d.sizeOf(WallBasis) / d.sizeOf(d.f32), quantStride = d.sizeOf(MeshQuant) / d.sizeOf(d.f32);
 const fail = (why: string): never => { throw Error(`Blitz mesh: ${why}`); };
 // Allow f32 contraction or separate operations, division error, and the
 // half-way cases in WGSL unorm packing. Scale this before division so a
 // nearly flat ring axis does not hide absolute error in the basis products.
-const rounding = 8 * 2 ** -24;
-const minNormal = 2 ** -126, flush = 8 * minNormal;
+export const rounding = 8 * 2 ** -24;
+export const minNormal = 2 ** -126, flush = 8 * minNormal;
 
 function facing(a: Float64Array, i: number, b: Float64Array, j: number,
     c: Float64Array, k: number, [nx, ny, nz]: Vec3) {
@@ -151,45 +146,91 @@ export function prepareBlitzWall(frames: readonly TrackFrame[], profile: TrackPr
     return { axes, corners, quant, count, rings: frames.length, bounds };
 }
 
-const Pipeline = { create: (world: World) => world.gpu.root.unwrap(world.gpu.root.createComputePipeline({ compute: emit })) };
+const gateLayout = tgpu.bindGroupLayout({
+    published: { storage: d.arrayOf(d.u32) }, expected: { storage: d.vec4u },
+    counts: { storage: d.arrayOf(d.u32), access: "mutable" },
+});
+const gate = tgpu.computeFn({ workgroupSize: [16], in: { gid: d.builtin.globalInvocationId } })(input => {
+    "use gpu";
+    if (input.gid.x >= blitzCountSlots) return;
+    const bytes = gateLayout.$.expected;
+    const stamp = bytes.x | (bytes.y << 8) | (bytes.z << 16) | (bytes.w << 24);
+    const i = input.gid.x;
+    gateLayout.$.counts[i] = stamp === gateLayout.$.published[0] ? gateLayout.$.published[i+1] : d.u32(0);
+}).$name("BlitzGateDrawCounts");
+
+const Pipeline = { create(world: World) {
+    const { root } = world.gpu;
+    return { emit: root.unwrap(root.createComputePipeline({ compute: emit })),
+        gate: root.unwrap(root.createComputePipeline({ compute: gate })) };
+} };
 
 export function initializeBlitzWalls(world: World) {
     if (!world.gpu.device) return;
     const pipeline = world.resource(Pipeline);
-    precompile(world, "Blitz walls", () => [pipeline]);
+    precompile(world, "Blitz walls", () => [pipeline.emit]);
+    precompile(world, "Blitz draw gate", () => [pipeline.gate]);
 }
 
-export function allocateBlitzWall(world: World, name: string, input: ReturnType<typeof prepareBlitzWall>) {
+export const inputStride = d.sizeOf(WallInput) / d.sizeOf(d.f32);
+
+export function bindBlitzFrames(world: World, buffer: GPUBuffer, rings: number, offset: number) {
+    const { device, root } = world.gpu;
+    return device.createBindGroup({ layout: root.unwrap(frameLayout), entries: [
+        { binding: 0, resource: { buffer, offset, size: rings*inputStride*4 } },
+    ] });
+}
+
+export function bindBlitzGate(world: World, published: GPUBuffer, expected: GPUBuffer, counts: GPUBuffer) {
+    const { root } = world.gpu;
+    const group = root.unwrap(root.createBindGroup(gateLayout, { published, expected, counts }));
+    const { gate } = world.resource(Pipeline);
+    return (encoder: GPUCommandEncoder) => {
+        const label = "Blitz draw gate";
+        const pass = encoder.beginComputePass({ label, timestampWrites: world.gpu.span?.(label) });
+        pass.setPipeline(gate);
+        pass.setBindGroup(0, group);
+        pass.dispatchWorkgroups(1);
+        pass.end();
+    };
+}
+
+export function allocateBlitzWall(world: World, name: string, rings: number, section: Float32Array,
+    wall: number, bounds: Mesh["bounds"], indirectIndexCount: NonNullable<Mesh["indirectIndexCount"]>) {
     const { root, device } = world.gpu;
-    const { count, rings, bounds } = input, vertexCount = count * rings;
+    const count = section.length / vecStride;
     const [v, p, i, q] = schemas(wallSize(rings, count/2));
-    const groups = Math.ceil(vertexCount/workgroup);
-    if (groups > device.limits.maxComputeWorkgroupsPerDimension) fail("wall dispatch exceeds device capacity");
-    // No CPU data or mapped initializer for the three geometry streams.
+    if (Math.ceil(v.elementCount/workgroup) > device.limits.maxComputeWorkgroupsPerDimension)
+        fail("wall dispatch exceeds device capacity");
     const vertices = root.createBuffer(v).$usage("storage").$name(`${name} vertices`);
     const position = root.createBuffer(p).$usage("storage").$name(`${name} depth positions`);
-    const indices = root.createBuffer(i).$usage("storage", "index").$name(`${name} indices`);
-    const quant = root.createBuffer(q, mappedCopy(input.quant)).$usage("storage");
-    const [frameSchema, cornerSchema, sizeSchema] = wallInputs(rings, count);
-    const frames = root.createBuffer(frameSchema, mappedCopy(input.axes)).$usage("storage");
-    const corners = root.createBuffer(cornerSchema, mappedCopy(input.corners)).$usage("storage");
-    const size = root.createBuffer(sizeSchema, d.vec4u(count, rings, 0, 0)).$usage("uniform");
-    const inputs = [frames, corners, size], outputs = [vertices, position, indices, quant];
-    const releaseInputs = () => { for (const b of inputs) b.destroy(); inputs.length = 0; };
-    const dispose = () => { releaseInputs(); for (const b of outputs) b.destroy(); };
+    const indices = root.createBuffer(i, ({ arrayBuffer }) => {
+        const words = new Uint32Array(arrayBuffer);
+        for (let a = 0; a < i.elementCount / 3; a += 2) {
+            const b = a + count, j = a * 3;
+            words[j] = b; words[j+1] = b+1; words[j+2] = a+1;
+            words[j+3] = b; words[j+4] = a+1; words[j+5] = a;
+        }
+    }).$usage("storage", "index").$name(`${name} indices`);
+    const quant = root.createBuffer(q).$usage("storage").$name(`${name} quantization`);
+    const corners = root.createBuffer(wallSection(count), mappedCopy(section)).$usage("storage");
+    const size = root.createBuffer(d.vec4u, d.vec4u(count, wall*6, 0, 0)).$usage("uniform");
+    const buffers = [vertices, position, indices, quant, corners, size];
+    const dispose = () => { for (const b of buffers) b.destroy(); };
     try {
-        for (const b of [...inputs, ...outputs]) void b.buffer;
-        const group = root.createBindGroup(layout, { frames, corners, quant, size, vertices, position, indices });
-        const pipeline = world.resource(Pipeline);
-        const binding = root.unwrap(group);
+        for (const b of buffers) void b.buffer;
+        const binding = root.unwrap(root.createBindGroup(layout, { corners, quant, size, vertices, position }));
+        const { emit: pipeline } = world.resource(Pipeline);
+        const mesh: Mesh = { name, vertices, position, indices, quant, indexBase: 0, indexCount: i.elementCount,
+            bounds, indirectIndexCount };
         return {
-            mesh: { name, vertices, position, indices, quant, indexBase: 0, indexCount: i.elementCount, bounds }, dispose,
-            releaseInputs,
-            emit(encoder: GPUCommandEncoder) {
-                const pass = encoder.beginComputePass({ label: name });
+            mesh, dispose,
+            encode(encoder: GPUCommandEncoder, frames: GPUBindGroup, active: number) {
+                const pass = encoder.beginComputePass({ label: name, timestampWrites: world.gpu.span?.(name) });
                 pass.setPipeline(pipeline);
-                pass.setBindGroup(0, binding);
-                pass.dispatchWorkgroups(groups);
+                pass.setBindGroup(0, frames);
+                pass.setBindGroup(1, binding);
+                pass.dispatchWorkgroups(Math.ceil(active * count / workgroup));
                 pass.end();
             },
         };
