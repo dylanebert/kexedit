@@ -41,5 +41,22 @@ test("refusal: draw only the last good prefix and reject invalid cuts and revers
     expect(() => frameAtTrackDistance(frames, -0.01)).toThrow("station outside");
     expect(() => frameAtTrackDistance(frames, frames.at(-1)!.distance + 0.01)).toThrow("station outside");
     expect(() => resolveBlitz(motionFixture(1, t => [[0, 0, t], level]))).toThrow("does not advance");
-    expect(() => resolveBlitz(motionFixture(1, t => [[0, 0, -t*2_000_000], level]))).toThrow("one million ties");
+});
+
+test("refusal: cumulative roll subdivisions exceed the assembly budget before emitting frames", () => {
+    // 96 short ticks, each rolling by π. No single tick comes near the per-tick guard.
+    const rolling = (ticks: number) => motionFixture(ticks, t => [[0, 0, -t*0.06], t % 2 ? [0, 0, 1, 0] : level]);
+    const one = bindBlitzFrames(rolling(1));
+    expect(one.length).toBeGreaterThan(350);
+    expect(one.length).toBeLessThan(4096);
+    expect(() => { resolveBlitz(rolling(96)); }).toThrow("wall frame budget exceeded");
+    // Even a reverse chord at the beginning must not reach frame emission for an oversize request.
+    const reverse = motionFixture(96, t => [[0, 0, t*0.06], t % 2 ? [0, 0, 1, 0] : level]);
+    expect(() => bindBlitzFrames(reverse)).toThrow("wall frame budget exceeded");
+});
+
+test("refusal: a long straight can exceed the tie budget without exceeding the frame budget", () => {
+    const ride = motionFixture(1, t => [[0, 0, -t*9000], level]);
+    expect(bindBlitzFrames(ride)).toHaveLength(2);
+    expect(() => { resolveBlitz(ride); }).toThrow("tie placement budget exceeded");
 });

@@ -71,6 +71,13 @@ const dot = (a: Vec3, b: Vec3) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
  * not the solver's integration error or Float32 publication error. */
 export const BLITZ_WALL_ERROR = 0.00025;
 
+// At 56 edges, a ring with two corners per edge plus six indices per quad
+// costs about 126 MiB at this limit (float32 XYZ/normal and uint32 indices).
+// The limit leaves room for over five minutes of 100 Hz unsubdivided motion.
+const MAX_WALL_FRAMES = 32_768;
+// About 8 km at legacy spacing; bound rigid instances separately from wall rings.
+const MAX_REPEAT_TIES = 8_192;
+
 /** Bind an inclusive tick cut of a validated trajectory, defaulting to the entire solved prefix.
  * Heart position is linear and attitude follows the shortest arc within each tick.
  * Apply the signed offset in local +Y, including at inverted frames. An omitted
@@ -89,6 +96,24 @@ export function bindBlitzFrames(trajectory: Trajectory, cut?: readonly [number, 
         Math.sqrt(4 * BLITZ_WALL_ERROR / (Math.abs(offset) + radius)),
         2 * BLITZ_WALL_ERROR / edgeLength,
     );
+    const intervals = end - start;
+    if (intervals >= MAX_WALL_FRAMES) fail(`wall frame budget exceeded (${MAX_WALL_FRAMES} frames)`);
+    const subdivisions = new Uint16Array(intervals);
+    const first = tickAt(trajectory, start), firstRotation = unit(first.rotation);
+    let framesNeeded = 1, previousRotation = firstRotation;
+    for (let tick = start + 1; tick <= end; tick++) {
+        const rotation = unit(tickAt(trajectory, tick).rotation);
+        const difference = Math.hypot(...previousRotation.map((v, i) => v - rotation[i]));
+        const sum = Math.hypot(...previousRotation.map((v, i) => v + rotation[i]));
+        const angle = 4 * Math.atan2(Math.min(difference, sum), Math.max(difference, sum));
+        const steps = Math.max(1, Math.ceil(angle / rotationPerStep));
+        if (!Number.isFinite(steps) || steps > 4096) fail(`surface sampling budget exceeded at tick ${tick}`);
+        framesNeeded += steps;
+        if (framesNeeded > MAX_WALL_FRAMES) fail(`wall frame budget exceeded (${MAX_WALL_FRAMES} frames) at tick ${tick}`);
+        subdivisions[tick - start - 1] = steps;
+        previousRotation = rotation;
+    }
+
     const frames: TrackFrame[] = [];
     function append(heart: Vec3, rotation: Quat) {
         const up = rotate(rotation, [0, 1, 0]);
@@ -104,15 +129,11 @@ export function bindBlitzFrames(trajectory: Trajectory, cut?: readonly [number, 
         }
         frames.push({ position, rotation, distance });
     }
-    let a = tickAt(trajectory, start), qa = unit(a.rotation);
+    let a = first, qa = firstRotation;
     append(a.position, qa);
     for (let tick = start + 1; tick <= end; tick++) {
         const b = tickAt(trajectory, tick), qb = unit(b.rotation);
-        const difference = Math.hypot(...qa.map((v, i) => v - qb[i]));
-        const sum = Math.hypot(...qa.map((v, i) => v + qb[i]));
-        const angle = 4 * Math.atan2(Math.min(difference, sum), Math.max(difference, sum));
-        const steps = Math.max(1, Math.ceil(angle / rotationPerStep));
-        if (!Number.isFinite(steps) || steps > 4096) fail(`surface sampling budget exceeded at tick ${tick}`);
+        const steps = subdivisions[tick - start - 1];
         for (let i = 1; i < steps; i++) {
             const u = i / steps;
             append(lerp(a.position, b.position, u), slerp(qa, qb, u));
@@ -146,15 +167,15 @@ export function frameAtTrackDistance(frames: readonly TrackFrame[], distance: nu
 export function resolveBlitz(trajectory: Trajectory, cut?: readonly [number, number]): BlitzAssembly {
     const frames = bindBlitzFrames(trajectory, cut);
     const start = frames[0], end = frames[frames.length - 1];
+    // Unity math.round uses nearest-even. Keep an even interval count (step LCM 2).
+    const nominal = end.distance / 0.5;
+    const intervals = Math.max(2, 2 * Math.floor((nominal + 0.5) / 2));
+    if (intervals / 2 > MAX_REPEAT_TIES) fail(`tie placement budget exceeded (${MAX_REPEAT_TIES} repeating ties)`);
     const parts: BlitzAssembly["parts"][number][] = [
         { owner: "tie", mesh: tieStart, frame: start },
         { owner: "rail", mesh: railStart, frame: start },
         { owner: "spine", mesh: spineStart, frame: start },
     ];
-    // Unity math.round uses nearest-even. Keep an even interval count (step LCM 2).
-    const nominal = end.distance / 0.5;
-    const intervals = Math.max(2, 2 * Math.floor((nominal + 0.5) / 2));
-    if (intervals > 2_000_000) fail("legacy lattice exceeds one million ties");
     for (let i = 1; i < intervals; i += 2) {
         parts.push({ owner: "tie", mesh: tie, frame: frameAtTrackDistance(frames, end.distance * (i / intervals)) });
     }
