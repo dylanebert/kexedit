@@ -1,0 +1,45 @@
+import { expect, test } from "bun:test";
+import { bindBlitzFrames, frameAtTrackDistance, resolveBlitz } from "./blitz";
+import { level, motionFixture, straight } from "./fixture";
+
+test("straight: exact 25–75 cut and 1 m zero-phase stations at 100 Hz and 6 m/s", () => {
+    const trajectory = straight(100);
+    const { frames, parts } = resolveBlitz(trajectory, [25, 75]);
+    expect(frames[0].position[2]).toBe(-1.5);
+    expect(frames.at(-1)!.position[2]).toBe(-4.5);
+    expect(frames.at(-1)!.distance).toBe(3);
+    expect([0, 1, 2].map(s => -frameAtTrackDistance(frames, s).position[2])).toEqual([1.5, 2.5, 3.5]);
+    expect(frames[0].position[1]).toBeCloseTo(0.4, 12);
+    expect(trajectory.header.constants.heartToRail).toBeUndefined();
+    expect(trajectory.header.constants.heartToCom).toBe(-0.9);
+    expect(parts.slice(0, 3).every(p => p.frame === frames[0])).toBe(true);
+    expect(parts.slice(-3).every(p => p.frame === frames.at(-1))).toBe(true);
+});
+
+test("straight: default legacy medium phase, shared tie geometry and individual swatch owners", () => {
+    const { parts, swatches } = resolveBlitz(straight(200));
+    const ties = parts.slice(3, -3);
+    expect(ties.map(p => -p.frame.position[2])).toEqual(Array.from({ length: 12 }, (_, i) => i + 0.5));
+    expect(ties.every(p => p.mesh === ties[0].mesh && p.owner === "tie")).toBe(true);
+    expect(parts.slice(0, 3).map(p => p.owner)).toEqual(["tie", "rail", "spine"]);
+    expect(parts.slice(-3).map(p => p.owner)).toEqual(["tie", "rail", "spine"]);
+    expect(swatches).toEqual({ rail: [0.48, 0.16, 0.18, 1], spine: [0.48, 0.16, 0.18, 1], tie: [0.48, 0.16, 0.18, 1] });
+    // Round 3.5 to 4, but also round 2.5 to 2 and 4.5 to 4.
+    const half = (length: number) => resolveBlitz(motionFixture(1, t => [[0, 0, -t*length], level]));
+    expect([1.25, 1.75, 2.25].map(length => half(length).parts.length - 6)).toEqual([1, 2, 2]);
+});
+
+test("refusal: draw only the last good prefix and reject invalid cuts and reverse frames", () => {
+    const prefix = straight(37, "stalled");
+    const { frames, parts } = resolveBlitz(prefix);
+    expect(frames.at(-1)!.position[2]).toBe(Math.fround(-37 * 0.06));
+    expect(parts.at(-1)!.frame).toBe(frames.at(-1)!);
+    expect(frames.at(-1)!.position[2] - frames.at(-2)!.position[2]).toBeCloseTo(-0.06, 6);
+    for (const cut of [[30, 38], [0, 100], [3, 3], [5, 4], [2.5, 4], [-1, 4]] as const)
+        expect(() => bindBlitzFrames(prefix, cut)).toThrow("within solved ticks 0–37");
+    expect(() => resolveBlitz(straight(0, "unsatisfiable"))).toThrow("nonempty tick cut");
+    expect(() => frameAtTrackDistance(frames, -0.01)).toThrow("station outside");
+    expect(() => frameAtTrackDistance(frames, frames.at(-1)!.distance + 0.01)).toThrow("station outside");
+    expect(() => resolveBlitz(motionFixture(1, t => [[0, 0, t], level]))).toThrow("does not advance");
+    expect(() => resolveBlitz(motionFixture(1, t => [[0, 0, -t*2_000_000], level]))).toThrow("one million ties");
+});

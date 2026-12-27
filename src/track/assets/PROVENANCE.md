@@ -1,0 +1,9 @@
+# Modern medium track assets
+
+Felix — Modern (Intamin Blitz-style) track. Distributed under the [IndividualKex MIT notice](IndividualKex-LICENSE.md). No train mesh is included. The [Open Coasters MIT notice](Open-Coasters-LICENSE.md) also covers the profile recovery and released exports used in conversion.
+
+- `ModernRail.json` and `ModernSpine_1.json`: run Open Coasters `v0.1.0` (`476bdc4a5bd84d426c83817f1b3702fd569f5f6c`) `reference/profile.ts` `recoverProfile` on each matching `demo/public/assets/*.gltf` indexed POSITION/NORMAL primitive and its buffer. Drop the sole default material index from each edge; the recipe supplies its paint owner. Keep the recovered position, edge direction and per-corner normals verbatim. No recentering or scaling.
+- `ModernTie_Med.json`, `Modern_StartTie.json`, `Modern_EndTie.json`: decode the same release’s matching single identity-root primitives. Keep positions, authored normals and indices; reflect local Z on positions and normals and reverse each triangle to change legacy +Z travel to −Z travel. In particular, the legacy endpoint ties extend outward.
+- The four `*Cap.json` meshes use the same-name triangulated OBJs from `git archive v0.11.1` (`16da9c38eb2786887d41e30b0f40f7aecdd6da3c`), `Assets/StreamingAssets/TrackStyles/`. Index corners by position and normal, discard UVs, normalize the supplied normals and apply the same Z reflection and winding conversion. The flat rail caps in the archive face inward in legacy travel coordinates; reverse their facing after conversion (negate normals and swap winding again) so the single-sided closures face outward. The spine closures keep their converted authored facing and axial detail.
+
+Open Coasters traces its source meshes to KexEdit `0bf74c756b6282c589d924087e148909e4b17787`; the matching archived OBJs are byte-identical to `v0.11.1`. All JSON is checked in; resolving an assembly does not read either upstream checkout.
