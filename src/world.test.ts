@@ -1,6 +1,7 @@
-import { GlobalTransform, Transform, TransformPlugin, World } from "@dylanebert/shallot";
+import { DirectionalLight, GlobalAmbientLight, GlobalTransform, Transform, TransformPlugin, World } from "@dylanebert/shallot";
 import { GridPlugin } from "@dylanebert/shallot-grid";
-import { Gizmo, Orbit, OrbitPlugin } from "@dylanebert/shallot/extras";
+import { Gizmo, Orbit, OrbitPlugin, SkyPlugin, skyBackgroundHandle } from "@dylanebert/shallot/extras";
+import { CameraBackground } from "@dylanebert/shallot/standard/rendering";
 import { expect, test } from "bun:test";
 import { DEFAULT_TRAIN_DISPLAY, openingTrainCorners, PresentationPlugin, TrainCar, TrainDisplaySystem } from "./presentation";
 import { createTransport, TransportObservationPlugin } from "./transport";
@@ -16,8 +17,25 @@ import type { Intent } from "./trajectory/motion-types";
 
 import { BlitzPlugin } from "./track/view";
 
-test("the editor composes grid, orbit, heartline and retained track", () => {
-    expect(editorWorld().dependencies).toEqual([PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin, BlitzPlugin]);
+test("the editor composes grid, orbit, heartline, retained track and sky", () => {
+    expect(editorWorld().dependencies).toEqual([PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin, BlitzPlugin, SkyPlugin]);
+});
+
+test("scene lighting splits sunlight without changing the ambient", () => {
+    const world = new World();
+    try {
+        editorWorld().initialize!(world);
+        const { color, brightness } = world.resource(GlobalAmbientLight);
+        expect([color, brightness]).toEqual([0xd8e4ff, 380]);
+        const lights = world.storage(DirectionalLight);
+        const suns = [...world.query([DirectionalLight])];
+        expect(suns.map(sun => [lights.color.get(sun), lights.illuminance.get(sun), lights.shadowMapsEnabled.get(sun)]))
+            .toEqual([[0xffe8cc, 4200, 1], [0xffe8cc, 1800, 0]]);
+        const rotation = world.storage(Transform).rotation;
+        for (const axis of [rotation.x, rotation.y, rotation.z, rotation.w]) {
+            expect(axis.get(suns[1])).toBe(axis.get(suns[0]));
+        }
+    } finally { world.dispose(); }
 });
 
 test("rider camera derives the solved midpoint at a scrubbed fractional playhead without a GPU", () => {
@@ -27,6 +45,7 @@ test("rider camera derives the solved midpoint at a scrubbed fractional playhead
         const editor = editorWorld(() => ({ ...document,
             span: { ...document.span, parameters: { ...document.span.parameters, rollRadPerSecond: -1 } },
         }));
+        SkyPlugin.initialize!(world);
         editor.initialize!(world);
         for (const system of [TransportSystem, PathSyncSystem, ...OrbitPlugin.systems!, ...editor.systems!, ...TransformPlugin.systems!]) {
             world.addSystem(system);
@@ -36,7 +55,9 @@ test("rider camera derives the solved midpoint at a scrubbed fractional playhead
         opacity.set(path, 0.5);
         const transport = createTransport();
         transport.bind(world);
+        expect(world.has(camera, CameraBackground), "initial orbit").toBe(false);
         expect(toggleRiderView(world)).toBe(true);
+        expect(world.storage(CameraBackground).background.get(camera), "entering rider POV").toBe(skyBackgroundHandle(world));
         expect(opacity.get(path), "entering with a shown heartline").toBe(0);
         const { translation, rotation } = world.storage(GlobalTransform);
         for (const tick of [26.5, 73]) {
@@ -56,6 +77,7 @@ test("rider camera derives the solved midpoint at a scrubbed fractional playhead
         world.step(0);
         expect(opacity.get(world.resource(EditorScene).path), "after replacing the ride in POV").toBe(0);
         expect(toggleRiderView(world)).toBe(true);
+        expect(world.has(camera, CameraBackground), "returning to orbit").toBe(false);
         expect(opacity.get(path), "exiting with a previously shown heartline").toBe(0.5);
 
         opacity.set(path, 0);

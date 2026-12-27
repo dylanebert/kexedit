@@ -2,7 +2,8 @@ import {
     Camera, Devices, DirectionalLight, GlobalAmbientLight, lookAtRotation, type Plugin, StandardRenderer,
     Transform, type System, type World,
 } from "@dylanebert/shallot";
-import { Gizmo, GizmoAsset, Orbit, OrbitMode, OrbitPlugin, registerGizmo } from "@dylanebert/shallot/extras";
+import { Gizmo, GizmoAsset, Orbit, OrbitMode, OrbitPlugin, registerGizmo, Sky, SkyPlugin, skyBackgroundHandle } from "@dylanebert/shallot/extras";
+import { CameraBackground } from "@dylanebert/shallot/standard/rendering";
 import { Grid, GridPlugin } from "@dylanebert/shallot-grid";
 import { poseAt, type Vec3 } from "./path/path";
 import { PathGeometry, pathGizmo } from "./path/view";
@@ -42,7 +43,11 @@ export function toggleRiderView(world: World): boolean {
     if (view.active) {
         view.pathOpacity = opacity.get(path);
         opacity.set(path, 0);
-    } else opacity.set(path, view.pathOpacity);
+        world.add(camera, CameraBackground, { background: skyBackgroundHandle(world) });
+    } else {
+        opacity.set(path, view.pathOpacity);
+        world.remove(camera, CameraBackground);
+    }
     // Disable input immediately, including deltas queued before the next simulation step.
     const orbit = world.storage(Orbit);
     if (orbit.mode.get(camera) !== OrbitMode.Manual) {
@@ -213,7 +218,7 @@ export function liveRideStartup<T>(initial: () => T | undefined, latest: () => T
 export function editorWorld(initialRide?: () => RideFrame, ranges: DisplayRanges = {},
     train: TrainDisplay = DEFAULT_TRAIN_DISPLAY): Plugin {
     return {
-        name: "KexEditView", dependencies: [PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin, BlitzPlugin],
+        name: "KexEditView", dependencies: [PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin, BlitzPlugin, SkyPlugin],
         systems: [RiderCamera, FinishOpeningOrbit],
         initialize(world) {
             world.resource(LaneDisplay).ranges = ranges;
@@ -222,11 +227,18 @@ export function editorWorld(initialRide?: () => RideFrame, ranges: DisplayRanges
             const ambient = world.resource(GlobalAmbientLight);
             ambient.color = 0xd8e4ff;
             ambient.brightness = 380;
-            const sun = world.create();
-            world.add(sun, Transform, { rotation: lookAtRotation(0, 0, 0, 1, -2, -0.35) });
-            world.add(sun, DirectionalLight, { color: 0xffe8cc, illuminance: 6000 });
-            world.storage(DirectionalLight).shadowMapsEnabled.set(sun, 1);
+            // Keep full sunlight on lit surfaces, but leave 30% of it in shadow.
+            const rotation = lookAtRotation(0, 0, 0, 1, -2, -0.35);
+            for (const [illuminance, shadowMapsEnabled] of [[4200, 1], [1800, 0]]) {
+                const sun = world.create();
+                world.add(sun, Transform, { rotation });
+                world.add(sun, DirectionalLight, { color: 0xffe8cc, illuminance, shadowMapsEnabled });
+            }
             if (initialRide) mountRide(world, initialRide());
+            world.add(world.create(), Sky, {
+                brightness: 1.2 * 2 ** 9.7, horizon: 0x151819, zenith: 0x2d3335,
+                hazeDensity: 0, band: 0, cloudCoverage: 0, cloudDensity: 0, starIntensity: 0, starAmount: 0,
+            });
             scene.camera = world.create();
             world.add(scene.camera, Camera, { clearColor: 0x171a1b, far: 10000 });
             world.add(scene.camera, StandardRenderer);

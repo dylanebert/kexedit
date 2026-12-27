@@ -1,11 +1,11 @@
-import { DirectionalLight, GlobalAmbientLight, MeshInstance, Tonemapping, type App } from "@dylanebert/shallot";
+import { MeshInstance, Tonemapping, type App } from "@dylanebert/shallot";
 import { Gizmo, Orbit } from "@dylanebert/shallot/extras";
 import { Grid } from "@dylanebert/shallot-grid";
 import { attachTexture, captureTexture } from "@dylanebert/shallot/rendering";
 import { openGpuApp } from "@dylanebert/shallot/testing/gpu";
 import { TIMEOUT } from "@dylanebert/shallot/testing";
 import { afterAll, beforeAll, expect, test } from "bun:test";
-import { EditorScene } from "./world";
+import { EditorScene, toggleRiderView } from "./world";
 import { editorWorld, projectRideDocument } from "./testing/saved-scene";
 import { RIDE_INTENTS, SEGMENTS } from "./trajectory/ride.fixture";
 import straight from "./authoring/straight.ride.json";
@@ -75,18 +75,30 @@ function showCars(show: boolean) {
     });
 }
 
-test("editor retains minimal welcome lighting and no solid car meshes", () => {
+test("editor retains default tonemapping and no solid car meshes", () => {
     const { world } = app, scene = world.resource(EditorScene);
-    const ambient = world.resource(GlobalAmbientLight);
-    expect([ambient.color, ambient.brightness]).toEqual([0xd8e4ff, 380]);
-    const lights = world.storage(DirectionalLight);
-    const suns = [...world.query([DirectionalLight])];
-    expect(suns).toHaveLength(1);
-    expect([lights.color.get(suns[0]), lights.illuminance.get(suns[0]), lights.shadowMapsEnabled.get(suns[0])]).toEqual([0xffe8cc, 6000, 1]);
     expect(world.has(scene.camera, Tonemapping)).toBe(false);
     expect(scene.cars).toHaveLength(4);
     for (const eid of scene.cars) expect(world.has(eid, MeshInstance)).toBe(false);
 });
+
+test("Dawn renders the rider sky and restores the dark orbit image", async () => {
+    const { world } = app;
+    const orbit = await frame();
+    expect(toggleRiderView(world)).toBe(true);
+    try {
+        const rider = await frame();
+        expect(Math.max(...orbit.subarray(0, 3)), "dark orbit background").toBeLessThan(40);
+        const [r, g, b] = rider;
+        expect(r, "charcoal sky at the upper-left background pixel").toBeGreaterThan(orbit[0]);
+        expect(b).toBeLessThan(60);
+        expect(r).toBeLessThanOrEqual(g);
+        expect(g).toBeLessThanOrEqual(b);
+    } finally {
+        expect(toggleRiderView(world)).toBe(true);
+    }
+    expect(await frame()).toEqual(orbit);
+}, TIMEOUT.gpu);
 
 test("Dawn draws integrated path chords and both orientation axes into the camera", async () => {
     const { world } = app, scene = world.resource(EditorScene);
