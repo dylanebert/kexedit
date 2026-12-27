@@ -13,9 +13,10 @@ import { createRideEntity, LaneDisplay, publicationFrame, readRide, replaceRideE
 import type { SolvedRide } from "./authoring/view-wasm";
 import { TransportSystem } from "./playback";
 import { riderPose, RiderView } from "./rider-view";
-import { BlitzPlugin, BlitzView } from "./track/view";
+import { BlitzPlugin, BlitzView, setBlitzStyle, type TrackStyle } from "./track/view";
 
 export const EditorScene = { create: () => ({ camera: -1, ride: -1, cars: [] as number[], path: -1, grid: -1 }) };
+const FollowedRide = { create: () => ({ previous: undefined as { motion: string; version: number } | undefined }) };
 const TrainDisplayConfig = { create: () => ({ display: DEFAULT_TRAIN_DISPLAY }) };
 const OpeningOrbit = { create: () => ({ restoreSmoothness: undefined as number | undefined }) };
 const FinishOpeningOrbit: System = {
@@ -113,24 +114,41 @@ function mountRide(world: World, frame: RideFrame): void {
 /** Project a solved frame into the existing scene; presentation updates on the next step. */
 export function projectRideFrame(world: World, frame: RideFrame) {
     const scene = world.resource(EditorScene);
+    world.resource(FollowedRide).previous = undefined;
     if (scene.ride === -1) {
         mountRide(world, frame);
         frameRide(world);
     } else replaceRideEntity(world, scene.ride, frame);
 }
 
-/** Solve saved text and transfer the publication to the scene. */
-export function openSceneRide(world: World, read: (text: string) => SolvedRide, text: string) {
+/** Open saved text. Only native host snapshots are already validated and canonical. */
+export function openSceneRide(world: World, read: (text: string) => SolvedRide, text: string, followHost = false) {
+    const cache = world.resource(FollowedRide);
+    const followed = followHost ? splitAppearance(text) : undefined;
+    if (followed && followed.motion === cache.previous?.motion) {
+        setBlitzStyle(world, followed.style);
+        return cache.previous.version;
+    }
     const publication = read(text);
     try {
+        const style = followed ? followed.style : (JSON.parse(text) as { style?: TrackStyle }).style;
         projectRideFrame(world, publicationFrame(publication));
+        setBlitzStyle(world, style);
     } catch (error) {
         publication.dispose();
         throw error;
     }
+    cache.previous = followed && { motion: followed.motion, version: publication.version };
     return publication.version;
 }
-export type ProjectRide = (read: (text: string) => SolvedRide, text: string) => number;
+
+function splitAppearance(text: string) {
+    const { style, ...motion } = JSON.parse(text) as { style?: TrackStyle };
+    // Keep signed zero distinct. No canonical motion field contains this string.
+    return { style, motion: JSON.stringify(motion, (_, value) => Object.is(value, -0) ? "-0" : value) };
+}
+
+export type ProjectRide = (read: (text: string) => SolvedRide, text: string, followHost?: boolean) => number;
 
 // Frame the solved prefix and the visible train once, without disturbing the orbit on live edits.
 function frameRide(world: World) {

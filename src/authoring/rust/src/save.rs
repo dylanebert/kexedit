@@ -47,6 +47,17 @@ pub fn save_lane_document(doc: &LaneDocument, revision: FileRevision) -> String 
             }
         });
         save_energy(w, &doc.energy);
+        if let Some(style) = &doc.style {
+            w.field("style");
+            w.object(|w| {
+                for (slot, rgb) in crate::lane_document::STYLE_SLOTS.into_iter().zip(style) {
+                    if let Some(rgb) = rgb {
+                        w.field(slot);
+                        w.numbers(rgb);
+                    }
+                }
+            });
+        }
     })
 }
 

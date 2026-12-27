@@ -147,6 +147,39 @@ function checkHelp() {
     }
 }
 
+function editStyle(ride: string, location: string[], live: boolean) {
+    const style = { rail: [0.12, 0.62, 0.95], spine: [0.9, 0.26, 0.07], tie: [0.14, 0.75, 0.28] };
+    const apply = (ops: unknown[]) => ["apply", ...location, JSON.stringify(ops)];
+    const add = apply([{ p: ["style"], oi: style }]);
+    const inverse = cliExample(add);
+    const solveBefore = run(solve(location)).output;
+    const get = ["get", ...location];
+    const read = () => JSON.parse(run(get).output);
+    text(get, original);
+    text(add, inverse);
+    assert.deepEqual(read(), { ...JSON.parse(original), style });
+    text(get, readFileSync(join(cwd, ride), "utf8"));
+    text(solve(location), solveBefore);
+    const saved = run(get).output;
+    const reset = { p: ["style", "rail"], od: style.rail };
+    for (const [op, reason] of [
+        [{ p: ["style", "tie"], od: [0, 0, 0] }, /style.tie.*op 1/],
+        [{ p: ["style", "ties"], oi: [0, 0, 0] }, /invalid result:.*ties/],
+        [{ p: ["style", "spine"], od: style.spine, oi: [1.1, 0, 0] }, /invalid result:.*style.spine/],
+    ] as const) {
+        diagnostic(apply([reset, op]), 1, reason);
+        text(get, saved);
+        bytes(ride, saved);
+    }
+    const undo = (inverse: string) => ["undo", ...location, ...(live ? [] : [inverse])];
+    const undoReset = run(apply([reset])).output;
+    assert.deepEqual(read().style, { spine: style.spine, tie: style.tie });
+    text(undo(undoReset), saved);
+    text(undo(inverse), original);
+    bytes(ride, original);
+    if (live) diagnostic(undo(inverse), 1, /no edit in history/);
+}
+
 function editRide(ride: string, location: string[], live: boolean) {
     text(["get", ...location], original);
     const applyFromFile = (location: string[]) => ["apply", ...location, "--ops-file", editFile];
@@ -738,6 +771,7 @@ async function checkContract() {
         writeFileSync(join(cwd, editFile), `${edit}\n`);
         inspect(file);
         editRide(file[0], file, false);
+        editStyle(file[0], file, false);
         assert(!existsSync(fileLock), "file writer lock remains after undo");
 
         writeFileSync(join(cwd, "bad.kex"), "{");
@@ -764,6 +798,7 @@ async function checkContract() {
             await checkUnixSocket("live.kex", location => {
                 inspect(location);
                 editRide("live.kex", location, true);
+                editStyle("live.kex", location, true);
                 bytes("drop.kex", original);
             });
             await checkUnixSocket(partial, checkPartial);

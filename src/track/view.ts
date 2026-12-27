@@ -64,6 +64,7 @@ export const BlitzView = { create(world: World) {
         ride: -1, pending: undefined as Pending | undefined, state: {} as State,
         parts: new Map<TrackPart, RegisteredMesh>(),
         paints: new Map<BlitzOwner, MaterialHandle>(),
+        style: {} as TrackStyle,
     };
     world.onDispose(() => {
         view.state.release?.();
@@ -76,7 +77,25 @@ export const BlitzView = { create(world: World) {
 } };
 
 type View = ReturnType<typeof BlitzView.create>;
+export type TrackStyle = Partial<Record<BlitzOwner, readonly [number, number, number]>>;
+const owners = ["rail", "spine", "tie"] as const;
+const defaultSwatch = [0.48, 0.16, 0.18] as const;
 const linear = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+const baseColor = ([r, g, b]: readonly [number, number, number]): [number, number, number, number] =>
+    [linear(r), linear(g), linear(b), 1];
+
+/** Update the existing material rows, including those shared by closures. */
+export function setBlitzStyle(world: World, style: TrackStyle = {}) {
+    const view = world.resource(BlitzView);
+    for (const owner of owners) {
+        const handle = view.paints.get(owner);
+        if (!handle) continue;
+        const before = view.style[owner] ?? defaultSwatch, after = style[owner] ?? defaultSwatch;
+        if (before.some((value, i) => value !== after[i]))
+            world.resource(Materials).update(handle, { baseColor: baseColor(after) });
+    }
+    view.style = style;
+}
 
 function register(world: World, { mesh, dispose }: { mesh: Mesh; dispose: Release }): RegisteredMesh {
     const registry = world.resource(Meshes);
@@ -109,11 +128,9 @@ function publish(world: World, view: View, assembly: BlitzAssembly, { walls, par
         world.add(eid, MeshMaterial, view.paints.get(owner)!);
     }
     try {
-        for (const owner of ["rail", "spine", "tie"] as const) if (!view.paints.has(owner)) {
-            // Legacy authored RGB swatch is interpreted as sRGB; Shallot takes linear RGB.
-            const [r, g, b, a] = assembly.swatches[owner];
+        for (const owner of owners) if (!view.paints.has(owner)) {
             view.paints.set(owner, world.resource(Materials).add(StandardMaterial({
-                baseColor: [linear(r), linear(g), linear(b), a], perceptualRoughness: 0.5,
+                baseColor: baseColor(view.style[owner] ?? defaultSwatch), perceptualRoughness: 0.5,
             })));
         }
         for (const [part, staged] of parts) rigid.set(part, register(world, staged));

@@ -39,7 +39,7 @@
                     initialize(world) {
                         attachCanvas(world, world.resource(EditorScene).camera, canvas);
                         transport.bind(world, () => toggleRiderView(world));
-                        if (active()) onProject((read, text) => openSceneRide(world, read, text));
+                        if (active()) onProject((read, text, followHost) => openSceneRide(world, read, text, followHost));
                     },
                     systems: [{
                         name: "KexEditFirstFrame", group: "draw", update(world) {

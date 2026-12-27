@@ -16,14 +16,13 @@ test("straight: exact 25–75 cut and 1 m zero-phase stations at 100 Hz and 6 m/
     expect(parts.slice(-3).every(p => p.frame === frames.at(-1))).toBe(true);
 });
 
-test("straight: default legacy medium phase, shared tie geometry and individual swatch owners", () => {
-    const { parts, swatches } = resolveBlitz(straight(200));
+test("straight: default legacy medium phase, shared tie geometry and individual part owners", () => {
+    const { parts } = resolveBlitz(straight(200));
     const ties = parts.slice(3, -3);
     expect(ties.map(p => -p.frame.position[2])).toEqual(Array.from({ length: 12 }, (_, i) => i + 0.5));
     expect(ties.every(p => p.mesh === ties[0].mesh && p.owner === "tie")).toBe(true);
     expect(parts.slice(0, 3).map(p => p.owner)).toEqual(["tie", "rail", "spine"]);
     expect(parts.slice(-3).map(p => p.owner)).toEqual(["tie", "rail", "spine"]);
-    expect(swatches).toEqual({ rail: [0.48, 0.16, 0.18, 1], spine: [0.48, 0.16, 0.18, 1], tie: [0.48, 0.16, 0.18, 1] });
     // Round 3.5 to 4, but also round 2.5 to 2 and 4.5 to 4.
     const half = (length: number) => resolveBlitz(motionFixture(1, t => [[0, 0, -t*length], level]));
     expect([1.25, 1.75, 2.25].map(length => half(length).parts.length - 6)).toEqual([1, 2, 2]);

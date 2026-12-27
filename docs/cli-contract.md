@@ -187,6 +187,10 @@ Each op has a path "p" of member names and list indices, and one change:
   "li" inserts a list item at an index; "ld" removes one.
 A mismatched "od" or "ld" refuses the whole edit.
 
+Appearance: optional "style" members "rail", "spine", "tie" take
+three sRGB numbers in [0, 1]. Add the object if absent; delete an override
+to restore its default. An invalid result refuses the whole edit.
+
 Shapes:
 bezier takes params [c1, c2], absolute cubic controls in the transition's units;
 linear, smoothstep, sineInOut, quadIn, quadOut, smootherstep take params null.
@@ -262,6 +266,24 @@ $ kexedit apply --target ride.sock '[{"p":["initial","speed"],"od":6.7,"oi":0}]'
 [{"p":["initial","speed"],"od":0,"oi":6.7}]
 $ kexedit undo --target ride.sock > /dev/null
 ```
+
+## Track appearance
+
+On a v5 ride with no `style`, add the overrides together. `get` shows only
+saved overrides, not the defaults. Each color is an opaque sRGB triple in
+red, green, blue order. Rail and spine colors include their end caps;
+tie color includes the end ties.
+
+```console
+$ kexedit apply drop.kex '[{"p":["style"],"oi":{"rail":[0.12,0.62,0.95],"spine":[0.9,0.26,0.07],"tie":[0.14,0.75,0.28]}}]'
+[{"p":["style"],"od":{"rail":[0.12,0.62,0.95],"spine":[0.9,0.26,0.07],"tie":[0.14,0.75,0.28]}}]
+$ kexedit apply --target ride.sock '[{"p":["style"],"oi":{"rail":[0.12,0.62,0.95],"spine":[0.9,0.26,0.07],"tie":[0.14,0.75,0.28]}}]'
+[{"p":["style"],"od":{"rail":[0.12,0.62,0.95],"spine":[0.9,0.26,0.07],"tie":[0.14,0.75,0.28]}}]
+```
+
+To reset the rail alone, delete the saved value with
+`[{"p":["style","rail"],"od":[0.12,0.62,0.95]}]`. Use the printed inverse
+for file undo or `kexedit undo --target ride.sock` for hosted undo.
 
 ## Distance preview
 

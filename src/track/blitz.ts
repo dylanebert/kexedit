@@ -45,8 +45,6 @@ export interface BlitzAssembly {
     readonly walls: readonly { readonly owner: BlitzOwner; readonly profile: TrackProfile }[];
     /** Mesh objects are shared; each placement uses a frame directly, without recentering. */
     readonly parts: readonly { readonly owner: BlitzOwner; readonly mesh: TrackPart; readonly frame: TrackFrame }[];
-    /** Legacy Unity _Color swatches, not a declaration of linear glTF base color. */
-    readonly swatches: Readonly<Record<BlitzOwner, readonly [number, number, number, number]>>;
 }
 
 const walls = [{ owner: "rail", profile: rail }, { owner: "spine", profile: spine }] as const;
@@ -55,8 +53,6 @@ const edgeLength = Math.max(...walls.flatMap(({ profile }) => profile.contours.f
     const [x, y] = profile.points[from], [u, v] = profile.points[to];
     return Math.hypot(x - u, y - v);
 })));
-const swatch = [0.48, 0.16, 0.18, 1] as const;
-const swatches = { rail: swatch, spine: swatch, tie: swatch };
 const fail = (why: string): never => { throw new Error(`Blitz track: ${why}`); };
 const lerp = (a: Vec3, b: Vec3, u: number): Vec3 => [
     a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1]), a[2] + u * (b[2] - a[2]),
@@ -184,5 +180,5 @@ export function resolveBlitz(trajectory: Trajectory, cut?: readonly [number, num
         { owner: "rail", mesh: railEnd, frame: end },
         { owner: "spine", mesh: spineEnd, frame: end },
     );
-    return { frames, walls, parts, swatches };
+    return { frames, walls, parts };
 }

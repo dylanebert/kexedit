@@ -78,7 +78,7 @@
         }, ({ read, text }) => {
             if (!project) throw new Error("Ride open was superseded");
             onProjectAttempt?.();
-            const version = project(read, text);
+            const version = project(read, text, hosted);
             transport.setObservationOffset(offset);
             // Opening starts paused at zero; a followed host edit keeps the person's playback.
             if (rewind) transport.setPlaying(false);

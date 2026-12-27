@@ -87,6 +87,58 @@ fn compare(case: &str, expected: &str) {
 }
 
 #[test]
+fn style_is_an_atomic_optional_override() {
+    let source = open(RIDE);
+    let edit = |doc: &LaneDocument, text: &str| {
+        let ops = parse_unique_json(text).unwrap();
+        apply_lane_batch(doc, &ops, components(&ops))
+            .map_err(|error| String::from_utf16_lossy(&error))
+    };
+    let (edited, inverse) = edit(
+        &source,
+        r#"[
+        {"p":["style"],"oi":{"rail":[0,0.25,1]}},
+        {"p":["style","spine"],"oi":[0.8,0.1,0]},
+        {"p":["style","tie"],"oi":[0,1,0]}
+    ]"#,
+    )
+    .unwrap();
+    assert_eq!(
+        edited.style,
+        Some([
+            Some([0., 0.25, 1.]),
+            Some([0.8, 0.1, 0.]),
+            Some([0., 1., 0.])
+        ])
+    );
+    let reopened = open(&save(&edited));
+    let (restored, _) = apply_lane_batch(&reopened, &inverse, components(&inverse)).unwrap();
+    assert_eq!(save(&restored), save(&source));
+    let before = save(&reopened);
+    for (bad, reason) in [
+        (
+            r#"{"p":["style","spine"],"od":[0,0,0]}"#,
+            "op 1: stale old value",
+        ),
+        (r#"{"p":["style","cap"],"oi":[0,0,0]}"#, "cap"),
+        (
+            r#"{"p":["style","tie"],"od":[0,1,0],"oi":[0,1.01,0]}"#,
+            "[0, 1]",
+        ),
+        (
+            r#"{"p":["style","tie"],"od":[0,1,0],"oi":[0,1,0,1]}"#,
+            "style.tie",
+        ),
+    ] {
+        let batch = format!(r#"[{{"p":["style","rail"],"od":[0,0.25,1]}},{bad}]"#);
+        assert!(edit(&reopened, &batch).unwrap_err().contains(reason));
+        assert_eq!(save(&reopened), before);
+    }
+    let (reset, _) = edit(&reopened, r#"[{"p":["style","rail"],"od":[0,0.25,1]}]"#).unwrap();
+    assert_eq!(reset.style.unwrap()[0], None);
+}
+
+#[test]
 fn dependent_replacements() {
     compare(
         CASES.lines().next().unwrap(),

@@ -89,6 +89,10 @@ Each op has a path \"p\" of member names and list indices, and one change:
   \"li\" inserts a list item at an index; \"ld\" removes one.
 A mismatched \"od\" or \"ld\" refuses the whole edit.
 
+Appearance: optional \"style\" members \"rail\", \"spine\", \"tie\" take
+three sRGB numbers in [0, 1]. Add the object if absent; delete an override
+to restore its default. An invalid result refuses the whole edit.
+
 Shapes:
 bezier takes params [c1, c2], absolute cubic controls in the transition's units;
 linear, smoothstep, sineInOut, quadIn, quadOut, smootherstep take params null.

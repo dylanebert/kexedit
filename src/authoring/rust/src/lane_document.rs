@@ -10,6 +10,26 @@ pub struct LaneDocument {
     pub initial_lanes: [Option<LaneSeed>; 4],
     pub transitions: Vec<Transition>,
     pub energy: Energy,
+    /// Optional presentation overrides in rail, spine, tie order (sRGB).
+    pub style: Option<[Option<[f64; 3]>; 3]>,
+}
+
+pub(crate) const STYLE_SLOTS: [&str; 3] = ["rail", "spine", "tie"];
+
+fn read_style(json: &Json, node: Node) -> Result<[Option<[f64; 3]>; 3], StateError> {
+    let style = fields(json, Some(node), "style", &[], &STYLE_SLOTS)?;
+    let mut colors = [None; 3];
+    for (slot, color) in STYLE_SLOTS.into_iter().zip(&mut colors) {
+        if let Some(value) = member(style, slot) {
+            let at = format!("style.{slot}");
+            let rgb: [f64; 3] = tuple(json, value, &at)?;
+            if !rgb.iter().all(|v| (0.0..=1.0).contains(v)) {
+                return Err(invalid(&at, "expected sRGB channels in [0, 1]"));
+            }
+            *color = Some(rgb);
+        }
+    }
+    Ok(colors)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -215,7 +235,7 @@ pub(crate) fn read_lane_document_order(json: &Json) -> Result<(LaneDocument, boo
             "transitions",
             "energy",
         ],
-        &[],
+        &["style"],
     )?;
     let get = |name| member(root, name).unwrap();
     if !matches!(json.get(get("version")), Value::Number(5.0)) {
@@ -284,6 +304,9 @@ pub(crate) fn read_lane_document_order(json: &Json) -> Result<(LaneDocument, boo
             initial_lanes,
             transitions: ordered.into_iter().map(|(_, entry)| entry).collect(),
             energy,
+            style: member(root, "style")
+                .map(|node| read_style(json, node))
+                .transpose()?,
         },
         canonical_order,
     ))

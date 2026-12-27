@@ -1,0 +1,14 @@
+{
+  "kex": 1,
+  "version": 5,
+  "initial": { "position": [0, 1.5, 0], "rotation": [0, 0, 0, 1], "speed": 6 },
+  "constants": { "g": 9.81, "heartToCom": 0, "mass": 500, "friction": 0, "drag": 0, "heartToRail": -0.4 },
+  "length": 160,
+  "initialLanes": {
+    "pitch": { "quantity": "pitchRadPerSecond", "value": 0.12 },
+    "yaw": { "quantity": "yawRadPerSecond", "value": -0.8 },
+    "roll": { "quantity": "rollRadPerSecond", "value": 0.28 }
+  },
+  "transitions": [],
+  "energy": { "kind": "driven", "target": 6, "accel": 2 }
+}

@@ -5,6 +5,7 @@ import { createServer } from "node:http";
 import { join } from "node:path";
 import { createInterface } from "node:readline";
 import { expect, test } from "@playwright/test";
+import { PNG } from "pngjs";
 import pkg from "../package.json" with { type: "json" };
 import { parseObserve } from "../scripts/native-inspection";
 import { cli } from "./native-cli";
@@ -214,6 +215,58 @@ for (const isolated of [false, true]) test(`host view follows apply, undo and pl
     } finally {
         await rm(dir, { recursive: true, force: true });
     }
+});
+
+test("a hosted paint edit changes the canvas without allocating Blitz geometry", async ({ page }) => {
+    await page.addInitScript(() => {
+        const original = GPUDevice.prototype.createBuffer;
+        Reflect.set(window, "blitzAllocations", 0);
+        GPUDevice.prototype.createBuffer = function (descriptor) {
+            if (descriptor.label?.startsWith("Blitz ")) {
+                Reflect.set(window, "blitzAllocations", Reflect.get(window, "blitzAllocations") + 1);
+            }
+            return original.call(this, descriptor);
+        };
+    });
+    const dir = await socketDir();
+    const ride = join(dir, "ride.kex"), target = join(dir, "ride.sock");
+    const remote = (verb: string, ...args: string[]) => execFileSync(cli, [verb, "--target", target, ...args]);
+    try {
+        await copyFile("src/track/paint-arc.kex", ride);
+        const host = startView(dir, ride, target);
+        const exited = once(host, "exit");
+        const output = createInterface({ input: host.stdout });
+        try {
+            const { value: url } = await output[Symbol.asyncIterator]().next();
+            await page.goto(url);
+            const allocations = () => page.evaluate(() => Reflect.get(window, "blitzAllocations") as number);
+            await expect.poll(allocations).toBeGreaterThan(0);
+            const canvas = page.locator("canvas");
+            const blueRail = async () => {
+                const { data } = PNG.sync.read(await canvas.screenshot());
+                let count = 0;
+                for (let i = 0; i < data.length; i += 4) {
+                    const r = data[i], g = data[i+1], b = data[i+2];
+                    if (b > r + 50 && g > r + 30 && b > g + 15) count++;
+                }
+                return count;
+            };
+            const before = await blueRail();
+            const constructed = await allocations();
+            remote("apply", '[{"p":["style"],"oi":{"rail":[0.12,0.62,0.95]}}]');
+            await expect.poll(blueRail).toBeGreaterThan(before + 100);
+            expect(await allocations()).toBe(constructed);
+            remote("undo");
+            await expect.poll(blueRail).toBe(before);
+            expect(await allocations()).toBe(constructed);
+            remote("stop");
+            expect((await exited)[0]).toBe(0);
+        } finally {
+            output.close();
+            host.kill("SIGTERM");
+            await exited;
+        }
+    } finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test("a ride read failure offers copyable diagnostics", async ({ page, context }) => {
