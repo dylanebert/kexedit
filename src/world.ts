@@ -13,6 +13,7 @@ import { createRideEntity, LaneDisplay, publicationFrame, readRide, replaceRideE
 import type { SolvedRide } from "./authoring/view-wasm";
 import { TransportSystem } from "./playback";
 import { riderPose, RiderView } from "./rider-view";
+import { BlitzPlugin, BlitzView } from "./track/view";
 
 export const EditorScene = { create: () => ({ camera: -1, ride: -1, cars: [] as number[], path: -1, grid: -1 }) };
 const TrainDisplayConfig = { create: () => ({ display: DEFAULT_TRAIN_DISPLAY }) };
@@ -88,6 +89,7 @@ function gizmo(world: World, asset: GizmoAsset): number {
 function mountRide(world: World, frame: RideFrame): void {
     const scene = world.resource(EditorScene);
     scene.ride = createRideEntity(world, frame);
+    world.resource(BlitzView).ride = scene.ride;
     const ride = frame.pathSource;
     const published = ride?.path();
     const asset = published ? pathGizmo(published.path) : new GizmoAsset();
@@ -188,7 +190,7 @@ export function liveRideStartup<T>(initial: () => T | undefined, latest: () => T
 export function editorWorld(initialRide?: () => RideFrame, ranges: DisplayRanges = {},
     train: TrainDisplay = DEFAULT_TRAIN_DISPLAY): Plugin {
     return {
-        name: "KexEditView", dependencies: [PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin],
+        name: "KexEditView", dependencies: [PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin, BlitzPlugin],
         systems: [RiderCamera, FinishOpeningOrbit],
         initialize(world) {
             world.resource(LaneDisplay).ranges = ranges;

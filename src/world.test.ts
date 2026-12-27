@@ -13,8 +13,10 @@ import { sampledFixture, straightRates } from "./testing/sampled-ride";
 import { TransportSystem } from "./playback";
 import type { Intent } from "./trajectory/motion-types";
 
-test("the editor composes the published grid, orbit and integrated path plugins", () => {
-    expect(editorWorld().dependencies).toEqual([PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin]);
+import { BlitzPlugin } from "./track/view";
+
+test("the editor composes grid, orbit, heartline and retained track", () => {
+    expect(editorWorld().dependencies).toEqual([PresentationPlugin, TransportObservationPlugin, OrbitPlugin, GridPlugin, BlitzPlugin]);
 });
 
 test("rider camera derives the solved midpoint at a scrubbed fractional playhead without a GPU", () => {
