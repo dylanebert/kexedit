@@ -1,10 +1,11 @@
 import { Materials, Meshes, MeshInstance, MeshMaterial, StandardMaterial, Transform,
-    type Plugin, type System, type World } from "@dylanebert/shallot";
-import type { MeshHandle } from "@dylanebert/shallot/mesh";
-import { StandardRenderingPlugin, type MaterialHandle } from "@dylanebert/shallot/standard/rendering";
+    type EntityRef, type Plugin, type System, type World } from "@dylanebert/shallot";
+import type { Mesh, MeshHandle } from "@dylanebert/shallot/mesh";
+import { MeshPreprocessSystem, StandardRenderingPlugin, type MaterialHandle } from "@dylanebert/shallot/standard/rendering";
 import { RideExecutions, RideHeader, RidePlugin, type RideFrame } from "../ride";
 import { resolveBlitz, type BlitzAssembly, type BlitzOwner, type TrackPart, type TrackFrame } from "./blitz";
-import { checkBlitzCapacity, packBlitzPart, packBlitzWall, uploadBlitzMesh } from "./mesh";
+import { checkBlitzCapacity, packBlitzPart, uploadBlitzMesh } from "./mesh";
+import { allocateBlitzWall, initializeBlitzWalls, prepareBlitzWall } from "./wall-gpu";
 
 function revision(world: World, eid: number) {
     const frame = world.exists(eid) && world.has(eid, RideHeader) ? world.resource(RideExecutions).get(eid) : undefined;
@@ -54,7 +55,7 @@ export function syncBlitz(state: State, current: () => Revision,
 type RegisteredMesh = { handle: MeshHandle; release: Release };
 export const BlitzView = { create(world: World) {
     const view = {
-        ride: -1, state: {} as State,
+        ride: -1, emitters: [] as ((world: World) => void)[], state: {} as State,
         parts: new Map<TrackPart, RegisteredMesh>(),
         paints: new Map<BlitzOwner, MaterialHandle>(),
     };
@@ -71,8 +72,7 @@ export const BlitzView = { create(world: World) {
 type View = ReturnType<typeof BlitzView.create>;
 const linear = (v: number) => v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
 
-function register(world: World, name: string, packed: ReturnType<typeof packBlitzWall>): RegisteredMesh {
-    const { mesh, dispose } = uploadBlitzMesh(world, name, packed);
+function register(world: World, { mesh, dispose }: { mesh: Mesh; dispose: Release }): RegisteredMesh {
     const registry = world.resource(Meshes);
     try {
         const handle = registry.add(mesh);
@@ -87,15 +87,19 @@ function register(world: World, name: string, packed: ReturnType<typeof packBlit
 }
 
 function submit(world: World, view: View, assembly: BlitzAssembly,
-    walls: ReturnType<typeof packBlitzWall>[], parts: Map<TrackPart, ReturnType<typeof packBlitzPart>>) {
-    const entities: number[] = [], sweeps: RegisteredMesh[] = [];
+    walls: ReturnType<typeof prepareBlitzWall>[], parts: Map<TrackPart, ReturnType<typeof packBlitzPart>>) {
+    const entities: EntityRef[] = [], sweeps: RegisteredMesh[] = [];
     const release = () => {
-        if (!world.disposed) for (const eid of entities) if (world.exists(eid)) world.destroy(eid);
+        view.emitters.length = 0;
+        if (!world.disposed) for (const ref of entities) {
+            const eid = world.resolve(ref);
+            if (eid) world.destroy(eid);
+        }
         for (const mesh of sweeps) mesh.release();
     };
     function place(owner: BlitzOwner, mesh: MeshHandle, frame?: TrackFrame) {
         const eid = world.create();
-        entities.push(eid);
+        entities.push(world.ref(eid));
         world.add(eid, Transform, frame && { translation: frame.position, rotation: frame.rotation });
         world.add(eid, MeshInstance, { mesh });
         world.add(eid, MeshMaterial, view.paints.get(owner)!);
@@ -108,9 +112,11 @@ function submit(world: World, view: View, assembly: BlitzAssembly,
                 baseColor: [linear(r), linear(g), linear(b), a], perceptualRoughness: 0.5,
             })));
         }
-        for (const [part, packed] of parts) view.parts.set(part, register(world, "Blitz rigid part", packed));
+        for (const [part, packed] of parts) view.parts.set(part, register(world, uploadBlitzMesh(world, "Blitz rigid part", packed)));
         assembly.walls.forEach(({ owner }, i) => {
-            const mesh = register(world, `Blitz ${owner} walls`, walls[i]);
+            const wall = allocateBlitzWall(world, `Blitz ${owner} walls`, walls[i]);
+            const mesh = register(world, wall);
+            view.emitters.push(wall.emit);
             sweeps.push(mesh);
             place(owner, mesh.handle);
         });
@@ -131,7 +137,7 @@ export const BlitzSyncSystem: System = {
         syncBlitz(view.state, () => revision(world, view.ride), ({ trajectory }) => {
             const assembly = resolveBlitz(trajectory);
             checkBlitzCapacity(assembly, world.gpu.device.limits);
-            const walls = assembly.walls.map(({ profile }) => packBlitzWall(assembly.frames, profile));
+            const walls = assembly.walls.map(({ profile }) => prepareBlitzWall(assembly.frames, profile));
             const parts = new Map<TrackPart, ReturnType<typeof packBlitzPart>>();
             for (const { mesh } of assembly.parts) if (!view.parts.has(mesh) && !parts.has(mesh))
                 parts.set(mesh, packBlitzPart(mesh));
@@ -140,6 +146,17 @@ export const BlitzSyncSystem: System = {
     },
 };
 
+export const BlitzEmitSystem: System = {
+    name: "KexEditBlitzEmit", group: "draw", before: [MeshPreprocessSystem],
+    update(world) {
+        const { emitters } = world.resource(BlitzView);
+        if (!emitters.length) return;
+        for (const emit of emitters) emit(world);
+        world.onFrameSubmit(() => { emitters.length = 0; });
+    },
+};
+
 export const BlitzPlugin: Plugin = {
-    name: "KexEditBlitz", dependencies: [RidePlugin, StandardRenderingPlugin], systems: [BlitzSyncSystem],
+    name: "KexEditBlitz", dependencies: [RidePlugin, StandardRenderingPlugin], systems: [BlitzSyncSystem, BlitzEmitSystem],
+    initialize: initializeBlitzWalls,
 };

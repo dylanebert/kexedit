@@ -1,13 +1,14 @@
 import { Meshes, MeshInstance, MeshMaterial, Transform } from "@dylanebert/shallot";
 import { Orbit } from "@dylanebert/shallot/extras";
 import type { Mesh, MeshHandle } from "@dylanebert/shallot/mesh";
+import { MeshPreprocessSystem } from "@dylanebert/shallot/standard/rendering";
 import { attachTexture, captureTexture } from "@dylanebert/shallot/rendering";
 import { openGpuApp } from "@dylanebert/shallot/testing/gpu";
 import { expect, test } from "bun:test";
 import { EditorScene, editorWorld, projectRideFrame } from "../world";
 import { createTransport } from "../transport";
 import { motionFixture, level, straight } from "./fixture";
-import { BlitzView } from "./view";
+import { BlitzEmitSystem, BlitzView } from "./view";
 import { resolveBlitz } from "./blitz";
 import type { Vec3 } from "../path/path";
 
@@ -62,8 +63,22 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
     try {
         attachTexture(world, scene.camera, { width: 256, height: 192 });
         publish();
+        const abort = { name: "abort after Blitz compute", group: "draw" as const,
+            after: [BlitzEmitSystem], before: [MeshPreprocessSystem],
+            update() { throw Error("abort Blitz draw"); },
+        };
+        world.addSystem(abort);
+        try { expect(() => world.step(0)).toThrow("abort Blitz draw"); }
+        finally { world.removeSystem(abort); }
+        expect(view.emitters).toHaveLength(2);
+        const pending = [...meshes].find(m => m.name === "Blitz rail walls")!;
+        for (const stream of [pending.vertices, pending.position!, pending.indices]) {
+            expect(new Uint32Array(await readBuffer(device, stream.buffer)).every(word => word === 0)).toBe(true);
+        }
         await draw();
         expect(view.state.diagnostic).toBeUndefined();
+        expect([...meshes].find(m => m.name === pending.name)).toBe(pending);
+        expect(view.emitters).toHaveLength(0);
         expect(view.parts.size).toBe(7);
         expect(view.paints.size).toBe(3);
         expect(new Set([...view.paints.values()].map(p => p.material)).size).toBe(3);
@@ -138,7 +153,13 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
         expect(meshes.get(old[0]!)!.vertices.destroyed).toBe(false);
         const rigid = [...view.parts.values()];
         const sweep = meshes.get(old[0]!)!;
+        const replaced = visible.at(-1)!;
+        world.destroy(replaced);
+        const unrelated = world.create();
+        expect(unrelated).toBe(replaced);
         publish(straight(10, "stalled")); await draw();
+        expect(world.exists(unrelated)).toBe(true);
+        expect(world.has(unrelated, MeshInstance)).toBe(false);
         expect(handles().length).toBeLessThan(old.length);
         expect(meshes.has(old[0]!)).toBe(false);
         expect(sweep.vertices.destroyed).toBe(true);
@@ -182,4 +203,48 @@ test("Dawn publishes authored Blitz streams, retains them on playback, and retir
     }
     expect(last?.vertices.destroyed).toBe(true);
     expect(view.parts.size).toBe(0);
+}, 20_000);
+
+test("Dawn: 7.5 km GPU wall streams fit capacity and retain packed precision", async () => {
+    const app = await openGpuApp({ plugins: [editorWorld()] });
+    const { world } = app, { device, adapter } = world.gpu;
+    const count = 30_000, pitch = 0.32, c = Math.cos(pitch), s = Math.sin(pitch);
+    const ride = motionFixture(count, t => [[0, 1, -t/4], [Math.sin(pitch/2), 0, 0, Math.cos(pitch/2)]],
+        0, "complete", t => t/4);
+    device.pushErrorScope("out-of-memory");
+    device.pushErrorScope("validation");
+    try {
+        projectRideFrame(world, { trajectory: ride, length: count, lanes: { pitch: [], yaw: [], roll: [], speed: [] } });
+        const start = performance.now();
+        world.step(0);
+        await world.frameFence;
+        const elapsed = performance.now() - start;
+        expect(world.resource(BlitzView).state.diagnostic).toBeUndefined();
+        const meshes = [...world.resource(Meshes)].filter(m => m.name.startsWith("Blitz"));
+        const bytes = meshes.reduce((total, m) => total + m.vertices.buffer.size + m.position!.buffer.size +
+            m.indices.buffer.size + m.quant!.buffer.size, 0);
+        expect(bytes).toBe(123_965_136);
+        let worst = 0;
+        for (const { owner, profile } of resolveBlitz(ride).walls) {
+            const mesh = meshes.find(m => m.name === `Blitz ${owner} walls`)!;
+            const position = new Uint32Array(await readBuffer(device, mesh.position!.buffer));
+            const quant = new Float32Array(await readBuffer(device, mesh.quant!.buffer));
+            const corners = profile.contours.flatMap(contour => contour.flatMap(({ from, to }) => [profile.points[from], profile.points[to]]));
+            let i = 0;
+            for (let ring = 0; ring <= count; ring++) for (const [x, y] of corners) {
+                const xy = position[i++], z = position[i++], base = (z >>> 16) * 12;
+                const decode = (word: number, axis: number) => Math.fround(quant[base + axis] +
+                    Math.fround(Math.fround(word / 65535)*quant[base + axis + 4]));
+                worst = Math.max(worst, Math.hypot(decode(xy & 65535, 0)-x, decode(xy >>> 16, 1)-(1+c*y),
+                    decode(z & 65535, 2)-(s*y-ring/4)));
+            }
+        }
+        console.info(`Blitz GPU 7.5 km (${adapter?.identity}): ${bytes} output bytes, ${elapsed.toFixed(1)} ms publication, ${worst*1000} mm worst decoded error`);
+        expect(worst).toBeLessThan(0.00025);
+    } finally {
+        const validation = await device.popErrorScope(), memory = await device.popErrorScope();
+        app.dispose();
+        expect(validation).toBeNull();
+        expect(memory).toBeNull();
+    }
 }, 20_000);

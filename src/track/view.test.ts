@@ -2,7 +2,8 @@ import { expect, test } from "bun:test";
 import type { RideFrame } from "../ride";
 import { resolveBlitz } from "./blitz";
 import { motionFixture } from "./fixture";
-import { checkBlitzCapacity, packBlitzWall } from "./mesh";
+import { checkBlitzCapacity } from "./mesh";
+import { prepareBlitzWall } from "./wall-gpu";
 import { syncBlitz } from "./view";
 
 test("Blitz invalidates by source and generation; stale or refused work cannot remain current", () => {
@@ -60,11 +61,18 @@ test("a forward reference with an inside rail travelling backward refuses the wa
         return [[radius*(Math.cos(a)-1), 0, -radius*Math.sin(a)], [0, Math.sin(a/2), 0, Math.cos(a/2)]];
     }, 0);
     const assembly = resolveBlitz(ride);
-    expect(() => packBlitzWall(assembly.frames, assembly.walls[0].profile)).toThrow("wall folds or collapses");
+    expect(() => prepareBlitzWall(assembly.frames, assembly.walls[0].profile)).toThrow("wall folds or collapses");
 });
 
-test("7.5 km ride fits bounded streams with submillimeter packed geometry on all axes", () => {
-    const pitch = 0.32, c = Math.cos(pitch), s = Math.sin(pitch);
+test("a positive chord that collapses on the packed lattice refuses publication", () => {
+    const { walls } = resolveBlitz(motionFixture(2, t => [[0, 1, -t], [0, 0, 0, 1]], 0));
+    const frames = [4000, 4000.00001].map((z, i) => ({ position: [0, 0, -z] as const,
+        rotation: [0, 0, 0, 1] as const, distance: i * 0.00001 }));
+    expect(() => prepareBlitzWall(frames, walls[0].profile)).toThrow("wall folds or collapses");
+});
+
+test("7.5 km ride preflights stream limits; remote walls refuse inadequate float precision", () => {
+    const pitch = 0.32;
     const ride = motionFixture(30_000, t => [[0, 1, -t/4], [Math.sin(pitch/2), 0, 0, Math.cos(pitch/2)]], 0,
         "complete", t => t/4);
     const assembly = resolveBlitz(ride);
@@ -72,21 +80,10 @@ test("7.5 km ride fits bounded streams with submillimeter packed geometry on all
     expect(bytes).toBeLessThan(128 << 20);
     expect(() => checkBlitzCapacity(assembly, { maxBufferSize: 256 << 20, maxStorageBufferBindingSize: 16 << 20 }))
         .toThrow("device storage capacity");
-    let worst = 0;
-    for (const { profile } of assembly.walls) {
-        const packed = packBlitzWall(assembly.frames, profile);
-        const corners = profile.contours.flatMap(contour => contour.flatMap(({ from, to }) => [profile.points[from], profile.points[to]]));
-        let j = 0;
-        for (let ring = 0; ring <= 30_000; ring++) for (const [x, y] of corners) {
-            const xy = packed.position[j++], z = packed.position[j++];
-            const q = (z >>> 16) * 12;
-            const decode = (word: number, axis: number) => Math.fround(packed.quant[q + axis] + word / 65535 * packed.quant[q + 4 + axis]);
-            worst = Math.max(worst, Math.hypot(decode(xy & 65535, 0) - x,
-                decode(xy >>> 16, 1) - (1 + c*y), decode(z & 65535, 2) - (s*y - ring/4)));
-        }
-    }
-    console.info(`Blitz 7.5 km: ${bytes} stream bytes, worst decoded error ${worst * 1000} mm`);
-    expect(worst).toBeLessThan(0.00025);
+    const peak = resolveBlitz(motionFixture(32_000, t => [[0, 1, -t/4], [0, 0, 0, 1]], 0,
+        "complete", t => t/4));
+    expect(() => checkBlitzCapacity(peak, { maxBufferSize: 256 << 20, maxStorageBufferBindingSize: 128 << 20 }))
+        .toThrow("publication peak");
     const remote = resolveBlitz(motionFixture(2, t => [[100_000, 1, -t], [0, 0, 0, 1]], 0));
-    expect(() => packBlitzWall(remote.frames, remote.walls[0].profile)).toThrow("precision budget");
+    expect(() => prepareBlitzWall(remote.frames, remote.walls[0].profile)).toThrow("precision budget");
 }, 10_000);
