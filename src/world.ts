@@ -7,7 +7,7 @@ import { CameraBackground } from "@dylanebert/shallot/standard/rendering";
 import { Grid, GridPlugin } from "@dylanebert/shallot-grid";
 import { poseAt, type Vec3 } from "./path/path";
 import { PathGeometry, pathGizmo } from "./path/view";
-import { CAR_EDGE_WIDTH, carStations, carWireframe, DEFAULT_TRAIN_DISPLAY, minimumTrainLength, openingTrainCorners, PresentationPlugin, TrainCar, type TrainDisplay } from "./presentation";
+import { CAR_EDGE_WIDTH, carStations, carWireframe, DEFAULT_TRAIN_DISPLAY, minimumTrainLength, openingTrainCorners, PresentationPlugin, savedTrain, TrainCar, type TrainDisplay } from "./presentation";
 import { TransportObservationPlugin } from "./transport";
 import type { DisplayRanges } from "./timeline/lanes";
 import { createRideEntity, LaneDisplay, publicationFrame, readRide, replaceRideEntity, type RideFrame } from "./ride";
@@ -18,7 +18,10 @@ import { BlitzPlugin, BlitzView, setBlitzStyle, type TrackStyle } from "./track/
 
 export const EditorScene = { create: () => ({ camera: -1, ride: -1, cars: [] as number[], path: -1, grid: -1 }) };
 const FollowedRide = { create: () => ({ previous: undefined as { motion: string; version: number } | undefined }) };
-const TrainDisplayConfig = { create: () => ({ display: DEFAULT_TRAIN_DISPLAY }) };
+const TrainDisplayConfig = { create: () => ({
+    fallback: DEFAULT_TRAIN_DISPLAY, display: DEFAULT_TRAIN_DISPLAY,
+    wireframes: [] as { asset: GizmoAsset; handle: number }[],
+}) };
 const OpeningOrbit = { create: () => ({ restoreSmoothness: undefined as number | undefined }) };
 const FinishOpeningOrbit: System = {
     name: "KexEditFinishOpeningOrbit", group: "draw", update(world) {
@@ -108,7 +111,14 @@ function mountRide(world: World, frame: RideFrame): void {
     world.resource(PathGeometry).set(scene.ride, { asset, ride, generation: published?.generation ?? 0 });
     scene.grid = world.create();
     world.add(scene.grid, Grid);
-    const display = world.resource(TrainDisplayConfig).display;
+}
+
+function setTrain(world: World, train?: TrainDisplay) {
+    const scene = world.resource(EditorScene), config = world.resource(TrainDisplayConfig);
+    const display = train ?? config.fallback;
+    if (scene.cars.length && (display === config.display || JSON.stringify(display) === JSON.stringify(config.display))) return;
+    config.display = display;
+    for (const eid of scene.cars) world.destroy(eid);
     const minimumLength = minimumTrainLength(display);
     scene.cars = carStations(display).map((station, i) => {
         const car = display.cars[i];
@@ -116,19 +126,27 @@ function mountRide(world: World, frame: RideFrame): void {
         world.add(eid, Transform);
         const [x, y, z] = car.offset;
         world.add(eid, TrainCar, { ride: scene.ride, station, wheelbase: car.wheelbase, x, y, z, minimumLength });
-        world.add(eid, Gizmo, { handle: registerGizmo(world, carWireframe(car)), width: CAR_EDGE_WIDTH, opacity: 0 });
+        // Registered assets live for the world lifetime. Reuse each slot across live edits.
+        if (!config.wireframes[i]) {
+            const asset = new GizmoAsset();
+            config.wireframes[i] = { asset, handle: registerGizmo(world, asset) };
+        }
+        const { asset, handle } = config.wireframes[i];
+        carWireframe(car, asset);
+        world.add(eid, Gizmo, { handle, width: CAR_EDGE_WIDTH, opacity: 0 });
         return eid;
     });
 }
 
 /** Project a solved frame into the existing scene; presentation updates on the next step. */
-export function projectRideFrame(world: World, frame: RideFrame) {
+export function projectRideFrame(world: World, frame: RideFrame, train?: TrainDisplay) {
     const scene = world.resource(EditorScene);
     world.resource(FollowedRide).previous = undefined;
-    if (scene.ride === -1) {
-        mountRide(world, frame);
-        frameRide(world);
-    } else replaceRideEntity(world, scene.ride, frame);
+    const opening = scene.ride === -1;
+    if (opening) mountRide(world, frame);
+    else replaceRideEntity(world, scene.ride, frame);
+    setTrain(world, train);
+    if (opening) frameRide(world);
 }
 
 /** Open saved text. Only native host snapshots are already validated and canonical. */
@@ -136,13 +154,14 @@ export function openSceneRide(world: World, read: (text: string) => SolvedRide, 
     const cache = world.resource(FollowedRide);
     const followed = followHost ? splitAppearance(text) : undefined;
     if (followed && followed.motion === cache.previous?.motion) {
+        setTrain(world, followed.train);
         setBlitzStyle(world, followed.style);
         return cache.previous.version;
     }
     const publication = read(text);
     try {
-        const style = followed ? followed.style : (JSON.parse(text) as { style?: TrackStyle }).style;
-        projectRideFrame(world, publicationFrame(publication));
+        const { style, train } = followed ?? splitAppearance(text, false);
+        projectRideFrame(world, publicationFrame(publication), train);
         setBlitzStyle(world, style);
     } catch (error) {
         publication.dispose();
@@ -152,10 +171,13 @@ export function openSceneRide(world: World, read: (text: string) => SolvedRide, 
     return publication.version;
 }
 
-function splitAppearance(text: string) {
-    const { style, ...motion } = JSON.parse(text) as { style?: TrackStyle };
+function splitAppearance(text: string, follow = true) {
+    const { style, extensions, ...motion } = JSON.parse(text) as {
+        style?: TrackStyle; extensions?: { "kexedit.viewer"?: { train?: unknown } };
+    };
+    const train = savedTrain(extensions?.["kexedit.viewer"]?.train);
     // Keep signed zero distinct. No canonical motion field contains this string.
-    return { style, motion: JSON.stringify(motion, (_, value) => Object.is(value, -0) ? "-0" : value) };
+    return { style, train, motion: follow ? JSON.stringify(motion, (_, value) => Object.is(value, -0) ? "-0" : value) : "" };
 }
 
 export type ProjectRide = (read: (text: string) => SolvedRide, text: string, followHost?: boolean) => number;
@@ -214,7 +236,7 @@ export function liveRideStartup<T>(initial: () => T | undefined, latest: () => T
     };
 }
 
-/** Compose the retained editor scene. Train dimensions are presentation only, never saved. */
+/** Compose the retained editor scene. Use the supplied train when the ride has no viewer override. */
 export function editorWorld(initialRide?: () => RideFrame, ranges: DisplayRanges = {},
     train: TrainDisplay = DEFAULT_TRAIN_DISPLAY): Plugin {
     return {
@@ -222,7 +244,7 @@ export function editorWorld(initialRide?: () => RideFrame, ranges: DisplayRanges
         systems: [RiderCamera, FinishOpeningOrbit],
         initialize(world) {
             world.resource(LaneDisplay).ranges = ranges;
-            world.resource(TrainDisplayConfig).display = train;
+            world.resource(TrainDisplayConfig).fallback = train;
             const scene = world.resource(EditorScene);
             const ambient = world.resource(GlobalAmbientLight);
             ambient.color = 0xd8e4ff;
@@ -234,7 +256,10 @@ export function editorWorld(initialRide?: () => RideFrame, ranges: DisplayRanges
                 world.add(sun, Transform, { rotation });
                 world.add(sun, DirectionalLight, { color: 0xffe8cc, illuminance, shadowMapsEnabled });
             }
-            if (initialRide) mountRide(world, initialRide());
+            if (initialRide) {
+                mountRide(world, initialRide());
+                setTrain(world);
+            }
             world.add(world.create(), Sky, {
                 brightness: 1.2 * 2 ** 9.7, horizon: 0x151819, zenith: 0x2d3335,
                 hazeDensity: 0, band: 0, cloudCoverage: 0, cloudDensity: 0, starIntensity: 0, starAmount: 0,

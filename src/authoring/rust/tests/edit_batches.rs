@@ -87,6 +87,42 @@ fn compare(case: &str, expected: &str) {
 }
 
 #[test]
+fn extensions_survive_edit_save_reopen_and_undo() {
+    let edit = |doc: &LaneDocument, text: &str| {
+        let ops = parse_unique_json(text).unwrap();
+        apply_lane_batch(doc, &ops, components(&ops))
+    };
+    let (doc, _) = edit(
+        &open(RIDE),
+        r#"[{"p":["extensions"],"oi":{
+            "other":{"a":[true,null,-0,"x"]},"kexedit.viewer":{"train":{"cars":9}}
+        }}]"#,
+    )
+    .unwrap();
+    let before = save(&doc);
+    let (changed, inverse) = edit(
+        &open(&before),
+        r#"[{"p":["extensions","kexedit.viewer","train","cars"],"od":9,"oi":6}]"#,
+    )
+    .unwrap();
+    let text = save(&changed);
+    let wire: Wire = serde_json::from_str(&text).unwrap();
+    let other = &wire["extensions"]["other"]["a"];
+    assert_eq!(other, &serde_json::json!([true, null, -0.0, "x"]));
+    assert!(other[2].as_f64().unwrap().is_sign_negative());
+    let (restored, _) = apply_lane_batch(&open(&text), &inverse, components(&inverse)).unwrap();
+    assert_eq!(save(&restored), before);
+    assert!(edit(&open(RIDE), r#"[{"p":["extensions"],"oi":[]}]"#).is_err());
+    assert!(
+        edit(
+            &open(RIDE),
+            r#"[{"p":["extensions"],"oi":{"other":1e999}}]"#
+        )
+        .is_err()
+    );
+}
+
+#[test]
 fn style_is_an_atomic_optional_override() {
     let source = open(RIDE);
     let edit = |doc: &LaneDocument, text: &str| {

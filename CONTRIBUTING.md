@@ -6,7 +6,7 @@ For anyone changing KexEdit, person or agent. Each API's contract is the JSDoc b
 
 KexEdit is a Vite and Svelte app using Shallot as a library. The project owns `index.html` and `vite.config.ts`; `View.svelte` imports the plugins it runs. The view pane owns the one canvas: `View.svelte` starts Shallot when it mounts and disposes the app when it unmounts. There is one canvas, one engine and no iframe.
 
-The viewer and headless capture use `src/authoring/view-wasm.ts` to read the Rust solver’s publication from unshared WASM memory. The native CLI calls the same Rust core directly. `src/ride.ts` attaches results to world entities, `src/playback.ts` advances transport, and `src/world.ts` composes the scene. Car placement and path drawing live in `src/presentation.ts` and `src/path/view.ts`; the UI bridge lives in `src/transport.ts`. Presentation reads motion outputs, never writes them. Tune `DEFAULT_TRAIN_DISPLAY` or pass a `TrainDisplay` as the third argument to `editorWorld` to change the editor's car count, dimensions, gaps, wheelbases or local offsets without changing the saved ride.
+The viewer and headless capture use `src/authoring/view-wasm.ts` to read the Rust solver’s publication from unshared WASM memory. The native CLI calls the same Rust core directly. `src/ride.ts` attaches results to world entities, `src/playback.ts` advances transport, and `src/world.ts` composes the scene. Car placement and path drawing live in `src/presentation.ts` and `src/path/view.ts`; the UI bridge lives in `src/transport.ts`. Presentation reads motion outputs, never writes them. Pass a `TrainDisplay` as the third argument to `editorWorld` to override the fallback train.
 
 `src/path/path.ts` defines the derived spatial artifact. Its frame is Shallot's: right-handed, `-Z` forward, `+Y` up, `+X` right. A rotation is a unit quaternion stored `(x, y, z, w)`; roll is derived, never stored. Strides and WGSL structs come from the typegpu schemas, never typed by hand. Check physics against analytic fixtures or independent integration, not the march's own arithmetic.
 
@@ -64,6 +64,16 @@ Stop with `kexedit stop --target "$dir/ride.sock"`. The host creates an owner-on
 A v6 document contains `version`, `initial`, `constants`, `length`, and `lanes`. Each of `lanes.pitch`, `yaw`, `roll`, and `speed` is an ordered list of regions that covers `[0, length)` without gaps or overlaps. Write one region per authored interval, with `start`, `end`, `quantity`, and one entry in `values` per tick at 100 Hz. For example, a two-tick pitch-rate region is `{"start":0,"end":2,"quantity":"pitchRadPerSecond","values":[0.1,0.2]}`. Rates use local +X, +Y, and −Z for pitch, yaw, and roll, respectively. Use the qualified force, body-rate, or geometric quantity combination. A `speedMps` region gives target speeds and requires `accelerationLimit` in m/s² (one number or one per tick). A `free` region has only `start`, `end`, and `quantity`: it prescribes free motion, not zero speed. Edit v6 samples in the saved JSON and use `get`, `sample`, or `solve` to check the result. A host can serve v6 rides read-only; stop it before editing the file.
 
 Speed and distance refer to the heartline. For free motion, set `constants.heartToRail` to the signed offset in meters from the heart to the rail midpoint along local +Y (e.g. `-1.2` for rails 1.2 m below the heart). Rolling loss then uses rail midpoint travel. Omit it to retain heartline travel. `heartToCom` sets the center of mass independently.
+
+### Save a viewer train
+
+V5 and v6 rides accept an optional `extensions` object. KexEdit preserves other namespaces as JSON values on save. For nine identical cars, add this root member:
+
+```json
+"extensions": { "kexedit.viewer": { "train": { "cars": 9, "carLength": 2.2, "gap": 0.25, "wheelbase": 1.8 } } }
+```
+
+The viewer accepts 1–128 cars. Dimensions are optional meters: positive length and wheelbase, nonnegative gap. Omitted dimensions use the defaults shown. Removing the override or supplying an invalid train restores the fallback. The display changes neither the solve nor the rider camera.
 
 ### Watch a hosted ride in the browser
 

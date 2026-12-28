@@ -3,9 +3,38 @@ import { World } from "@dylanebert/shallot";
 import { loadHeadlessRideReader } from "./authoring/view-module-headless";
 import { EditorScene, editorWorld, openSceneRide } from "./world";
 import { readRide } from "./ride";
+import { TrainCar } from "./presentation";
 import { createTransport } from "./transport";
 
 const saved = (name: string) => Bun.file(new URL(`./authoring/${name}.kex`, import.meta.url)).text();
+
+test("saved trains follow the ride without replacing motion or leaking into the next ride", async () => {
+    const read = await loadHeadlessRideReader(), drop = JSON.parse(await saved("first-drop"));
+    const world = new World(), scene = world.resource(EditorScene);
+    const follow = (train: unknown) => openSceneRide(world, read, JSON.stringify({ ...drop,
+        extensions: { "kexedit.viewer": { train } },
+    }), true);
+    try {
+        editorWorld().initialize!(world);
+        follow({ cars: 9, carLength: 2.2, gap: 0.25, wheelbase: 1.8 });
+        const motion = readRide(world, scene.ride).trajectory.ticks;
+        const stations = () => scene.cars.map(id => world.storage(TrainCar).station.get(id));
+        expect(stations()).toHaveLength(9);
+        expect(stations()[0]).toBeCloseTo(9.8);
+        expect(stations()[8]).toBeCloseTo(-9.8);
+        follow({ cars: 2, carLength: 3, gap: 0, wheelbase: 2.5 });
+        expect(stations()).toEqual([1.5, -1.5]);
+        expect(world.storage(TrainCar).wheelbase.get(scene.cars[0])).toBe(2.5);
+        expect([...world.query([TrainCar])]).toHaveLength(2);
+        follow({ cars: 1e9 });
+        expect(stations()).toHaveLength(4);
+        follow({ cars: 9 });
+        expect(stations()).toHaveLength(9);
+        openSceneRide(world, read, JSON.stringify(drop), true);
+        expect(stations()).toHaveLength(4);
+        expect(readRide(world, scene.ride).trajectory.ticks).toBe(motion);
+    } finally { world.dispose(); }
+});
 
 test("the solved publication owns replacement, observations and disposal in each world", async () => {
     const [read, otherReader, drop, handoff] = await Promise.all([

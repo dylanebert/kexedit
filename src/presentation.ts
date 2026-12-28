@@ -30,6 +30,20 @@ export const DEFAULT_TRAIN_DISPLAY: TrainDisplay = {
     gap: 0.25,
 };
 
+/** A malformed optional display must neither prevent opening motion nor allocate an unbounded fleet. */
+export function savedTrain(value: unknown): TrainDisplay | undefined {
+    if (!value || typeof value !== "object") return;
+    const base = DEFAULT_TRAIN_DISPLAY.cars[0];
+    const { cars, carLength = base.length, gap = DEFAULT_TRAIN_DISPLAY.gap, wheelbase = base.wheelbase } =
+        value as Record<string, unknown>;
+    if (typeof cars !== "number" || !Number.isInteger(cars) || cars < 1 || cars > 128) return;
+    if (typeof carLength !== "number" || typeof gap !== "number" || typeof wheelbase !== "number" ||
+        !(Math.fround(carLength) > 0 && gap >= 0 && Math.fround(wheelbase) > 0) ||
+        !Number.isFinite(Math.fround(cars * (carLength + gap) + wheelbase))) return;
+    const car = { ...base, length: carLength, wheelbase };
+    return { cars: Array(cars).fill(car), gap };
+}
+
 /** Car center distances from the midpoint of the train's longitudinal extent. */
 export function carStations({ cars, gap }: TrainDisplay): number[] {
     let nose = (cars.reduce((sum, car) => sum + car.length, 0) + (cars.length - 1) * gap) / 2;
@@ -48,8 +62,8 @@ function carCorners({ width, height, length }: CarDisplay): Vec3[] {
     ]);
 }
 
-export function carWireframe(car: CarDisplay): GizmoAsset {
-    const asset = new GizmoAsset();
+export function carWireframe(car: CarDisplay, asset = new GizmoAsset()): GizmoAsset {
+    asset.segments.count = 0;
     const corners = carCorners(car);
     for (let i = 0; i < corners.length; i++) {
         for (const bit of [1, 2, 4]) {

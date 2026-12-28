@@ -141,6 +141,19 @@ pub(crate) fn refused() {
     samples("v6 refused", &doc, &p);
 }
 
+#[test]
+fn sampled_extensions_round_trip() {
+    use kexedit_authoring::{FileRevision, save_sampled_document};
+    let mut raw: Json = serde_json::from_str(pin("seams")["text"].as_str().unwrap()).unwrap();
+    raw["extensions"] = json!({"other":{"labels":["A", "B"]}});
+    let SavedRide::Sampled(doc) = open_saved_ride(&raw.to_string()).unwrap() else {
+        unreachable!()
+    };
+    let saved: Json =
+        serde_json::from_str(&save_sampled_document(&doc, FileRevision::Stamped)).unwrap();
+    assert_eq!(saved["extensions"], raw["extensions"]);
+}
+
 #[cfg_attr(test, test)]
 pub(crate) fn geometric_quantities_preserve_stored_values() {
     let mut raw: Json = serde_json::from_str(pin("seams")["text"].as_str().unwrap()).unwrap();

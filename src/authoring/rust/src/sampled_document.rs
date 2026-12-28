@@ -7,6 +7,7 @@ pub struct SampledDocument {
     pub length: f64,
     /// Indexed by `Lane`; each lane retains source region order.
     pub lanes: [Vec<SampledRegion>; 4],
+    pub extensions: Option<Box<serde_json::value::RawValue>>,
 }
 
 #[derive(Debug)]
@@ -169,7 +170,7 @@ pub fn read_sampled_document(json: &Json) -> Result<SampledDocument, StateError>
         Some(json.root()),
         "root",
         &["version", "initial", "constants", "length", "lanes"],
-        &[],
+        &["extensions"],
     )?;
     let get = |name| member(root, name).unwrap();
     if !matches!(json.get(get("version")), Value::Number(6.0)) {
@@ -189,5 +190,6 @@ pub fn read_sampled_document(json: &Json) -> Result<SampledDocument, StateError>
         state,
         length,
         lanes,
+        extensions: crate::state::extensions(json, root)?,
     })
 }

@@ -239,8 +239,8 @@ fn apply(
         _ => Err(ComponentRefusal::Stale {
             path: stringify(ops, path, Render::Path),
             path_node: path,
-            expected: expected.map(|node| stringify(ops, node, Render::Diagnostic)),
-            found: actual.map(|node| stringify(doc, node, Render::Diagnostic)),
+            expected: expected.map(|node| render_value(ops, node)),
+            found: actual.map(|node| render_value(doc, node)),
             replacement_matches: expected.is_some()
                 && oi.is_some_and(|new| actual.is_some_and(|old| same_value(doc, old, ops, new))),
         }),
@@ -352,6 +352,11 @@ enum Render {
     Path,
     Artifact,
     Diagnostic,
+}
+
+// Preserve signed zero and surface overflow rather than replacing it with null.
+pub(crate) fn render_value(json: &Json, node: Node) -> String {
+    stringify(json, node, Render::Diagnostic)
 }
 
 // A bad path can contain any JSON value, not just valid path segments.

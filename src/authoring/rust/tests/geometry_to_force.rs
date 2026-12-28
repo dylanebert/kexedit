@@ -1356,6 +1356,7 @@ fn free_coast(length: f64) -> LaneDocument {
         transitions: Vec::new(),
         energy: Energy::Free,
         style: None,
+        extensions: None,
     }
 }
 

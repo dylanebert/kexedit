@@ -12,6 +12,7 @@ pub struct LaneDocument {
     pub energy: Energy,
     /// Optional presentation overrides in rail, spine, tie order (sRGB).
     pub style: Option<[Option<[f64; 3]>; 3]>,
+    pub extensions: Option<Box<serde_json::value::RawValue>>,
 }
 
 pub(crate) const STYLE_SLOTS: [&str; 3] = ["rail", "spine", "tie"];
@@ -235,7 +236,7 @@ pub(crate) fn read_lane_document_order(json: &Json) -> Result<(LaneDocument, boo
             "transitions",
             "energy",
         ],
-        &["style"],
+        &["style", "extensions"],
     )?;
     let get = |name| member(root, name).unwrap();
     if !matches!(json.get(get("version")), Value::Number(5.0)) {
@@ -304,6 +305,7 @@ pub(crate) fn read_lane_document_order(json: &Json) -> Result<(LaneDocument, boo
             initial_lanes,
             transitions: ordered.into_iter().map(|(_, entry)| entry).collect(),
             energy,
+            extensions: crate::state::extensions(json, root)?,
             style: member(root, "style")
                 .map(|node| read_style(json, node))
                 .transpose()?,

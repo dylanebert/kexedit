@@ -75,6 +75,19 @@ pub(crate) fn member(record: &Record, name: &str) -> Option<Node> {
         .map(|(_, node)| *node)
 }
 
+pub(crate) fn extensions(
+    json: &Json,
+    root: &Record,
+) -> Result<Option<Box<serde_json::value::RawValue>>, StateError> {
+    let Some(node) = member(root, "extensions") else {
+        return Ok(None);
+    };
+    object(json, Some(node), "extensions")?;
+    serde_json::value::RawValue::from_string(crate::edit::render_value(json, node))
+        .map(Some)
+        .map_err(|_| invalid("extensions", "expected finite JSON values"))
+}
+
 pub(crate) fn fields<'a>(
     json: &'a Json,
     node: Option<Node>,

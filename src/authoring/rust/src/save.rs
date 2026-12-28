@@ -58,6 +58,7 @@ pub fn save_lane_document(doc: &LaneDocument, revision: FileRevision) -> String 
                 }
             });
         }
+        w.extensions(doc.extensions.as_deref());
     })
 }
 
@@ -102,6 +103,7 @@ pub fn save_sampled_document(doc: &SampledDocument, revision: FileRevision) -> S
                 });
             }
         });
+        w.extensions(doc.extensions.as_deref());
     })
 }
 
@@ -165,6 +167,13 @@ pub(crate) struct Writer {
 }
 
 impl Writer {
+    fn extensions(&mut self, value: Option<&serde_json::value::RawValue>) {
+        if let Some(value) = value {
+            self.field("extensions");
+            self.text.push_str(value.get());
+        }
+    }
+
     fn newline(&mut self) {
         self.text.push('\n');
         for _ in 0..self.depth {
