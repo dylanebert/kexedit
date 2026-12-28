@@ -1,0 +1,32 @@
+"""Exercise the extracted runtime from its directory, without tools on PATH."""
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+
+def invoke(executable, payload, *args):
+    result = subprocess.run(
+        [f'./{executable}', *args], input=payload, capture_output=True,
+        env={'PATH': '/nonexistent'}, timeout=30,
+    )
+    assert result.returncode == 0 and not result.stderr, (executable, args, result.stderr)
+    return json.loads(result.stdout)
+
+
+ride = Path(sys.argv[1]).read_bytes()
+preview = invoke('kexedit-solve', ride, '--preview')
+full = invoke('kexedit-solve', ride)
+ticks = full.pop('ticks')
+cars = full.pop('cars')
+assert full == preview, 'preview and full disagree on the solved prefix'
+assert (preview['end'], preview['tick'], preview['reason']) == ('complete', 160, None), preview
+assert preview['path']['spacing'] > 0 and preview['path']['poses'], 'missing pose stream'
+assert len(ticks) == len(cars) == 161 and all(len(row) == 4 for row in cars), 'missing tick or car rows'
+
+track = invoke('kexedit-blitz', json.dumps({'ticks': ticks, 'end': preview['end']}).encode())
+assert set(track) == {'frames', 'walls', 'meshes', 'parts'}, track.keys()
+assert len(track['frames']) >= len(ticks) and track['frames'][-1]['distance'] > 0, 'missing track run'
+assert {wall['owner'] for wall in track['walls']} == {'rail', 'spine'}, 'missing wall profile'
+assert track['parts'] and all(0 <= part['mesh'] < len(track['meshes']) for part in track['parts']), 'missing rigid meshes'
+print('Extracted runtime: preview, full and track passed with PATH=/nonexistent')

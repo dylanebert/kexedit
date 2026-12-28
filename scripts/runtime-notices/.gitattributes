@@ -1,0 +1,2 @@
+# Preserve the exact upstream notice bytes listed in sources.tsv.
+* -text -whitespace

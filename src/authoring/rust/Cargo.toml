@@ -24,6 +24,10 @@ name = "kexedit"
 required-features = ["cli"]
 
 [[bin]]
+name = "kexedit-solve"
+required-features = ["motion"]
+
+[[bin]]
 name = "kexedit_view"
 required-features = ["view"]
 
