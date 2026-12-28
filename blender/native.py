@@ -1,6 +1,7 @@
 """Read saved ride bytes with the native solver; no Blender runtime needed."""
 
 from array import array
+from math import ceil, floor
 import ctypes as C
 import json
 from pathlib import Path
@@ -48,6 +49,39 @@ class RideReader:
         path = metadata['path']
         metadata['lines'] = _lines(poses, path['spacing'], packed) if path is not None else {}
         return metadata
+
+
+def chord_selection(chords, path, travel):
+    """Return a vertex range and clipped edge pairs on the published heartline."""
+    count = len(chords) // 24
+    spacing, length = path['spacing'], path['length']
+
+    def chord_index(s):
+        if s >= length:
+            return float(count)
+        last_start = (count - 1) * spacing
+        if s > last_start:
+            return count - 1 + (s - last_start) / (length - last_start)
+        return s / spacing
+
+    start, end = map(chord_index, travel)
+    first, stop = ceil(start), floor(end)
+    edges = array('f')
+
+    def clip(i, a, b):
+        p = struct.unpack_from('=6f', chords, i * 24)
+        for u in (a, b):
+            edges.extend(x + u * (y - x) for x, y in zip(p[:3], p[3:]))
+
+    if stop < first:  # Both boundaries are inside the same chord.
+        clip(stop, start - stop, end - stop)
+        first = stop
+    else:
+        if start < first:
+            clip(first - 1, start - (first - 1), 1)
+        if stop < end:
+            clip(stop, 0, end - stop)
+    return 2 * first, 2 * stop, edges
 
 
 def _blender(x, y, z):

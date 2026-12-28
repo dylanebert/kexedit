@@ -3,7 +3,7 @@ from uuid import uuid4
 
 import bpy
 
-from .file_edit import apply
+from .file_edit import apply, transition_target
 from .pose import from_blender, pose_ops, same_pose, to_blender
 
 
@@ -51,6 +51,7 @@ class Anchor:
         self.editable = False
         self.done, self.undone = [], []
         self.changes = []
+        self.transition = None
         self.revision = self.observed_revision = ''
         self.error = None
         self.window_id = window_id
@@ -95,7 +96,7 @@ class Anchor:
             if obj:
                 obj.hide_viewport = True
             return
-        editable, pose, edit_path, self.observed_revision, _ = overlay.frame
+        editable, pose, edit_path, self.observed_revision = overlay.frame[:4]
         if self.edit_path != edit_path:
             self.done.clear()
             self.undone.clear()
@@ -171,10 +172,7 @@ class Anchor:
                 self.error = str(error)
                 obj.location, obj.rotation_quaternion = self.baseline
                 break
-            if not follows_history:
-                self.done.clear()
-            self.done.append((step, before, after))
-            self.undone.clear()
+            self.record(step, None, before, after, follows_history)
             self.baseline = native_after
         return True  # Refresh from disk on success and on refusal.
 
@@ -184,15 +182,33 @@ class Anchor:
         self.authored = after
         self.error = None
 
+    def write_target(self, index, before, after, *, baseline, path, revision):
+        saved = transition_target(self.path, index, before, after, baseline=baseline,
+                                  expected_path=path, revision=revision)
+        if saved is not None:
+            self.revision = self.observed_revision = saved
+            self.error = None
+        return saved
+
+    def record(self, step, index, before, after, follows_history):
+        if not follows_history:
+            self.done.clear()
+        self.done.append((step, index, before, after))
+        self.undone.clear()
+
     def restore_history(self, step, redo):
         source, dest = (self.undone, self.done) if redo else (self.done, self.undone)
         if step is None or not source or source[-1][0] != step:
             return
-        _, before, after = source[-1]
+        _, index, before, after = source[-1]
         if not redo:
             before, after = after, before
         try:
-            self.write(before, after, revision=self.revision)
+            if index is None:
+                self.write(before, after, revision=self.revision)
+            else:
+                self.write_target(index, before, after, baseline=before,
+                                  path=self.edit_path, revision=self.revision)
         except (OSError, ValueError) as error:
             self.error = str(error)
             source.clear()

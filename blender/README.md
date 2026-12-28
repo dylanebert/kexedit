@@ -6,9 +6,11 @@ In the 3D Viewport, press **N**, open the **KexEdit** tab, then **Open KexEdit R
 
 To recenter the path, clear any object or cursor lock under **View → View Lock**, then click **Fit Path**. This exits camera view without moving the camera.
 
-Leave **Show Overlays** on. Each Blender unit represents one meter: +Y forward, +Z up. The cream line follows the heartline. Zoom in to inspect the train’s frame: red ticks point right and green ticks point up.
+Leave **Show Overlays** on. Each Blender unit represents one meter: +Y forward, +Z up. The cream line follows the heartline. Blender’s active selection color (orange by default) marks the selected transition’s solved interval on that line. It does not mark the motion after the interval; an entirely unsolved interval has no highlight. Zoom in to inspect the train’s frame: red ticks point right and green ticks point up.
 
 In Object Mode, select the Plain Axes anchor in the viewport or Outliner. For an editable v5 ride, use **G** to move the starting frame, **R** to rotate it, or **R**, **R** for trackball rotation. Confirm to save and re-solve with gravity unchanged; **Esc** cancels without saving. Blender Undo restores the pose unless another client has saved the ride since the Blender edit. The heartline and ticks are an overlay, not selectable geometry. Other ride versions are read-only.
+
+For an editable ride with transitions, choose an interval under **Transition Target** by lane and ride ticks (100 ticks per second, independent of Blender frames). For First Drop’s pullout, choose **Pitch · Ride ticks 325–650**. Click **Edit Target**, enter the new normal load in g, then click **Save Target** to save and re-solve. **Cancel** leaves the file untouched. Blender Undo and Redo step through target edits and anchor moves in order; an intervening external save prevents replay over that revision.
 
 The panel reports where the solve ended. A stalled or unsatisfiable ride shows only its solved prefix. External saves refresh the anchor and overlay. Use KexEdit to write while Blender is editing: the add-on checks the file again just before replacement, but a writer that ignores KexEdit’s lock can still race with that replacement. **Clear** stops following the file and removes both. The overlay isn't stored in the blend file.
 

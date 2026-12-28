@@ -5,6 +5,7 @@ import ctypes
 import gzip
 import json
 import math
+import struct
 from pathlib import Path
 from unittest import TestCase
 from unittest.mock import Mock
@@ -18,6 +19,15 @@ CHORD, RIGHT, UP = 0xebdbb2, 0xcc241d, 0x6b9d65
 
 
 def focused():
+    chords = struct.pack('=18f', 0, 0, 0, 1, 0, 0, 1, 0, 0, 2, 0, 0, 2, 0, 0, 2.5, 0, 0)
+    path = {'spacing': 1, 'length': 2.5}
+    first, stop, edges = native.chord_selection(chords, path, (0.25, 2.25))
+    assert (first, stop, edges.tolist()) == (2, 4, [0.25, 0, 0, 1, 0, 0, 2, 0, 0, 2.25, 0, 0])
+    first, stop, edges = native.chord_selection(chords, path, (1, 2.5))
+    assert (first, stop, edges.tolist()) == (2, 6, [])
+    first, stop, edges = native.chord_selection(chords, path, (2.125, 2.375))
+    assert first >= stop and edges.tolist() == [2.125, 0, 0, 2.375, 0, 0]
+
     for streams, expected in [
         ([b'{"error":"invalid ride"}'], native.RideError),
         ([b'{'], json.JSONDecodeError),

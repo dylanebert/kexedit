@@ -9,48 +9,103 @@ from mathutils import Vector
 
 from .anchor import Anchor, TAG, object_pose, remove_proxy, transform_active, undo_step
 from .live import Watch, reap_workers
+from .native import chord_selection
+
+
+HEARTLINE = 0xebdbb2
+
+
+def line_batch(points):
+    fmt = gpu.types.GPUVertFormat()
+    pos = fmt.attr_add(id='pos', comp_type='F32', len=3, fetch_mode='FLOAT')
+    count = len(points) // 12
+    vertices = gpu.types.GPUVertBuf(fmt, count)
+    vertices.attr_fill(pos, points.cast('f', shape=(count, 3)))
+    return gpu.types.GPUBatch(type='LINES', buf=vertices)
+
+
+def line_batches(points):
+    chunk_bytes = 8192 * 12
+    for start in range(0, len(points), chunk_bytes):
+        yield line_batch(points[start:start + chunk_bytes])
 
 
 def path_batches(lines):
-    fmt = gpu.types.GPUVertFormat()
-    pos = fmt.attr_add(id='pos', comp_type='F32', len=3, fetch_mode='FLOAT')
-    chunk_bytes = 8192 * 12
     for rgb, points in lines.items():
         color = tuple(byte / 255 for byte in rgb.to_bytes(3, 'big')) + (1,)
-        for start in range(0, len(points), chunk_bytes):
-            chunk = points[start:start + chunk_bytes]
-            count = len(chunk) // 12
-            vertices = gpu.types.GPUVertBuf(fmt, count)
-            vertices.attr_fill(pos, chunk.cast('f', shape=(count, 3)))
-            yield color, gpu.types.GPUBatch(type='LINES', buf=vertices)
+        for batch in line_batches(points):
+            yield rgb, color, batch
+
+
+def selection_batches(chords, selection):
+    first, stop, edges = selection
+    yield from line_batches(chords[first * 12:stop * 12])
+    if edges:
+        yield line_batch(memoryview(edges).cast('B'))
 
 
 class Overlay:
     def __init__(self, geometry):
         self.name, self.status, self.lines, self.bounds, self.frame = geometry
         self.batches = []
+        self.shader = None
         self.upload = None
         self.upload_progress = False
+        self.selection = None
+        self.selection_upload = None
+        self.selection_batches = []
+
+    def select(self, item):
+        travel = item and item['travel']
+        self.selection = (chord_selection(self.lines[HEARTLINE], self.frame[5], travel)
+                          if HEARTLINE in self.lines and travel and travel[0] < travel[1] else None)
+        self.selection_batches.clear()
+        self.selection_upload = (selection_batches(self.lines[HEARTLINE], self.selection)
+                                 if self.selection is not None else None)
+
+    def draw_selection(self):
+        if self.selection_batches:
+            active = bpy.context.preferences.themes[0].view_3d.object_active
+            self.shader.uniform_float('color', tuple(active) + (1,))
+            self.shader.uniform_float('lineWidth', 4.0)
+            for batch in self.selection_batches:
+                batch.draw(self.shader)
 
     def draw(self):
         if not self.lines or not bpy.context.space_data.overlay.show_overlays:
             return
-        if not self.batches:
+        if self.shader is None:
             self.shader = gpu.shader.from_builtin('POLYLINE_UNIFORM_COLOR')
             self.upload = path_batches(self.lines)
-        if self.upload is not None:
-            # Bound Python packing and first GPU use per draw, even for long paths.
-            for _ in range(3):
-                batch = next(self.upload, None)
-                if batch is None:
-                    self.upload = None
-                    break
-                self.batches.append(batch)
-                self.upload_progress = True
+        # Share the existing upload budget with selection; touch only the
+        # active interval, not every possible selection in the document.
+        for slot in range(3):
+            if self.selection_upload is not None and (slot == 0 or self.upload is None):
+                batch = next(self.selection_upload, None)
+                if batch is not None:
+                    self.selection_batches.append(batch)
+                    self.upload_progress = True
+                    continue
+                self.selection_upload = None
+            if self.upload is None:
+                break
+            batch = next(self.upload, None)
+            if batch is None:
+                self.upload = None
+                continue
+            self.batches.append(batch)
+            self.upload_progress = True
         self.shader.bind()
         self.shader.uniform_float('viewportSize', gpu.state.viewport_get()[2:])
+        first_orientation = next((i for i, batch in enumerate(self.batches) if batch[0] != HEARTLINE),
+                                 len(self.batches))
+        self.draw_batches(self.batches[:first_orientation])
+        self.draw_selection()
+        self.draw_batches(self.batches[first_orientation:])
+
+    def draw_batches(self, batches):
         self.shader.uniform_float('lineWidth', 2.0)
-        for color, batch in self.batches:
+        for _, color, batch in batches:
             self.shader.uniform_float('color', color)
             batch.draw(self.shader)
 
@@ -150,10 +205,12 @@ def poll_watch():
     if sync_pending and not active:
         anchor.sync(overlay)
         sync_pending = False
+        if overlay:
+            overlay.select(selected_transition()[1])
     if watch.closed:
         schedule_reap()
         return None
-    if overlay and overlay.upload is not None and overlay.upload_progress:
+    if overlay and (overlay.upload is not None or overlay.selection_upload is not None) and overlay.upload_progress:
         overlay.upload_progress = False
         redraw(bpy.context)
         return 0.01
@@ -301,6 +358,121 @@ class KEXEDIT_OT_frame(bpy.types.Operator):
         return {'FINISHED'} if fit(context.area, view, overlay.bounds) else {'CANCELLED'}
 
 
+QUANTITIES = {
+    'normalG': ('Normal load', 'g'),
+    'lateralG': ('Lateral load', 'g'),
+    'pitchRadPerSecond': ('Pitch rate', 'rad/s'),
+    'yawRadPerSecond': ('Yaw rate', 'rad/s'),
+    'rollRadPerSecond': ('Roll rate', 'rad/s'),
+    'pitchRad': ('Pitch angle', 'rad'),
+    'yawRad': ('Yaw angle', 'rad'),
+    'rollRad': ('Roll angle', 'rad'),
+    'accelerationMps2': ('Acceleration', 'm/s²'),
+    'speedMps': ('Speed', 'm/s'),
+}
+
+
+def transitions():
+    if overlay and anchor.editable and not sync_pending:
+        return overlay.frame[4] or ()
+    return ()
+
+
+def transition_key(item):
+    return tuple(item[key] for key in ('lane', 'quantity', 'start', 'end'))
+
+
+def transition_label(item):
+    return f"{item['lane'].title()} · Ride ticks {item['start']}–{item['end']}"
+
+
+def selected_transition():
+    items = transitions()
+    if items and anchor.transition is None:
+        return 0, items[0]
+    return next(((i, item) for i, item in enumerate(items)
+                 if transition_key(item) == anchor.transition), (None, None))
+
+
+class KEXEDIT_OT_select_transition(bpy.types.Operator):
+    bl_idname = 'kexedit.select_transition'
+    bl_label = 'Select Transition'
+    bl_options = {'INTERNAL'}
+
+    index: bpy.props.IntProperty(options={'SKIP_SAVE'})
+    revision: bpy.props.StringProperty(options={'SKIP_SAVE'})
+
+    def execute(self, context):
+        items = transitions()
+        if not items or not 0 <= self.index < len(items) or self.revision != overlay.frame[3]:
+            return {'CANCELLED'}
+        item = items[self.index]
+        anchor.transition = transition_key(item)
+        overlay.select(item)
+        redraw(context)
+        return {'FINISHED'}
+
+
+class KEXEDIT_MT_transitions(bpy.types.Menu):
+    bl_label = 'Transitions'
+
+    def draw(self, context):
+        for i, item in enumerate(transitions()):
+            op = self.layout.operator('kexedit.select_transition', text=transition_label(item))
+            op.index, op.revision = i, overlay.frame[3]
+
+
+class KEXEDIT_OT_edit_target(bpy.types.Operator):
+    bl_idname = 'kexedit.edit_target'
+    bl_label = 'Edit Transition Target'
+    bl_options = {'INTERNAL'}
+
+    target: bpy.props.FloatProperty(name='Target', precision=6, options={'SKIP_SAVE'})
+
+    @classmethod
+    def poll(cls, context):
+        return (context.mode == 'OBJECT' and selected_transition()[1] is not None
+                and context.preferences.edit.use_global_undo and bpy.ops.ed.undo_push.poll())
+
+    def invoke(self, context, event):
+        self.index, self.item = selected_transition()
+        self.token = anchor.token
+        self.path, self.revision = overlay.frame[2:4]
+        self.target = self.item['to']
+        self.baseline = self.target  # RNA stores this field as f32, not the authored f64.
+        return context.window_manager.invoke_props_dialog(self, confirm_text='Save Target')
+
+    def draw(self, context):
+        quantity, unit = QUANTITIES[self.item['quantity']]
+        self.layout.label(text=transition_label(self.item))
+        self.layout.label(text=quantity)
+        self.layout.prop(self, 'target', text=f'Target ({unit})')
+
+    def execute(self, context):
+        if not hasattr(self, 'token') or not anchor or self.token != anchor.token:
+            return {'CANCELLED'}
+        if anchor.commit():
+            restart_watch()
+        before = self.item['to']
+        follows_history = self.revision == anchor.revision
+        try:
+            saved = anchor.write_target(self.index, before, self.target, baseline=self.baseline,
+                                        path=self.path, revision=self.revision)
+        except (OSError, ValueError) as error:
+            anchor.error = str(error)
+            self.report({'ERROR'}, anchor.error)
+            restart_watch()
+            return {'CANCELLED'}
+        if saved is None:
+            return {'CANCELLED'}
+        # Only a saved edit gets a Blender step. Record its receipt alongside
+        # anchor transforms in Blender's single undo order.
+        bpy.ops.ed.undo_push(message=self.bl_label)
+        anchor.record(undo_step(), self.index, before, self.target, follows_history)
+        restart_watch()
+        return {'FINISHED'}
+
+
 def diagnostic_rows(text, width, measure):
     # Keep sidebar height and work bounded, even for long unbroken values.
     rows = []
@@ -392,9 +564,24 @@ class KEXEDIT_PT_path(bpy.types.Panel):
             row = layout.row(align=True)
             row.operator('kexedit.frame_path', text='Fit Path')
             row.operator('kexedit.clear_path', text='Clear')
+        if transitions():
+            layout.separator()
+            col = layout.column(align=True)
+            col.label(text='Transition Target')
+            _, item = selected_transition()
+            col.menu('KEXEDIT_MT_transitions', text=transition_label(item) if item else 'Select Transition')
+            if item:
+                quantity, unit = QUANTITIES[item['quantity']]
+                col.label(text=f"{quantity}: {item['to']:.6g} {unit}")
+                if item['travel'] is None:
+                    col.label(text='Interval not solved')
+                elif overlay.selection is None:
+                    col.label(text='No heartline in interval')
+                col.operator('kexedit.edit_target', text='Edit Target')
 
 
-classes = (KEXEDIT_OT_open, KEXEDIT_OT_clear, KEXEDIT_OT_frame, KEXEDIT_OT_copy_diagnostic, KEXEDIT_PT_path)
+classes = (KEXEDIT_OT_open, KEXEDIT_OT_clear, KEXEDIT_OT_frame, KEXEDIT_OT_copy_diagnostic,
+           KEXEDIT_OT_select_transition, KEXEDIT_MT_transitions, KEXEDIT_OT_edit_target, KEXEDIT_PT_path)
 
 
 def register():

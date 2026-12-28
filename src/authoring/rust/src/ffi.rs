@@ -3,7 +3,7 @@
 use crate::{SavedRide, open_saved_ride};
 use kexedit_trajectory_kernel::{policy::Lane, publication::Verdict, spatial::PackedPose};
 use serde_json::{Value, json};
-use std::{mem::size_of_val, panic::catch_unwind, ptr, slice};
+use std::{collections::BTreeMap, mem::size_of_val, panic::catch_unwind, ptr, slice};
 
 struct Response {
     metadata: Vec<u8>,
@@ -43,19 +43,51 @@ fn publish(input: &[u8]) -> Result<Response, String> {
         }
         None => (Value::Null, Vec::new()),
     };
-    let targets = match &saved {
-        SavedRide::Shaped(document) => Some(
-            document
-                .transitions
-                .iter()
-                .map(|t| t.to)
-                .collect::<Vec<_>>(),
-        ),
+    let transitions = match &saved {
+        SavedRide::Shaped(document) => {
+            let end = trajectory.end_tick() as u64;
+            let intervals = document.transitions.iter().map(|t| {
+                let (start, stop) = (t.start as u64, t.end as u64);
+                (start < end).then_some((start as usize, stop.min(end) as usize))
+            });
+            let mut boundaries: BTreeMap<_, _> = intervals
+                .clone()
+                .flatten()
+                .flat_map(|(start, stop)| [(start, 0.0), (stop, 0.0)])
+                .collect();
+            if let Some(execution) = &solved.execution {
+                // Use the same packed distances and cumulative absolute travel as
+                // spatial sampling, including reversals and stationary steps.
+                let mut steps = execution.execution().ticks().windows(2);
+                let mut travel = 0.0;
+                let mut previous = 0;
+                for (&tick, at) in &mut boundaries {
+                    for pair in steps.by_ref().take(tick - previous) {
+                        travel += (f64::from(pair[1].distance) - f64::from(pair[0].distance)).abs();
+                    }
+                    *at = travel;
+                    previous = tick;
+                }
+            }
+            Some(
+                document
+                    .transitions
+                    .iter()
+                    .zip(intervals)
+                    .map(|(t, interval)| {
+                        let travel =
+                            interval.map(|(start, stop)| [boundaries[&start], boundaries[&stop]]);
+                        json!({"lane": t.lane.name(), "quantity": t.quantity,
+                    "start": t.start as u64, "end": t.end as u64, "to": t.to, "travel": travel})
+                    })
+                    .collect::<Vec<_>>(),
+            )
+        }
         _ => None,
     };
     Ok(Response {
         metadata: json!({"endReason": reason, "endTick": trajectory.end_tick(),
-            "refusal": refusal, "path": path, "transitionTargets": targets})
+            "refusal": refusal, "path": path, "transitions": transitions})
         .to_string()
         .into_bytes(),
         poses,
@@ -133,11 +165,48 @@ mod tests {
         let mut ride: Value = serde_json::from_str(text).unwrap();
         ride["transitions"].as_array_mut().unwrap().reverse();
         let metadata = publish(ride.to_string().as_bytes()).unwrap().metadata;
-        let metadata: Value = serde_json::from_slice(&metadata).unwrap();
+        let mut metadata: Value = serde_json::from_slice(&metadata).unwrap();
+        let transitions = metadata["transitions"].as_array_mut().unwrap();
+        let travel: Vec<_> = transitions
+            .iter_mut()
+            .map(|t| t.as_object_mut().unwrap().remove("travel").unwrap())
+            .collect();
+        assert_eq!(travel[0][0], 0.0);
+        assert_eq!(travel[0][1], travel[1][0]);
+        assert_eq!(travel[1][1], metadata["path"]["length"]);
         assert_eq!(
-            metadata["transitionTargets"],
-            json!([-0.2497659112738484, 3.5477512392044126])
+            metadata["transitions"],
+            json!([
+                {"lane":"pitch", "quantity":"normalG", "start":0, "end":325, "to":-0.2497659112738484},
+                {"lane":"pitch", "quantity":"normalG", "start":325, "end":650, "to":3.5477512392044126}
+            ])
         );
+    }
+
+    #[test]
+    fn transition_travel_stops_at_the_solved_boundary() {
+        let mut ride: Value = serde_json::from_str(include_str!("../../first-drop.kex")).unwrap();
+        ride["initial"]["speed"] = json!(6.0);
+        ride["constants"]["g"] = json!(10.0);
+        ride["constants"]["friction"] = json!(0.1);
+        ride["initialLanes"]["pitch"]["value"] = json!(1);
+        for transition in ride["transitions"].as_array_mut().unwrap() {
+            transition["to"] = json!(1);
+            transition["shape"]["params"] = json!([1, 1]);
+        }
+        let metadata = publish(ride.to_string().as_bytes()).unwrap().metadata;
+        let metadata: Value = serde_json::from_slice(&metadata).unwrap();
+        assert_ne!(metadata["endReason"], "complete");
+        assert!(
+            (1..325).contains(&metadata["endTick"].as_u64().unwrap()),
+            "{metadata}"
+        );
+        assert!(metadata["path"]["length"].as_f64().unwrap() > 0.0);
+        assert_eq!(
+            metadata["transitions"][0]["travel"],
+            json!([0.0, metadata["path"]["length"]])
+        );
+        assert!(metadata["transitions"][1]["travel"].is_null());
     }
 
     #[test]

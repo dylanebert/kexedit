@@ -1,4 +1,5 @@
 """Run in isolated Blender with --enable-event-simulate and -- ARCHIVE CLI EVIDENCE_DIR."""
+from array import array
 import faulthandler
 import importlib
 import json
@@ -60,7 +61,8 @@ def scenario():
         return (tuple(view.view_location), view.view_distance, tuple(view.view_rotation), view.view_perspective)
 
     def live():
-        return addon.overlay and addon.overlay.batches and addon.overlay.upload is None
+        return (addon.overlay and addon.overlay.batches and addon.overlay.upload is None
+                and addon.overlay.selection_upload is None)
 
     def capture(label):
         # Let the compositor receive the redraw before reading Blender's window pixels.
@@ -105,7 +107,7 @@ def scenario():
     assert bpy.context.view_layer.objects.active == anchor and bpy.context.selected_objects == [anchor]
     other.type = 'PROPERTIES'
     yield from capture('01-open')
-    other.type = 'VIEW_3D'
+
     state['01-open']['projected_bounds'] = [min(p.x for p in projected), min(p.y for p in projected),
                                              max(p.x for p in projected), max(p.y for p in projected)]
     state['01-open']['region_size'] = [region.width, region.height]
@@ -170,6 +172,141 @@ def scenario():
         return (end - start).length
 
     translated_radius = endpoint_radius()
+
+    # Drive the native dialog with keyboard input. Its numeric field is
+    # just above and to the left of the invocation point (single field).
+    tx, ty = region.x + region.width // 2, region.y + region.height // 2
+    scale = bpy.context.preferences.system.ui_scale
+    fx, fy = tx - round(60 * scale), ty + round(30 * scale)
+    anchored = ride.read_bytes()
+    anchored_lines = addon.overlay.lines
+    anchored_revision = revision()
+    anchored_step = addon.undo_step()
+
+    def selection_pixels(label, expected):
+        image = bpy.data.images.load(str(evidence / f'{label}.png'))
+        try:
+            image.colorspace_settings.name = 'Non-Color'
+            width, height = image.size
+            pixels = array('f', [0]) * (width * height * 4)
+            image.pixels.foreach_get(pixels)
+        finally:
+            bpy.data.images.remove(image)
+        color = bpy.context.preferences.themes[0].view_3d.object_active
+        chords = addon.overlay.lines[0xebdbb2]
+        spacing = addon.overlay.frame[5]['spacing']
+        counts = []
+        for item in addon.overlay.frame[4]:
+            if item['travel'] is None:
+                continue
+            start, end = item['travel']
+            hits = 0
+            for fraction in (.2, .35, .5, .65, .8):
+                i = int((start + (end - start) * fraction) / spacing)
+                p = Vector(struct.unpack_from('=3f', chords, i * 24))
+                q = location_3d_to_region_2d(region, view, p)
+                x, y = round(region.x + q.x), round(region.y + q.y)
+                hits += any(all(abs(pixels[4 * (py * width + px) + c] - color[c]) < .07 for c in range(3))
+                            for px in range(x - 3, x + 4) for py in range(y - 3, y + 4))
+            counts.append(hits)
+        assert all((hits >= 4 if i == expected else hits == 0) for i, hits in enumerate(counts)), (label, counts)
+        state[label]['highlight_samples'] = counts
+
+    def dialog(index):
+        event('MOUSEMOVE', tx, ty)
+        yield lambda: True
+        with bpy.context.temp_override(window=window, area=area, region=region):
+            assert bpy.ops.kexedit.select_transition(index=index, revision=addon.overlay.frame[3]) == {'FINISHED'}
+            assert addon.selected_transition() == (index, addon.overlay.frame[4][index])
+            assert bpy.ops.kexedit.edit_target('INVOKE_DEFAULT') == {'RUNNING_MODAL'}
+        yield lambda: True
+
+    def type_target():
+        event('MOUSEMOVE', fx, fy)
+        yield lambda: True
+        event('LEFTMOUSE', fx, fy)
+        yield lambda: True
+        event('A', fx, fy, ctrl=True)
+        for key, char in zip(('THREE', 'PERIOD', 'TWO', 'FIVE'), '3.25'):
+            window.event_simulate(type=key, value='PRESS', unicode=char, x=fx, y=fy)
+            window.event_simulate(type=key, value='RELEASE', x=fx, y=fy)
+        event('RET', fx, fy)
+        yield lambda: True
+
+    yield from dialog(0)
+    event('RET', tx, ty)  # Confirm the float32 display without rewriting f64.
+    yield lambda: True
+    assert revision() == anchored_revision and addon.undo_step() == anchored_step
+
+    selected_overlay = addon.overlay
+    yield from capture('pullout-before-selection')
+    selection_pixels('pullout-before-selection', 0)
+    event('MOUSEMOVE', tx, ty)
+    yield lambda: True
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        bpy.ops.wm.call_menu(name='KEXEDIT_MT_transitions')
+    yield from capture('pullout-menu')
+    mx, my = tx - round(40 * scale), ty - round(20 * scale)
+    event('MOUSEMOVE', mx, my)
+    yield lambda: True
+    event('LEFTMOUSE', mx, my)
+    yield lambda: addon.selected_transition()[0] == 1
+    yield from capture('pullout-selected')
+    selection_pixels('pullout-selected', 1)
+    assert state['pullout-before-selection']['view'] == pose() and revision() == anchored_revision
+    assert addon.overlay is selected_overlay, 'Selection replaced the published solve'
+
+    # Hit the actual Edit Target button in the factory sidebar before driving
+    # the remaining dialogs from a consistent cursor position.
+    bx = sidebar.x + sidebar.width // 2
+    by = sidebar.y + sidebar.height - round(266 * scale)
+    event('MOUSEMOVE', bx, by)
+    yield lambda: True
+    event('LEFTMOUSE', bx, by)
+    yield from capture('pullout-sidebar-dialog')
+    event('ESC', bx, by)
+    yield lambda: True
+
+    yield from dialog(1)
+    yield from capture('pullout-dialog')
+    yield from type_target()
+    yield from capture('pullout-draft')
+    event('ESC', fx, fy)
+    yield lambda: True
+    assert revision() == anchored_revision and addon.undo_step() == anchored_step
+    assert addon.overlay.lines == anchored_lines and ride.read_bytes() == anchored
+    yield from capture('pullout-cancel')
+
+    expected = json.loads(anchored)
+    expected['transitions'][1]['to'] = 3.25
+    yield from dialog(1)
+    yield from type_target()
+    event('RET', fx, fy)
+    yield lambda: live() and json.loads(ride.read_bytes())['transitions'][1]['to'] == 3.25
+    assert addon.overlay.lines != anchored_lines
+    committed = ride.read_bytes()
+    readback = subprocess.check_output([cli, 'get', ride])
+    assert json.loads(readback) == expected, 'Target edit changed an unrelated parameter'
+    (evidence / 'pullout-cli-readback.json').write_bytes(readback)
+    yield from capture('pullout-saved')
+
+    event('Z', tx, ty, ctrl=True)
+    yield lambda: live() and ride.read_bytes() == anchored
+    assert addon.overlay.lines == anchored_lines
+    yield from capture('pullout-undo')
+    event('Z', tx, ty, ctrl=True)
+    yield lambda: live() and file_pose()[0] == [0, 0, 0]
+    assert addon.overlay.lines == first
+    event('Z', tx, ty, ctrl=True, shift=True)
+    yield lambda: live() and ride.read_bytes() == anchored
+    event('Z', tx, ty, ctrl=True, shift=True)
+    yield lambda: live() and ride.read_bytes() == committed
+    yield from capture('pullout-redo')
+    event('Z', tx, ty, ctrl=True)
+    yield lambda: live() and ride.read_bytes() == anchored
+
+    event('MOUSEMOVE')
+    yield lambda: True
 
     # Trackball rotation uses both unconstrained screen axes.
     original_rotation = file_pose()[1]
@@ -301,6 +438,34 @@ def scenario():
     finally:
         addon.anchor.write = write
 
+    yield from dialog(1)
+    yield from type_target()
+    event('RET', fx, fy)
+    yield lambda: live() and json.loads(ride.read_bytes())['transitions'][1]['to'] == 3.25
+    saved = ride.read_bytes()
+    yield from dialog(0)
+    yield from type_target()
+    replace(saved)  # Same values, different revision, while the dialog is open.
+    replacement = revision()
+    yield lambda: live() and addon.anchor.observed_revision != addon.anchor.revision
+    event('RET', fx, fy)
+    yield lambda: live() and 'saved again' in (addon.anchor.error or '')
+    assert revision() == replacement and ride.read_bytes() == saved
+    yield from capture('pullout-stale')
+
+    # Dismiss Blender's error report, then try the last saved target's undo.
+    assert addon.anchor.done[-1][1] == 1
+    event('ESC', fx, fy)
+    yield lambda: True
+    followed = addon.watch
+    event('MOUSEMOVE', tx, ty)
+    yield lambda: True
+    event('Z', tx, ty, ctrl=True)
+    yield lambda: live() and addon.watch is not followed
+    assert not addon.anchor.done and not addon.anchor.undone
+    assert 'saved again' in addon.anchor.error and revision() == replacement and ride.read_bytes() == saved
+    yield from capture('pullout-stale-undo')
+
     replace(b'{"kex":2}')
     yield lambda: addon.watch_status.startswith('ride document kex:') and addon.overlay is None
     yield from capture('04-invalid')
@@ -362,20 +527,50 @@ def scenario():
         state[f'lock-{lock}']['coverage'] = locked_coverage
         state[f'unlock-{lock}-fit']['coverage'] = [inside, total]
 
+    # Follow a physical refusal inside the first interval. The selected
+    # portion stops at the prefix endpoint; the later interval is not drawn.
+    partial = json.loads(original)
+    partial['initial']['speed'] = 6
+    partial['constants'].update(g=10, friction=.1)
+    partial['initialLanes']['pitch']['value'] = 1
+    for item in partial['transitions']:
+        item.update(to=1, shape={'id': 'bezier', 'params': [1, 1]})
+    partial['transitions'][0]['start'] = 35
+    replace(json.dumps(partial).encode())
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        assert bpy.ops.kexedit.open_path(filepath=str(ride)) == {'FINISHED'}
+    yield live
+    clips = addon.overlay.frame[4]
+    assert addon.overlay.status.startswith('unsatisfiable at tick '), addon.overlay.status
+    assert 0 < clips[0]['travel'][0] < clips[0]['travel'][1] == addon.overlay.frame[5]['length']
+    assert clips[1]['travel'] is None
+    yield from capture('selection-partial')
+    selection_pixels('selection-partial', 0)
+    with bpy.context.temp_override(window=window, area=area, region=region):
+        assert bpy.ops.kexedit.select_transition(index=1, revision=addon.overlay.frame[3]) == {'FINISHED'}
+    assert addon.overlay.selection is None
+    yield from capture('selection-unsolved')
+    selection_pixels('selection-unsolved', None)
+    assert state['selection-partial']['view'] == pose()
+
     # A large path should span multiple upload slices, yielding to other timers.
     large = json.loads(original)
-    large.update(length=100_000, transitions=[])
+    large.update(length=100_000, transitions=[dict(lane='pitch', quantity='normalG', start=0, end=100_000,
+                                                   to=1, shape={'id': 'bezier', 'params': [1, 1]})])
     large['initialLanes']['pitch']['value'] = 1
     replace(json.dumps(large).encode())
     with bpy.context.temp_override(window=window, area=area, region=region):
         assert bpy.ops.kexedit.open_path(filepath=str(ride)) == {'FINISHED'}
-    slices = set()
+    slices, selection_slices, draws = set(), set(), []
     samples = [monotonic()]
     draw_overlay = addon.Overlay.draw
 
     def record_draw(overlay):
+        before = len(overlay.batches) + len(overlay.selection_batches)
         draw_overlay(overlay)
         slices.add(len(overlay.batches))
+        selection_slices.add(len(overlay.selection_batches))
+        draws.append(len(overlay.batches) + len(overlay.selection_batches) - before)
 
     def large_ready():
         samples.append(monotonic())
@@ -388,8 +583,11 @@ def scenario():
         addon.Overlay.draw = draw_overlay
     assert addon.overlay.status == 'complete at tick 100000'
     assert any(0 < count < len(addon.overlay.batches) for count in slices), 'No intermediate upload observed'
+    assert any(0 < count < len(addon.overlay.selection_batches) for count in selection_slices), 'No selection upload slices observed'
+    assert max(draws) <= 3, 'Upload budget exceeded'
     yield from capture('09-large')
     state['09-large']['observed_batch_counts'] = sorted(slices)
+    state['09-large']['observed_selection_batch_counts'] = sorted(selection_slices)
     state['09-large']['max_sample_gap_seconds'] = max(b - a for a, b in zip(samples, samples[1:]))
     (evidence / 'state.json').write_text(json.dumps(state, indent=2))
     with bpy.context.temp_override(window=window, area=area, region=region):

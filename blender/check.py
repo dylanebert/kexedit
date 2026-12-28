@@ -348,12 +348,16 @@ def plain(pkg):
 
     with saved_ride() as path, following(path) as watch:
         _, _, lines, box, frame = arrives(watch, 'Live', 'complete at tick 650')
-        assert frame == [True, [[0, 0, 0], [0, 0, 0, 1]], str(path), saved_revision(path),
-                         [-0.2497659112738484, 3.5477512392044126]]
+        expected = [{key: item[key] for key in ('lane', 'quantity', 'start', 'end', 'to')}
+                    for item in json.loads(before)['transitions']]
+        assert frame[:4] == [True, [[0, 0, 0], [0, 0, 0, 1]], str(path), saved_revision(path)]
+        assert [{key: item[key] for key in spec} for item, spec in zip(frame[4], expected, strict=True)] == expected
+        assert frame[4][0]['travel'][0] == 0 and frame[4][0]['travel'][1] == frame[4][1]['travel'][0]
+        assert frame[4][1]['travel'][1] == frame[5]['length']
         axes = list(zip(*(p for rgb in lines for p in points(lines, rgb))))
         assert box == [list(map(min, axes)), list(map(max, axes))], 'Bounds omit drawn vertices'
         assert points(lines, CHORD)[0] == (0, 0, 0)
-        first, pullout = frame[4]
+        first, pullout = (item['to'] for item in frame[4])
         rounded = struct.unpack('f', struct.pack('f', first))[0]
         assert transition_target(path, 0, first, rounded, baseline=rounded,
                                  expected_path=frame[2], revision=frame[3]) is None
@@ -362,11 +366,13 @@ def plain(pkg):
                                             expected_path=frame[2], revision=frame[3])
         _, _, changed, _, edited_frame = arrives(watch, 'Live', 'complete at tick 650')
         assert edited_frame[3] == edited_revision and changed[CHORD] != lines[CHORD]
-        assert edited_frame[4] == [first, 3.25]
-        restored = transition_target(path, 1, edited_frame[4][1], pullout, baseline=edited_frame[4][1],
+        assert edited_frame[4][0] == frame[4][0]
+        assert edited_frame[4][1] == dict(frame[4][1], to=3.25,
+                                           travel=[frame[4][1]['travel'][0], edited_frame[5]['length']])
+        restored = transition_target(path, 1, 3.25, pullout, baseline=3.25,
                                      expected_path=edited_frame[2], revision=edited_frame[3])
         _, _, restored_lines, _, restored_frame = arrives(watch, 'Live', 'complete at tick 650')
-        assert restored_frame[3:] == [restored, frame[4]] and restored_lines == lines
+        assert restored_frame[3:] == [restored, *frame[4:]] and restored_lines == lines
         edited = json.loads(before)
         edited['initialLanes']['yaw']['value'] = .25
         replace(path, json.dumps(edited).encode())
