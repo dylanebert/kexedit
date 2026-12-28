@@ -610,7 +610,9 @@ def tick():
     except StopIteration:
         (evidence / 'passed').touch()
     except Exception:
-        (evidence / 'failure.txt').write_text(traceback.format_exc())
+        failure = traceback.format_exc()
+        print(failure, file=sys.stderr, flush=True)
+        (evidence / 'failure.txt').write_text(failure)
     bpy.ops.wm.quit_blender()
     return None
 
