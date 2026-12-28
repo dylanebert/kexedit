@@ -40,6 +40,8 @@ export interface TrackPart {
 export interface BlitzAssembly {
     /** Local +X right, +Y up, −Z forward. Both cuts are included. */
     readonly frames: readonly TrackFrame[];
+    /** Tick-end frames eligible for wall-only thinning near a stop. */
+    readonly nearStop?: ReadonlySet<TrackFrame>;
     /** Emit walls only, with the authored corner normals. Along −Z, one outward quad
      * is (later.from, later.to, earlier.to, earlier.from) around its perimeter. */
     readonly walls: readonly { readonly owner: BlitzOwner; readonly profile: TrackProfile }[];
@@ -62,10 +64,17 @@ const unit = ([x, y, z, w]: Quat): Quat => {
     return [x / n, y / n, z / n, w / n];
 };
 const dot = (a: Vec3, b: Vec3) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+export const rotationAngle = (a: Quat, b: Quat) => {
+    const difference = Math.hypot(...a.map((v, i) => v - b[i]));
+    const sum = Math.hypot(...a.map((v, i) => v + b[i]));
+    return 4 * Math.atan2(Math.min(difference, sum), Math.max(difference, sum));
+};
+const noAdvance = "rail reference does not advance along both frame directions";
 
 /** Maximum triangulated wall error in metres relative to the published tick interpolant,
  * not the solver's integration error or Float32 publication error. */
 export const BLITZ_WALL_ERROR = 0.00025;
+export const BLITZ_SHORT_STRIP = BLITZ_WALL_ERROR / 2;
 
 // At 56 edges, a ring with two corners per edge plus six indices per quad
 // costs about 126 MiB at this limit (float32 XYZ/normal and uint32 indices).
@@ -81,6 +90,10 @@ const MAX_REPEAT_TIES = 8_192;
  * Stations measure chord lengths on the sampled offset reference, not heart distance.
  */
 export function bindBlitzFrames(trajectory: Trajectory, cut?: readonly [number, number]): TrackFrame[] {
+    return bindFrames(trajectory, cut);
+}
+
+function bindFrames(trajectory: Trajectory, cut?: readonly [number, number], nearStop?: Set<TrackFrame>): TrackFrame[] {
     const [start, end] = cut ?? [0, trajectory.header.endTick];
     if (!Number.isInteger(start) || !Number.isInteger(end) || start < 0 || end > trajectory.header.endTick || start >= end)
         fail(`expected a nonempty tick cut within solved ticks 0–${trajectory.header.endTick}`);
@@ -92,23 +105,35 @@ export function bindBlitzFrames(trajectory: Trajectory, cut?: readonly [number, 
         Math.sqrt(4 * BLITZ_WALL_ERROR / (Math.abs(offset) + radius)),
         2 * BLITZ_WALL_ERROR / edgeLength,
     );
-    const intervals = end - start;
-    if (intervals >= MAX_WALL_FRAMES) fail(`wall frame budget exceeded (${MAX_WALL_FRAMES} frames)`);
-    const subdivisions = new Uint16Array(intervals);
+    // Allow a few Float32 quaternion ulps of attitude drift only when the
+    // published heart position and station are unchanged.
+    // Compare against the retained frame so small changes cannot accumulate unchecked.
+    const dwellAngle = Math.min(2 ** -21, BLITZ_WALL_ERROR / (4 * (Math.abs(offset) + radius)));
+    // At this speed one tick of travel fits inside the short-strip allowance.
+    const stopSpeed = BLITZ_SHORT_STRIP * trajectory.header.rate;
+    const slow = (speed: number) => speed >= 0 && speed <= stopSpeed;
+    const subdivisions = new Uint16Array(end - start);
     const first = tickAt(trajectory, start), firstRotation = unit(first.rotation);
-    let framesNeeded = 1, previousRotation = firstRotation;
+    let framesNeeded = 1, previous = first, previousRotation = firstRotation, retainedRotation = firstRotation;
     for (let tick = start + 1; tick <= end; tick++) {
-        const rotation = unit(tickAt(trajectory, tick).rotation);
-        const difference = Math.hypot(...previousRotation.map((v, i) => v - rotation[i]));
-        const sum = Math.hypot(...previousRotation.map((v, i) => v + rotation[i]));
-        const angle = 4 * Math.atan2(Math.min(difference, sum), Math.max(difference, sum));
+        const next = tickAt(trajectory, tick), rotation = unit(next.rotation);
+        const dwell = slow(previous.speed) && slow(next.speed) && previous.distance === next.distance &&
+            next.position.every((v, i) => v === previous.position[i]);
+        const angle = rotationAngle(previousRotation, rotation);
+        previous = next;
+        previousRotation = rotation;
+        if (dwell) {
+            if (!(rotationAngle(retainedRotation, rotation) <= dwellAngle)) fail(noAdvance);
+            continue;
+        }
         const steps = Math.max(1, Math.ceil(angle / rotationPerStep));
         if (!Number.isFinite(steps) || steps > 4096) fail(`surface sampling budget exceeded at tick ${tick}`);
         framesNeeded += steps;
         if (framesNeeded > MAX_WALL_FRAMES) fail(`wall frame budget exceeded (${MAX_WALL_FRAMES} frames) at tick ${tick}`);
         subdivisions[tick - start - 1] = steps;
-        previousRotation = rotation;
+        retainedRotation = rotation;
     }
+    if (framesNeeded === 1) fail(noAdvance);
 
     const frames: TrackFrame[] = [];
     function append(heart: Vec3, rotation: Quat) {
@@ -121,7 +146,7 @@ export function bindBlitzFrames(trajectory: Trajectory, cut?: readonly [number, 
             distance = previous.distance + Math.hypot(...chord);
             if (!Number.isFinite(distance) || distance <= previous.distance ||
                 !(dot(chord, rotate(previous.rotation, [0, 0, -1])) > 0 && dot(chord, rotate(rotation, [0, 0, -1])) > 0))
-                fail("rail reference does not advance along both frame directions");
+                fail(noAdvance);
         }
         frames.push({ position, rotation, distance });
     }
@@ -130,11 +155,14 @@ export function bindBlitzFrames(trajectory: Trajectory, cut?: readonly [number, 
     for (let tick = start + 1; tick <= end; tick++) {
         const b = tickAt(trajectory, tick), qb = unit(b.rotation);
         const steps = subdivisions[tick - start - 1];
-        for (let i = 1; i < steps; i++) {
-            const u = i / steps;
-            append(lerp(a.position, b.position, u), slerp(qa, qb, u));
+        if (steps) {
+            for (let i = 1; i < steps; i++) {
+                const u = i / steps;
+                append(lerp(a.position, b.position, u), slerp(qa, qb, u));
+            }
+            append(b.position, qb);
+            if (slow(b.speed)) nearStop?.add(frames[frames.length-1]);
         }
-        append(b.position, qb);
         a = b;
         qa = qb;
     }
@@ -161,7 +189,8 @@ export function frameAtTrackDistance(frames: readonly TrackFrame[], distance: nu
 
 /** Resolve one medium Modern assembly. Failures have no partial result. */
 export function resolveBlitz(trajectory: Trajectory, cut?: readonly [number, number]): BlitzAssembly {
-    const frames = bindBlitzFrames(trajectory, cut);
+    const nearStop = new Set<TrackFrame>();
+    const frames = bindFrames(trajectory, cut, nearStop);
     const start = frames[0], end = frames[frames.length - 1];
     // Unity math.round uses nearest-even. Keep an even interval count (step LCM 2).
     const nominal = end.distance / 0.5;
@@ -180,5 +209,5 @@ export function resolveBlitz(trajectory: Trajectory, cut?: readonly [number, num
         { owner: "rail", mesh: railEnd, frame: end },
         { owner: "spine", mesh: spineEnd, frame: end },
     );
-    return { frames, walls, parts };
+    return { frames, nearStop, walls, parts };
 }

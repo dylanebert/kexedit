@@ -1,6 +1,6 @@
 import type { Mesh } from "@dylanebert/shallot/mesh";
 import { rotate } from "../path/path";
-import { BLITZ_WALL_ERROR, type BlitzAssembly, type TrackProfile } from "./blitz";
+import { BLITZ_SHORT_STRIP, BLITZ_WALL_ERROR, rotationAngle, type BlitzAssembly, type TrackFrame, type TrackProfile } from "./blitz";
 import { basisStride, f, flush, inputStride, minNormal, prepareBlitzWall, quantStride, rounding, vecStride } from "./wall-gpu";
 
 function section(profile: TrackProfile) {
@@ -28,17 +28,49 @@ function halfUlp(magnitude: number) {
     return halfUlps[bits[0] >>> 23];
 }
 
+// Very short, forward strips can have no provable facing after packing. Thin
+// only the wall rings, not the rail stations or rigid parts. Every omitted
+// ring stays within this sweep bound of a retained ring, including at the cuts.
+function wallRings({ frames, nearStop }: BlitzAssembly, radius: number) {
+    if (!nearStop?.size) return frames;
+    const sweep = (a: TrackFrame, b: TrackFrame) => radius * rotationAngle(a.rotation, b.rotation);
+    const near = (a: TrackFrame, b: TrackFrame) => {
+        const limit = BLITZ_SHORT_STRIP;
+        return Math.abs(a.distance - b.distance) <= limit &&
+            Math.hypot(...a.position.map((v, i) => v - b.position[i])) + sweep(a, b) <= limit;
+    };
+    const forward = (a: TrackFrame, b: TrackFrame) => {
+        const chord = b.position.map((v, i) => v - a.position[i]);
+        const along = (frame: TrackFrame) => rotate(frame.rotation, [0, 0, -1])
+            .reduce((sum, v, i) => sum + v*chord[i], 0);
+        return Math.min(along(a), along(b)) > sweep(a, b);
+    };
+    const end = frames.length - 1;
+    const removable = (i: number, anchor: TrackFrame) => nearStop.has(frames[i]) && near(frames[i], anchor) &&
+        forward(frames[i-1], frames[i]) && forward(frames[i], frames[i+1]);
+    let tail = end;
+    while (tail > 1 && removable(tail-1, frames[end])) tail--;
+    const kept = [frames[0]];
+    for (let i = 1; i < tail; i++) {
+        if (!removable(i, kept[kept.length-1])) kept.push(frames[i]);
+    }
+    kept.push(frames[end]);
+    return kept;
+}
+
 /** Prepare both walls in one frame walk. An inconclusive certificate is not
  * a refusal: reuse the exact interval and facing checks (and their quant rows). */
-export function prepareBlitzFrames({ frames, walls }: BlitzAssembly, headerBytes = 0) {
-    const rings = frames.length;
-    const rows = new Float32Array(new ArrayBuffer(headerBytes+rings*inputStride*4), headerBytes);
-    rows[3] = rings;
+export function prepareBlitzFrames(assembly: BlitzAssembly, headerBytes = 0) {
+    const { walls } = assembly;
     const plans = walls.map(({ profile }, i) => {
         const shape = sections.get(profile) ?? section(profile);
         sections.set(profile, shape);
         return { shape, offset: basisStride+i*6, uncertain: false, previousError: 0 };
     });
+    const frames = wallRings(assembly, Math.max(...plans.map(p => p.shape.radius)));
+    const rings = frames.length;
+    const rows = new Float32Array(new ArrayBuffer(headerBytes+rings*inputStride*4), headerBytes);
+    rows[3] = rings;
     const low = [Infinity, Infinity, Infinity], high = [-Infinity, -Infinity, -Infinity];
     let pos0 = frames[0].position, r0 = rotate(frames[0].rotation, [1,0,0]),
         u0 = rotate(frames[0].rotation, [0,1,0]), n0 = rotate(frames[0].rotation, [0,0,-1]);

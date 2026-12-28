@@ -28,6 +28,31 @@ test("straight: default legacy medium phase, shared tie geometry and individual 
     expect([1.25, 1.75, 2.25].map(length => half(length).parts.length - 6)).toEqual([1, 2, 2]);
 });
 
+test("stationary dwells share one rail frame without changing tick cuts", () => {
+    const z = [0, 0, -1, -1, -2, -2];
+    const ride = motionFixture(5, t => [[0, 0, z[t]],
+        t === 3 ? [0, 0, 1.3e-7, -1] : level], undefined, "complete", t => -z[t], t => [0, 0.001, 0, 0, 0.001, 0][t]);
+    const { frames } = resolveBlitz(ride);
+    expect(frames.map(f => [f.position[2], f.distance])).toEqual([[0, 0], [-1, 1], [-2, 2]]);
+    expect(bindBlitzFrames(ride, [1, 3]).map(f => f.distance)).toEqual([0, 1]);
+    expect(() => bindBlitzFrames(ride, [2, 3])).toThrow("does not advance");
+});
+
+test("refusal: a dwell cannot hide a rotation in place or a reverse step", () => {
+    const roll = motionFixture(2, t => [[0, 0, 0], t === 2 ? [0, 0, 1, 0] : level],
+        0, "complete", () => 0, () => 0);
+    expect(() => bindBlitzFrames(roll)).toThrow("does not advance");
+    const drift = motionFixture(6, t => [[0, 0, t ? -1 : 0], [0, 0, t * 1e-7, 1]],
+        0, "complete", t => Math.min(t, 1), () => 0);
+    expect(() => bindBlitzFrames(drift)).toThrow("does not advance");
+    const reverse = motionFixture(3, t => [[0, 0, [0, -1, -1, -0.99999][t]], level],
+        undefined, "complete", t => Math.min(t, 1), () => 0);
+    expect(() => bindBlitzFrames(reverse)).toThrow("does not advance");
+    const duplicate = motionFixture(2, t => [[0, 0, Math.min(0, 1 - t)], level],
+        undefined, "complete", t => Math.max(0, t - 1));
+    expect(() => bindBlitzFrames(duplicate)).toThrow("does not advance");
+});
+
 test("refusal: draw only the last good prefix and reject invalid cuts and reverse frames", () => {
     const prefix = straight(37, "stalled");
     const { frames, parts } = resolveBlitz(prefix);

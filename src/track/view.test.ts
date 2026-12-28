@@ -1,9 +1,10 @@
 import { expect, test } from "bun:test";
 import type { RideFrame } from "../ride";
 import { resolveBlitz } from "./blitz";
-import { motionFixture } from "./fixture";
+import { level, motionFixture } from "./fixture";
+import { prepareBlitzFrames } from "./wall-frames";
 import { checkBlitzCapacity } from "./mesh";
-import { prepareBlitzWall } from "./wall-gpu";
+import { inputStride, prepareBlitzWall } from "./wall-gpu";
 import { syncBlitz } from "./view";
 
 test("Blitz invalidates by source and generation; stale or refused work cannot remain current", () => {
@@ -62,6 +63,27 @@ test("a forward reference with an inside rail travelling backward refuses the wa
     }, 0);
     const assembly = resolveBlitz(ride);
     expect(() => prepareBlitzWall(assembly.frames, assembly.walls[0].profile)).toThrow("wall folds or collapses");
+});
+
+test("wall sampling retains the rail stations and endpoints across a sub-packing step", () => {
+    const z = [147, 147.01, 147.010015, 147.02];
+    const ride = (speed: number) => motionFixture(3, t => [[0, 0, -z[t]], level],
+        undefined, "complete", t => z[t] - z[0], t => t === 2 ? speed : 1);
+    const assembly = resolveBlitz(ride(0.001));
+    expect(() => prepareBlitzFrames(resolveBlitz(ride(1)))).toThrow("wall folds or collapses");
+    const input = prepareBlitzFrames(assembly);
+    expect(assembly.frames).toHaveLength(4);
+    expect(input.rings).toBe(3);
+    expect(input.rows[2]).toBe(assembly.frames[0].position[2]);
+    expect(input.rows[2 * inputStride + 2]).toBe(assembly.frames[3].position[2]);
+});
+
+test("wall thinning cannot hide a short strip that folds before packing", () => {
+    const z = [0, 0.00001, 0.01];
+    const assembly = resolveBlitz(motionFixture(2, t => [[0, 0, -z[t]],
+        t === 0 ? level : [0, Math.sin(0.00005), 0, Math.cos(0.00005)]],
+        0, "complete", t => z[t], t => t === 1 ? 0.001 : 1));
+    expect(() => prepareBlitzFrames(assembly)).toThrow("wall folds or collapses");
 });
 
 test("a positive chord that collapses on the packed lattice refuses publication", () => {
