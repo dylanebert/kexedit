@@ -19,6 +19,7 @@ The panel reports where the solve ended. A stalled or unsatisfiable ride shows o
 With Cargo, Python 3, `zip`, `unzip` and Blender 5.3 installed, run:
 
 ```sh
+rustup component add rust-docs rust-src
 dir=$(mktemp -d)
 sh blender/build.sh "$dir/kexedit_path.zip"
 unzip -q "$dir/kexedit_path.zip" -d "$dir/kexedit_path"

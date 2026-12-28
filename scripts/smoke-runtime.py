@@ -1,4 +1,4 @@
-"""Exercise the extracted runtime from its directory, without tools on PATH."""
+"""Exercise the extracted runtime without PATH tools or Node preload hooks."""
 import json
 from pathlib import Path
 import subprocess
@@ -8,7 +8,8 @@ import sys
 def invoke(executable, payload, *args):
     result = subprocess.run(
         [f'./{executable}', *args], input=payload, capture_output=True,
-        env={'PATH': '/nonexistent'}, timeout=30,
+        env={'PATH': '/nonexistent', 'NODE_OPTIONS': '--require=/nonexistent/kexedit-preload.cjs'},
+        timeout=30,
     )
     assert result.returncode == 0 and not result.stderr, (executable, args, result.stderr)
     return json.loads(result.stdout)
@@ -29,4 +30,4 @@ assert set(track) == {'frames', 'walls', 'meshes', 'parts'}, track.keys()
 assert len(track['frames']) >= len(ticks) and track['frames'][-1]['distance'] > 0, 'missing track run'
 assert {wall['owner'] for wall in track['walls']} == {'rail', 'spine'}, 'missing wall profile'
 assert track['parts'] and all(0 <= part['mesh'] < len(track['meshes']) for part in track['parts']), 'missing rigid meshes'
-print('Extracted runtime: preview, full and track passed with PATH=/nonexistent')
+print('Extracted runtime: preview, full and track passed with PATH=/nonexistent and an invalid Node preload')

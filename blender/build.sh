@@ -4,14 +4,19 @@ output=$(realpath -m "${1:-/tmp/kexedit_path.zip}")
 if [ -n "${CARGO_TARGET_DIR:-}" ]; then
     CARGO_TARGET_DIR=$(realpath -m "$CARGO_TARGET_DIR")
 fi
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 [ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || { echo 'Linux x64 required' >&2; exit 1; }
-target=${CARGO_TARGET_DIR:-../src/authoring/rust/target}
-cargo rustc --locked --release --manifest-path ../src/authoring/rust/Cargo.toml \
+target=${CARGO_TARGET_DIR:-src/authoring/rust/target}
+manifest=src/authoring/rust/Cargo.toml
+cargo rustc --locked --release --manifest-path "$manifest" \
     --target-dir "$target" --features ffi --lib --crate-type cdylib
-cargo build --locked --release --manifest-path ../src/authoring/rust/Cargo.toml --target-dir "$target" --features cli --bin kexedit
-zip -j "$stage/kexedit_path.zip" extension/__init__.py extension/live.py extension/worker.py extension/pose.py extension/anchor.py extension/file_edit.py \
-    extension/blender_manifest.toml native.py "$target/release/libkexedit_authoring.so" "$target/release/kexedit"
+cargo build --locked --release --manifest-path "$manifest" --target-dir "$target" --features cli --bin kexedit
+rustc=${RUSTC:-rustc}
+host=$("$rustc" --print host-tuple)
+python3 -B scripts/generate-runtime-notices.py path "$host" "$rustc" > "$stage/THIRD_PARTY_NOTICES.txt"
+zip -j "$stage/kexedit_path.zip" blender/extension/__init__.py blender/extension/live.py blender/extension/worker.py \
+    blender/extension/pose.py blender/extension/anchor.py blender/extension/file_edit.py blender/extension/blender_manifest.toml \
+    blender/native.py "$target/release/libkexedit_authoring.so" "$target/release/kexedit" "$stage/THIRD_PARTY_NOTICES.txt"
 mv "$stage/kexedit_path.zip" "$output"

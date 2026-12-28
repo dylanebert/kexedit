@@ -1,6 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+# The Path check uses the same build without requiring the runtime toolchain.
+if [[ $# -lt 1 || $# -gt 2 || ( $# == 2 && $2 != --runtime ) ]]; then
+    echo 'Usage: bash scripts/package-release.sh NEW_OUTPUT_DIR [--runtime]' >&2
+    exit 1
+fi
+
 # Use a new directory so unrelated files cannot become release assets.
 output=$1
 mkdir -- "$output"
@@ -8,7 +14,7 @@ work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 
 sh blender/build.sh "$work/kexedit_path.zip"
-diff -u <(printf '%s\n' __init__.py anchor.py blender_manifest.toml file_edit.py kexedit libkexedit_authoring.so live.py native.py pose.py worker.py | LC_ALL=C sort) \
+diff -u <(printf '%s\n' THIRD_PARTY_NOTICES.txt __init__.py anchor.py blender_manifest.toml file_edit.py kexedit libkexedit_authoring.so live.py native.py pose.py worker.py | LC_ALL=C sort) \
     <(unzip -Z1 "$work/kexedit_path.zip" | LC_ALL=C sort)
 unzip -q "$work/kexedit_path.zip" -d "$work/kexedit_path"
 python3 -B - "$work/kexedit_path/blender_manifest.toml" <<'PY'
@@ -35,4 +41,16 @@ python3 -B blender/check-native.py "$work/kexedit_path/libkexedit_authoring.so"
 python3 -B blender/check.py --pose "$work/kexedit_path"
 python3 -B blender/check.py "$work/kexedit_path"
 mv -- "$work/kexedit_path.zip" "$output/"
-(cd "$output" && sha256sum kexedit_path.zip > SHA256SUMS && sha256sum -c SHA256SUMS)
+assets=(kexedit_path.zip)
+if [[ ${2:-} == --runtime ]]; then
+    bash scripts/package-runtime.sh "$work/runtime"
+    runtime=kexedit-runtime-linux-x64.tar.gz
+    mv -- "$work/runtime/$runtime" "$output/"
+    assets+=("$runtime")
+fi
+(
+    cd "$output"
+    sha256sum "${assets[@]}" > SHA256SUMS
+    sha256sum -c SHA256SUMS
+    diff -u <(printf '%s\n' "${assets[@]}" SHA256SUMS | LC_ALL=C sort) <(ls -1A | LC_ALL=C sort)
+)

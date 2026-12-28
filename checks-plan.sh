@@ -100,12 +100,12 @@ select_checks() {
             src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
             src/authoring/first-drop.kex|src/authoring/stalled.kex|src/authoring/*.ride.json|oracle/rust-core/canonical/*.kex|\
             blender/extension/*|blender/build.sh|blender/native.py|blender/check.py|blender/check-native.py|\
-            blender/native-expectations.json.gz|scripts/package-release.sh) blender_package=blender-package ;;
+            blender/native-expectations.json.gz|scripts/package-release.sh|scripts/generate-runtime-notices.py) blender_package=blender-package ;;
         esac
         case "$path" in
             blender/README.md|blender/check-viewport.py|blender/extension/*|blender/build.sh|\
             blender/native.py|blender/check.py|blender/check-native.py|blender/native-expectations.json.gz|\
-            scripts/package-release.sh) ;;
+            scripts/package-release.sh|scripts/generate-runtime-notices.py) ;;
             src/authoring/rust/src/bin/kexedit/*|src/authoring/rust/tests/live_socket.rs|\
             docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|\
             tests/native-documents.check.ts|tests/native-launcher.sh) native_cli=native-cli ;;

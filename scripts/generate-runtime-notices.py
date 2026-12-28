@@ -1,4 +1,4 @@
-"""Collect notices for the packaged runtime from the inputs used to build it."""
+"""Collect third-party notices for the runtime tarball or the Blender Path ZIP."""
 import html
 import json
 from pathlib import Path
@@ -14,69 +14,98 @@ def command(*args):
 def include(label, path):
     text = path.read_bytes()
     if not text.strip():
-        raise SystemExit(f'Empty runtime notice: {path}')
+        raise SystemExit(f'Empty third-party notice: {path}')
     sys.stdout.buffer.write(f'\n--- {label} ---\n'.encode() + text + b'\n')
 
 
-sys.stdout.buffer.write(b'''KexEdit Linux x64 runtime: third-party notices (rehearsal only)
-
-Not cleared for publication. Bun's upstream license inventory and the
-available license texts below are not a complete redistribution bundle.
-Before distributing, verify notices and corresponding source for the exact
-embedded Bun baseline build and its linked or embedded components. In
-particular, document and verify how recipients can exercise the LGPL rights
-for JavaScriptCore/WebKit and any other statically linked LGPL components,
-including TinyCC, and relink the packaged application with a modified library.
+def write_blitz_notices(metafile, node_license):
+    sys.stdout.buffer.write(b'''kexedit-blitz is modified from the official Node.js v26.13.1 Linux x64
+executable by embedding the KexEdit Blitz bundle with Node's --build-sea.
+Upstream binary and source: https://nodejs.org/dist/v26.13.1/
 ''')
+    for name in ('IndividualKex', 'Open-Coasters'):
+        include(f'{name} (Blitz assets)', Path(f'src/track/assets/{name}-LICENSE.md'))
+    include('Node.js v26.13.1 Linux x64 | LICENSE', node_license)
+    include('Node.js v26.13.1 | supplemental notices',
+            Path('scripts/runtime-notices/node-v26.13.1-supplement.txt'))
 
-for name in ('IndividualKex', 'Open-Coasters'):
-    include(f'{name} (Blitz assets)', Path(f'src/track/assets/{name}-LICENSE.md'))
+    bundle = json.loads(metafile.read_bytes())
+    packages = set()
+    for output in bundle['outputs'].values():
+        for module, info in output['inputs'].items():
+            if 'node_modules/' in module and info['bytesInOutput'] > 0:
+                path = module.rsplit('node_modules/', 1)[1].split('/')
+                packages.add('/'.join(path[:2] if path[0].startswith('@') else path[:1]))
+    npm = {'tinyest': '0.3.4', 'tsover-runtime': '0.0.7', 'typed-binary': '4.3.3', 'typegpu': '0.12.8'}
+    if packages != npm.keys():
+        raise SystemExit(f'Blitz bundled dependencies changed: {sorted(packages)}')
+    for name, version in npm.items():
+        path = Path('node_modules') / name
+        if json.loads((path / 'package.json').read_bytes())['version'] != version:
+            raise SystemExit(f'Blitz dependency {name} changed: review its runtime notices')
+        include(f'{name} {version}', path / 'LICENSE')
 
-if command('bun', '--revision') != '1.5.0+9749a871a':
-    raise SystemExit('Bun changed: review the runtime notices and redistribution audit')
-upstream = Path('scripts/runtime-notices')
-for row in (upstream / 'sources.tsv').read_text().splitlines():
-    name, url = row.split('\t')
-    include(f'{name} | {url}', upstream / name)
 
-bundle = json.loads(Path(sys.argv[1]).read_bytes())
-packages = set()
-for output in bundle['outputs'].values():
-    for module, info in output['inputs'].items():
-        if 'node_modules/' in module and info['bytesInOutput'] > 0:
-            path = module.rsplit('node_modules/', 1)[1].split('/')
-            packages.add('/'.join(path[:2] if path[0].startswith('@') else path[:1]))
-npm = {'tinyest': '0.3.4', 'tsover-runtime': '0.0.7', 'typed-binary': '4.3.3', 'typegpu': '0.12.8'}
-if packages != npm.keys():
-    raise SystemExit(f'Blitz bundled dependencies changed: {sorted(packages)}')
-for name, version in npm.items():
-    path = Path('node_modules') / name
-    if json.loads((path / 'package.json').read_bytes())['version'] != version:
-        raise SystemExit(f'Blitz dependency {name} changed: review its runtime notices')
-    include(f'{name} {version}', path / 'LICENSE')
+def write_rust_notices(target, rustc, features):
+    version = command(rustc, '--version')
+    sysroot = Path(command(rustc, '--print', 'sysroot'))
+    docs = sysroot / 'share/doc/rust'
+    src = sysroot / 'lib/rustlib/src/rust'
+    if not (docs / 'COPYRIGHT-library.html').is_file():
+        raise SystemExit('Missing Rust library notices. Install rust-docs for the build toolchain.')
+    if not (src / 'library/compiler-builtins/LICENSE.txt').is_file():
+        raise SystemExit('Missing Rust compiler-builtins notices. Install rust-src for the build toolchain.')
 
-metadata = json.loads(command(
-    'cargo', 'metadata', '--offline', '--locked', '--format-version', '1',
-    '--manifest-path', 'src/authoring/rust/Cargo.toml', '--features', 'motion',
-    '--filter-platform', sys.argv[2],
-))
-crates = {p['name']: p for p in metadata['packages'] if p['source']}
-licenses = {
-    'itoa': 'LICENSE-MIT', 'libm': 'LICENSE.txt', 'memchr': 'LICENSE-MIT',
-    'ryu-js': 'LICENSE-BOOST', 'serde_core': 'LICENSE-MIT',
-    'serde_json': 'LICENSE-MIT', 'zmij': 'LICENSE-MIT',
-}
-if crates.keys() != licenses.keys():
-    raise SystemExit(f'Solver dependencies changed: {sorted(crates)}')
-for name, file in licenses.items():
-    crate = crates[name]
-    include(f"{name} {crate['version']}", Path(crate['manifest_path']).with_name(file))
+    crates = {}
+    for feature in features:
+        metadata = json.loads(command(
+            'cargo', 'metadata', '--offline', '--locked', '--format-version', '1',
+            '--manifest-path', 'src/authoring/rust/Cargo.toml', '--features', feature,
+            '--filter-platform', target,
+        ))
+        crates.update({p['id']: p for p in metadata['packages'] if p['source']})
+    licenses = {
+        'itoa': 'LICENSE-MIT', 'libm': 'LICENSE.txt', 'memchr': 'LICENSE-MIT',
+        'ryu-js': 'LICENSE-BOOST', 'serde_core': 'LICENSE-MIT',
+        'serde_json': 'LICENSE-MIT', 'zmij': 'LICENSE-MIT',
+    }
+    if 'cli' in features:
+        licenses['libc'] = 'LICENSE-MIT'
+    names = {p['name'] for p in crates.values()}
+    if names != licenses.keys():
+        raise SystemExit(f'Native dependencies changed ({", ".join(features)}): {sorted(names)}')
+    sys.stdout.buffer.write(f'\nNative build toolchain: {version}; target {target}\n'.encode())
+    for crate in sorted(crates.values(), key=lambda p: (p['name'], p['version'], p['id'])):
+        name = crate['name']
+        include(f"{name} {crate['version']}", Path(crate['manifest_path']).with_name(licenses[name]))
 
-docs = Path(sys.argv[3])
-for name in ('MIT.txt', 'Apache-2.0.txt'):
-    include(f'Rust standard library | {name}', docs / 'licenses' / name)
-source = (docs / 'COPYRIGHT-library.html').read_text(encoding='utf-8')
-body = source.split('<body>', 1)[1].split('</body>', 1)[0]
-plain = html.unescape(re.sub(r'<[^>]+>', '', body))
-sys.stdout.buffer.write(b'\n--- Rust standard library | COPYRIGHT-library.html (text) ---\n')
-sys.stdout.buffer.write(plain.encode('utf-8'))
+    for name in ('MIT.txt', 'Apache-2.0.txt'):
+        include(f'Rust standard library | {name}', docs / 'licenses' / name)
+    source = (docs / 'COPYRIGHT-library.html').read_text(encoding='utf-8')
+    body = source.split('<body>', 1)[1].split('</body>', 1)[0]
+    plain = html.unescape(re.sub(r'<[^>]+>', '', body))
+    sys.stdout.buffer.write(b'\n--- Rust standard library | COPYRIGHT-library.html (text) ---\n')
+    sys.stdout.buffer.write(plain.encode('utf-8'))
+    builtins = src / 'library/compiler-builtins'
+    include('Rust compiler-builtins | LICENSE.txt', builtins / 'LICENSE.txt')
+    include('Rust compiler-builtins bundled libm | LICENSE.txt', builtins / 'libm/LICENSE.txt')
+    if target.endswith('-musl'):
+        include('Rust toolchain LLVM libunwind | LICENSE.TXT', src / 'src/llvm-project/libunwind/LICENSE.TXT')
+        include('musl 1.2.5 | COPYRIGHT', Path('scripts/runtime-notices/musl-1.2.5-COPYRIGHT'))
+
+
+if len(sys.argv) == 6 and sys.argv[1] == 'runtime':
+    _, _, target, rustc, metafile, license_file = sys.argv
+    sys.stdout.buffer.write(b'KexEdit Linux x64 runtime: third-party notices\n\n')
+    write_blitz_notices(Path(metafile), Path(license_file))
+    write_rust_notices(target, rustc, ('motion',))
+elif len(sys.argv) == 4 and sys.argv[1] == 'path':
+    _, _, target, rustc = sys.argv
+    sys.stdout.buffer.write(b'''KexEdit Path: third-party notices
+
+Native inputs: kexedit CLI and libkexedit_authoring.so.
+Host shared libraries are not included in this ZIP.
+''')
+    write_rust_notices(target, rustc, ('cli', 'ffi'))
+else:
+    raise SystemExit('Usage: generate-runtime-notices.py {path TARGET RUSTC | runtime TARGET RUSTC BLITZ_METAFILE NODE_LICENSE}')

@@ -56,7 +56,9 @@ jobs:
         run: bash checks.sh run selection
       - name: Blender file follower and package
         if: contains(env.PLAN, '|blender-package|') && !inputs.full
-        run: bash checks.sh run blender-package
+        run: |
+          rustup component add rust-docs rust-src
+          bash checks.sh run blender-package
       - uses: oven-sh/setup-bun@v2
         if: needs.select.outputs.needs-bun == 'true'
         with:

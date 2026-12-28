@@ -1,9 +1,10 @@
 // Adapt headless solve rows to the shared float32 trajectory layout.
+import { readFileSync } from "node:fs";
 import type { Quat, Vec3 } from "../path/path";
 import { TICK_FLOATS, TICK_LANES, TRAJECTORY_VERSION, type EndReason } from "../trajectory/trajectory";
 import { resolveBlitz, type TrackPart } from "./blitz";
 
-const { ticks, end, constants } = await Bun.stdin.json() as {
+const { ticks, end, constants } = JSON.parse(readFileSync(0, "utf8")) as {
     ticks: [Vec3, Quat, number, number][];
     end: EndReason;
     constants?: { heartToRail?: number };

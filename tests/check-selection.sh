@@ -357,7 +357,7 @@ expect 'authoring-rust view-wasm' "$view_base" "$view_rust"
 
 for input in blender/extension/__init__.py blender/extension/worker.py blender/native.py \
     blender/build.sh blender/check.py blender/check-native.py blender/native-expectations.json.gz \
-    scripts/package-release.sh; do
+    scripts/package-release.sh scripts/generate-runtime-notices.py; do
     view_input "$input" 'blender-package'
 done
 view_input oracle/rust-core/canonical/first-drop.kex 'kernel authoring-rust native-cli focus blender-package'

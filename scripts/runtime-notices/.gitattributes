@@ -1,2 +1,2 @@
-# Preserve the exact upstream notice bytes listed in sources.tsv.
+# Preserve upstream license and notice text without line-ending conversion.
 * -text -whitespace
