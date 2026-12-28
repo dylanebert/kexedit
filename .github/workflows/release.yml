@@ -40,55 +40,12 @@ jobs:
   package:
     needs: select
     runs-on: ubuntu-latest
-    env:
-      LIBGL_ALWAYS_SOFTWARE: '1'
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
-      - uses: oven-sh/setup-bun@v2
+      - uses: ./.github/actions/check-packages
         with:
-          bun-version-file: .bun-version
-      - name: Verify and extract official Node.js 26 LTS for Linux x64
-        working-directory: ${{ runner.temp }}
-        run: |
-          archive=node-v26.13.1-linux-x64.tar.xz
-          curl --fail --location --retry 3 --output "$archive" "https://nodejs.org/dist/v26.13.1/$archive"
-          echo "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864  $archive" | sha256sum -c -
-          tar -xf "$archive"
-          echo "$PWD/${archive%.tar.xz}/bin" >> "$GITHUB_PATH"
-      - name: Build and check the release archives
-        run: |
-          bun install --frozen-lockfile
-          rustup target add x86_64-unknown-linux-musl
-          rustup component add rust-docs rust-src
-          bash scripts/package-release.sh release --runtime
-      - name: Verify and extract official Blender for Linux x64
-        working-directory: ${{ runner.temp }}
-        run: |
-          archive=blender-5.3.1-linux-x64.tar.xz
-          curl --fail --location --retry 3 --output "$archive" "https://download.blender.org/release/Blender5.3/$archive"
-          echo "32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe  $archive" | sha256sum -c -
-          tar -xf "$archive"
-          echo "BLENDER=$PWD/${archive%.tar.xz}/blender" >> "$GITHUB_ENV"
-      - name: Check packaged file updates and worker shutdown in Blender
-        run: |
-          BLENDER_USER_RESOURCES=$(mktemp -d) xvfb-run -a "$BLENDER" -b --factory-startup --gpu-backend opengl \
-            --python-exit-code 1 -P blender/check.py -- "$PWD/release/kexedit_path.zip"
-      - name: Check installed viewport in Blender
-        env:
-          KEXEDIT_XVFB_CAPTURE: '1'
-        run: |
-          if ! command -v import; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends imagemagick
-          fi
-          cargo build --locked --release --manifest-path src/authoring/rust/Cargo.toml \
-            --features cli --bin kexedit --target-dir "$RUNNER_TEMP/target"
-          view=$(mktemp -d)
-          BLENDER_USER_RESOURCES="$view/user" xvfb-run -a "$BLENDER" --factory-startup --gpu-backend opengl \
-            --enable-event-simulate --python-exit-code 1 -P blender/check-viewport.py -- \
-            "$PWD/release/kexedit_path.zip" "$RUNNER_TEMP/target/release/kexedit" "$view"
-          test -f "$view/passed"
+          plan: '|blender-viewport|runtime-package|'
       - uses: actions/upload-artifact@v7
         with:
           name: kexedit-release

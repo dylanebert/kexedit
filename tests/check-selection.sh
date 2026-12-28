@@ -13,11 +13,17 @@ commit() {
     git -c commit.gpgsign=false commit -qm fixture
     git rev-parse HEAD
 }
-put() { mkdir -p "$(dirname "$1")"; printf '%s\n' "${2:-fixture}" > "$1"; }
+put() {
+    if [[ $1 == */* ]]; then mkdir -p "${1%/*}"; fi
+    printf '%s\n' "${2:-fixture}" > "$1"
+}
 expect() {
     local wanted=$1 actual
+    local -a tiers
     shift
-    actual=$(bash "$runner" plan "$@" | xargs)
+    actual=$(bash "$runner" plan "$@")
+    read -ra tiers <<< "$actual"
+    actual=${tiers[*]}
     if [[ $actual != "$wanted" ]]; then
         printf 'Expected [%s], got [%s] for %s\n' "$wanted" "$actual" "$*" >&2
         exit 1
@@ -59,7 +65,7 @@ rm checks.sh
 expect "$full"
 expect "$full" missing HEAD
 presentation_hosts=presentation-windows
-hosted_full="$full native-windows $presentation_hosts"
+hosted_full="$full runtime-package native-windows $presentation_hosts blender-viewport"
 expect "$hosted_full" --hosted
 expect "$hosted_full" --hosted missing HEAD
 expect "$hosted_full" --hosted "$base" missing
@@ -110,7 +116,7 @@ rename=$(commit)
 expect 'kernel focus' "$workloads" "$rename"
 git rm -q src/authoring/rust/src/lib.rs
 deletion=$(commit)
-expect 'authoring-rust native-cli view-wasm blender-package' "$rename" "$deletion"
+expect 'authoring-rust native-cli view-wasm blender-package runtime-package' "$rename" "$deletion"
 put oracle/rust-core/v6-motion-reference.jsonl
 sampled=$(commit)
 expect 'authoring-rust view-wasm' "$deletion" "$sampled"
@@ -119,12 +125,12 @@ saved=$(commit)
 expect 'authoring-rust view-wasm' "$sampled" "$saved"
 put src/trajectory/kernel/execution.rs
 native=$(commit)
-expect 'kernel native-cli view-wasm blender-package' "$saved" "$native"
-expect 'kernel native-cli view-wasm blender-package' --hosted "$saved" "$native"
+expect 'kernel native-cli view-wasm blender-package runtime-package' "$saved" "$native"
+expect 'kernel native-cli view-wasm blender-package runtime-package' --hosted "$saved" "$native"
 put oracle/rust-core/execution-targets.check.ts
 oracle_execution=$(commit)
 expect 'kernel focus' "$native" "$oracle_execution"
-expect 'kernel native-cli view-wasm focus blender-package' "$saved" "$oracle_execution"
+expect 'kernel native-cli view-wasm focus blender-package runtime-package' "$saved" "$oracle_execution"
 put src/trajectory/transport.test.ts
 test=$(commit)
 expect 'focus' "$oracle_execution" "$test"
@@ -141,7 +147,7 @@ expect 'kernel authoring-rust view-wasm application gpu' "$native_documents" "$p
 put src/authoring/first-drop.kex
 fixture=$(commit)
 expect 'release-benchmark native-cli view-wasm application gpu browser blender-package' "$preload" "$fixture"
-expect "release-benchmark native-cli view-wasm application gpu browser blender-package native-windows $presentation_hosts" --hosted "$preload" "$fixture"
+expect "release-benchmark native-cli view-wasm application gpu browser blender-package native-windows $presentation_hosts blender-viewport" --hosted "$preload" "$fixture"
 put src/trajectory/fixtures.fixture.ts
 trajectory_fixture=$(commit)
 expect 'kernel application gpu browser' "$fixture" "$trajectory_fixture"
@@ -153,11 +159,11 @@ train=$(commit)
 expect 'application' "$observe" "$train"
 put src/path/path.ts
 path=$(commit)
-expect 'kernel view-wasm application gpu browser' "$train" "$path"
+expect 'kernel view-wasm application gpu browser runtime-package' "$train" "$path"
 put tests/resolved-march/targets.check.ts
 mixed=$(commit)
-expect 'kernel view-wasm application gpu browser' "$trajectory_fixture" "$mixed"
-expect 'kernel view-wasm application gpu browser' "$fixture" "$mixed"
+expect 'kernel view-wasm application gpu browser runtime-package' "$trajectory_fixture" "$mixed"
+expect 'kernel view-wasm application gpu browser runtime-package' "$fixture" "$mixed"
 put .github/workflows/other.yml
 unknown=$(commit)
 expect "$full" "$mixed" "$unknown"
@@ -167,7 +173,7 @@ selector_test=$(commit)
 expect 'selection' "$unknown" "$selector_test"
 put src/trajectory/kernel/lib.rs
 selector_kernel=$(commit)
-expect 'selection kernel native-cli view-wasm blender-package' "$unknown" "$selector_kernel"
+expect 'selection kernel native-cli view-wasm blender-package runtime-package' "$unknown" "$selector_kernel"
 
 # The selector can forget to schedule its own contracts; the runner must not.
 mkdir "$tmp/mutant"
@@ -241,8 +247,11 @@ expect "$full" "$selector_kernel" "$runner_change"
 expect "$full" "$unknown" "$runner_change"
 expect_local() {
     local wanted=$1 actual
+    local -a tiers
     shift
-    actual=$(bash "$runner" plan-local "$@" | xargs)
+    actual=$(bash "$runner" plan-local "$@")
+    read -ra tiers <<< "$actual"
+    actual=${tiers[*]}
     if [[ $actual != "$wanted" ]]; then
         printf 'Expected local [%s], got [%s] for %s\n' "$wanted" "$actual" "$*" >&2
         exit 1
@@ -267,14 +276,14 @@ expect_local 'kernel-local static' "$docs" "$interaction"
 expect_local 'selection kernel-local authoring-unit static' "$docs" "$unknown"
 put src/authoring/legacy_regions.rs
 legacy_regions=$(commit)
-expect 'kernel authoring-rust native-cli view-wasm focus blender-package' "$runner_change" "$legacy_regions"
+expect 'kernel authoring-rust native-cli view-wasm focus blender-package runtime-package' "$runner_change" "$legacy_regions"
 put src/trajectory/kernel/Cargo.toml
 manifest=$(commit)
-expect 'kernel native-cli view-wasm blender-package' "$legacy_regions" "$manifest"
-expect 'kernel native-cli view-wasm blender-package native-windows' --hosted "$legacy_regions" "$manifest"
+expect 'kernel native-cli view-wasm blender-package runtime-package' "$legacy_regions" "$manifest"
+expect 'kernel native-cli view-wasm blender-package runtime-package native-windows' --hosted "$legacy_regions" "$manifest"
 put src/trajectory/kernel/policy_test.rs
 kernel_source=$(commit)
-expect 'kernel native-cli view-wasm blender-package' "$manifest" "$kernel_source"
+expect 'kernel native-cli view-wasm blender-package runtime-package' "$manifest" "$kernel_source"
 put src/trajectory/kernel/extra-input.bin
 unknown_kernel=$(commit)
 expect "$full" "$kernel_source" "$unknown_kernel"
@@ -298,17 +307,18 @@ done
 for module in live directory; do
     host_input "src/authoring/rust/src/bin/kexedit/$module.rs" 'native-cli native-presentation' ''
 done
-for module in file_edit main offset inspect; do
+host_input src/authoring/rust/src/bin/kexedit/file_edit.rs 'native-cli native-presentation blender-package' native-windows
+for module in main offset inspect; do
     host_input "src/authoring/rust/src/bin/kexedit/$module.rs" 'native-cli native-presentation' native-windows
 done
 host_input src/authoring/rust/tests/windows_file.rs '' native-windows
 cli_only=$previous
 host_input scripts/test-named.sh '' native-windows
 for module in edit save lane_document state json envelope saved_ride lib; do
-    host_input "src/authoring/rust/src/$module.rs" 'authoring-rust native-cli view-wasm blender-package' native-windows
+    host_input "src/authoring/rust/src/$module.rs" 'authoring-rust native-cli view-wasm blender-package runtime-package' native-windows
 done
 [[ $(bash "$runner" plan --hosted "$previous^" "$previous" | bash "$runner" ci-outputs) == \
-    $'plan=|authoring-rust|native-cli|view-wasm|blender-package|native-windows|\nneeds-bun=true' ]]
+    $'plan=|authoring-rust|native-cli|view-wasm|blender-package|runtime-package|native-windows|\nneeds-bun=true' ]]
 for input in src/authoring/straight.ride.json src/authoring/manual.ride.json; do
     put "$input"
     next=$(commit)
@@ -355,14 +365,55 @@ view_input scripts/view-rustc.sh 'view-wasm application gpu browser'
 view_build_wrapper=$previous
 expect 'authoring-rust view-wasm' "$view_base" "$view_rust"
 
-for input in blender/extension/__init__.py blender/extension/worker.py blender/native.py \
-    blender/build.sh blender/check.py blender/check-native.py blender/native-expectations.json.gz \
-    scripts/package-release.sh scripts/generate-runtime-notices.py; do
-    view_input "$input" 'blender-package'
+# Table-test package ownership directly; exercise the Git/CI boundary below.
+(
+    source "${runner%/*}/checks-plan.sh"
+    hosted=true all=$hosted_full
+    package_inputs() {
+        local wanted=$1 raw input
+        local -a tiers
+        shift
+        for input in "$@"; do
+            raw=$(printf '%s\0' "$input" | select_checks)
+            read -ra tiers <<< "$raw"
+            if [[ ${tiers[*]} != "$wanted" ]]; then
+                printf '%s: expected [%s], got [%s]\n' "$input" "$wanted" "${tiers[*]}" >&2
+                exit 1
+            fi
+        done
+    }
+    package_inputs 'blender-package blender-viewport' blender/extension/__init__.py \
+        blender/extension/worker.py blender/native.py blender/build.sh blender/check.py
+    package_inputs blender-package blender/check-native.py blender/native-expectations.json.gz
+    package_inputs 'blender-package runtime-package' scripts/generate-runtime-notices.py
+    package_inputs 'blender-package runtime-package blender-viewport' scripts/package-release.sh \
+        .github/workflows/release.yml .github/actions/check-packages/action.yml
+    package_inputs blender-viewport blender/check-viewport.py blender/check-installed.sh
+    package_inputs runtime-package src/authoring/rust/src/bin/kexedit-solve.rs src/track/kexedit-blitz.ts \
+        scripts/package-runtime.sh scripts/smoke-runtime.py scripts/runtime-notices/musl-1.2.5-COPYRIGHT \
+        scripts/runtime-notices/node-v26.13.1-supplement.txt src/track/assets/Open-Coasters-LICENSE.md
+    package_inputs "application gpu browser runtime-package $presentation_hosts" src/track/blitz.ts src/track/assets/ModernRail.json
+    package_inputs "application gpu browser $presentation_hosts" src/track/wall-frames.ts
+    package_inputs 'application gpu' src/track/fixture.ts
+    package_inputs 'gpu browser runtime-package' src/track/paint-arc.kex
+)
+host_input blender/check-viewport.py '' blender-viewport
+host_input src/track/kexedit-blitz.ts runtime-package ''
+host_input src/App.svelte 'application gpu browser' "$presentation_hosts"
+for plan in runtime-package blender-viewport 'blender-package runtime-package blender-viewport'; do
+    [[ $(printf '%s\n' "$plan" | bash "$runner" ci-outputs) == "plan=|${plan// /|}|"$'\nneeds-bun=false' ]]
 done
+put src/track/kexedit-blitz.ts mixed
+mixed_runtime=$(commit)
+expect "application gpu browser runtime-package $presentation_hosts" --hosted "$previous^" "$mixed_runtime"
+expect_local 'static' "$previous^" "$mixed_runtime"
+put mystery/runtime.schema
+unknown_runtime=$(commit)
+expect "$hosted_full" --hosted "$previous" "$unknown_runtime"
+expect_local 'selection static' "$previous" "$unknown_runtime"
+previous=$unknown_runtime
 view_input oracle/rust-core/canonical/first-drop.kex 'kernel authoring-rust native-cli focus blender-package'
 view_input src/authoring/stalled.kex 'application gpu browser blender-package'
-view_input blender/check-viewport.py ''
 view_input blender/export.ts "$full"
 for input in scripts/build-native-cli.sh bin/kexedit; do
     host_input "$input" 'native-cli application native-presentation browser' ''
@@ -371,7 +422,7 @@ host_input scripts/native-inspection.ts 'native-cli application native-presentat
 view_input tests/native-cli.ts 'native-cli application gpu browser'
 view_input oracle/rust-core/compare.ts 'kernel authoring-rust native-cli focus'
 # File edits own the committed capture input and the staging name for its output.
-view_input src/authoring/rust/src/bin/kexedit/file_edit.rs 'native-cli native-presentation'
+view_input src/authoring/rust/src/bin/kexedit/file_edit.rs 'native-cli native-presentation blender-package'
 file_edit_presentation=$previous
 for module in directory capture inspect live main offset presentation viewer; do
     view_input "src/authoring/rust/src/bin/kexedit/$module.rs" 'native-cli native-presentation'
@@ -391,13 +442,12 @@ host_input playwright.config.ts browser "$presentation_hosts"
 host_input tests/headless-device.ts 'application gpu browser' "$presentation_hosts"
 host_input tests/headless-device.test.ts application ''
 host_input tests/check-host-browser.ts '' "$presentation_hosts"
-host_input src/path/path.ts 'kernel view-wasm application gpu browser' "$presentation_hosts"
+host_input src/path/path.ts 'kernel view-wasm application gpu browser runtime-package' "$presentation_hosts"
 for path_module in segments view; do
     host_input "src/path/$path_module.ts" 'view-wasm application gpu browser' "$presentation_hosts"
 done
-for trajectory_module in trajectory transport; do
-    host_input "src/trajectory/$trajectory_module.ts" 'kernel view-wasm application gpu browser' "$presentation_hosts"
-done
+host_input src/trajectory/trajectory.ts 'kernel view-wasm application gpu browser runtime-package' "$presentation_hosts"
+host_input src/trajectory/transport.ts 'kernel view-wasm application gpu browser' "$presentation_hosts"
 host_input src/authoring/prescriptions.ts 'kernel view-wasm application gpu browser' "$presentation_hosts"
 host_input src/authoring/rust/src/ffi.rs 'authoring-rust native-cli view-wasm blender-package' ''
 host_input src/trajectory/motion-types.ts 'kernel view-wasm application gpu browser' ''
@@ -431,6 +481,8 @@ rm -f checks.sh
 # Record commands instead of building. The release-target suites are not run by bun test discovery.
 put scripts/package-release.sh 'echo blender-package-fixture'
 [[ $(bash "$runner" run blender-package) == $'\n== blender-package ==\nblender-package-fixture' ]]
+put scripts/package-runtime.sh 'echo runtime-package-fixture'
+[[ $(bash "$runner" run runtime-package) == $'\n== runtime-package ==\nruntime-package-fixture' ]]
 put tests/check-selection.sh 'echo selector-fixture'
 [[ $(bash "$runner" run selection | tail -n 1) == selector-fixture ]]
 commands=$(bash "$runner" run $(bash "$runner" plan "$assets" "$release_bench"))

@@ -1,0 +1,62 @@
+name: Check Linux x64 packages
+description: Build selected release archives and smoke their contents without publishing
+inputs:
+  plan:
+    description: Pipe-delimited hosted check tiers
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: oven-sh/setup-bun@v2
+      if: contains(inputs.plan, '|runtime-package|')
+      with:
+        bun-version-file: .bun-version
+    - name: Verify and extract official Node.js 26 LTS for Linux x64
+      if: contains(inputs.plan, '|runtime-package|')
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        archive=node-v26.13.1-linux-x64.tar.xz
+        curl --fail --location --retry 3 --output "$archive" "https://nodejs.org/dist/v26.13.1/$archive"
+        echo "5c063e46bab0fbc1c17cc445d7ff129cbdcd0471be6ed83b6ab864f8143bc864  $archive" | sha256sum -c -
+        tar -xf "$archive"
+        echo "$PWD/${archive%.tar.xz}/bin" >> "$GITHUB_PATH"
+    - name: Build and check the selected archives
+      shell: bash
+      env:
+        PLAN: ${{ inputs.plan }}
+      run: |
+        rustup component add rust-docs rust-src
+        runtime=()
+        if [[ $PLAN == *'|runtime-package|'* ]]; then
+          bun install --frozen-lockfile
+          rustup target add x86_64-unknown-linux-musl
+          runtime=(--runtime)
+        fi
+        if [[ $PLAN == *'|blender-package|'* || $PLAN == *'|blender-viewport|'* ]]; then
+          bash scripts/package-release.sh release "${runtime[@]}"
+        elif [[ ${#runtime[@]} != 0 ]]; then
+          bash scripts/package-runtime.sh release
+        else
+          echo 'No package checks selected' >&2
+          exit 1
+        fi
+    - name: Verify and extract official Blender for Linux x64
+      if: contains(inputs.plan, '|blender-viewport|')
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        archive=blender-5.3.1-linux-x64.tar.xz
+        curl --fail --location --retry 3 --output "$archive" "https://download.blender.org/release/Blender5.3/$archive"
+        echo "32949925325bb85ee4273ea4c05841aa7abad81c5549c1543409f6824bc182fe  $archive" | sha256sum -c -
+        tar -xf "$archive"
+        echo "BLENDER=$PWD/${archive%.tar.xz}/blender" >> "$GITHUB_ENV"
+    - name: Check background file updates and the installed viewport in Blender
+      if: contains(inputs.plan, '|blender-viewport|')
+      shell: bash
+      run: |
+        if ! command -v import; then
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends imagemagick
+        fi
+        bash blender/check-installed.sh release/kexedit_path.zip

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 all='selection release-benchmark kernel authoring-rust native-cli view-wasm application native-presentation gpu browser blender-package'
-hosts='native-windows presentation-windows'
+hosted_tiers='runtime-package native-windows presentation-windows blender-viewport'
 authoring_targets=(./oracle/rust-core/{edit,envelope,legacy-document,v5,v6}-targets.check.ts)
 saved_ride_targets=(./oracle/rust-core/saved-ride.check.ts)
 
@@ -17,7 +17,7 @@ case "${1:-}" in
             all='selection kernel-local authoring-unit static'
         elif [[ ${2:-} == --hosted ]]; then
             hosted=true
-            all+=" $hosts"
+            all+=" $hosted_tiers"
             shift
         fi
         if ! { [[ -n ${2:-} && -n ${3:-} ]] &&
@@ -64,7 +64,7 @@ case "${1:-}" in
         plan=${plan%$'\n'}
         [[ $plan =~ ^[a-z0-9\ -]*$ ]] || invalid_plan
         read -ra tiers <<< "$plan"
-        known=" $all focus $hosts "
+        known=" $all focus $hosted_tiers "
         output='|'
         needs_bun=false
         for tier in "${tiers[@]}"; do
@@ -74,7 +74,7 @@ case "${1:-}" in
             fi
             output+="$tier|"
             case "$tier" in
-                selection|blender-package|native-windows|presentation-windows) ;;
+                selection|blender-package|runtime-package|blender-viewport|native-windows|presentation-windows) ;;
                 *) needs_bun=true ;;
             esac
         done
@@ -183,6 +183,11 @@ case "${1:-}" in
                     work=$(mktemp -d)
                     trap 'rm -rf "$work"' EXIT
                     bash scripts/package-release.sh "$work/release"
+                ) ;;
+                runtime-package) (
+                    work=$(mktemp -d)
+                    trap 'rm -rf "$work"' EXIT
+                    bash scripts/package-runtime.sh "$work/runtime"
                 ) ;;
                 *) echo "Unknown check tier: $tier" >&2; exit 2 ;;
             esac

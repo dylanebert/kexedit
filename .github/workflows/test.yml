@@ -54,16 +54,16 @@ jobs:
       - name: Check selection
         if: contains(env.PLAN, '|selection|')
         run: bash checks.sh run selection
-      - name: Blender file follower and package
-        if: contains(env.PLAN, '|blender-package|') && !inputs.full
-        run: |
-          rustup component add rust-docs rust-src
-          bash checks.sh run blender-package
+      # Release qualification packages in release.yml, not in its test.yml call.
+      - uses: ./.github/actions/check-packages
+        if: ${{ !inputs.full && (contains(env.PLAN, '|blender-package|') || contains(env.PLAN, '|runtime-package|') || contains(env.PLAN, '|blender-viewport|')) }}
+        with:
+          plan: ${{ env.PLAN }}
       - uses: oven-sh/setup-bun@v2
-        if: needs.select.outputs.needs-bun == 'true'
+        if: needs.select.outputs.needs-bun == 'true' && (inputs.full || !contains(env.PLAN, '|runtime-package|'))
         with:
           bun-version-file: .bun-version
-      - if: needs.select.outputs.needs-bun == 'true'
+      - if: needs.select.outputs.needs-bun == 'true' && (inputs.full || !contains(env.PLAN, '|runtime-package|'))
         run: bun install --frozen-lockfile
       - name: Rust WASM target
         if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|') || contains(env.PLAN, '|release-benchmark|') || contains(env.PLAN, '|view-wasm|') || contains(env.PLAN, '|application|') || contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|')
@@ -112,7 +112,7 @@ jobs:
           if [[ $NATIVE_PRESENTATION == true ]]; then tiers+=(native-presentation); fi
           if [[ $GPU == true ]]; then tiers+=(gpu); fi
           if [[ $BROWSER == true ]]; then tiers+=(browser); fi
-          bash checks.sh run "${tiers[@]}"
+          if (( ${#tiers[@]} )); then bash checks.sh run "${tiers[@]}"; fi
       - uses: actions/upload-artifact@v6
         if: failure() && (contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|browser|'))
         with:

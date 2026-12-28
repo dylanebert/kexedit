@@ -177,7 +177,11 @@ Bun bundles the track code. Node.js packages it as a standalone executable. Cons
 
 To rehearse on GitHub, run the `release` workflow manually on the candidate ref. It runs the same qualification and packaging as a tag push but uploads only a workflow artifact, even when dispatched on a tag. Publication requires Linux, Windows and macOS qualification and the Linux x64 package job. The package job verifies the official Blender archive checksum and checks the release zip in background Blender and an isolated Xvfb viewport. A green push or Mac-only run does not qualify a release.
 
-`bash checks.sh run blender-package` checks the zip contents, extension manifest, file follower and checksum without launching Blender. It requires Linux x64, Cargo with the toolchain’s notices (`rustup component add rust-docs rust-src`), Python 3.11 or newer, `zip` and `unzip`. The full local rehearsal defers this tier to Ubuntu CI on other hosts.
+Pushes and pull requests run the [package checks](.github/actions/check-packages/action.yml) for affected Linux x64 archives without publishing:
+
+- `bash checks.sh run runtime-package` builds the [runtime](#headless-runtime) and exercises preview, full solve and Blitz from the extracted archive without tools on `PATH`
+- `bash checks.sh run blender-package` checks the Path ZIP, manifest, file follower and checksum without launching Blender. It requires Cargo with the toolchain’s notices (`rustup component add rust-docs rust-src`), Python 3.11 or newer, `zip` and `unzip`
+- `blender-viewport` installs Path on an isolated display in CI and uses the CLI from the same ZIP
 
 For a local release rehearsal on Linux x64, install the project dependencies and test prerequisites, then run `bash tests/release-mode.sh && bash pre-land.sh --full`. The full run checks Path only at the packaging step. With the [runtime prerequisites](#headless-runtime) installed, run `bash scripts/package-release.sh release --runtime` to check both archives and their digests in a new `release/` directory.
 

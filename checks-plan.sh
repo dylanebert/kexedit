@@ -22,12 +22,28 @@ select_local_checks() {
 }
 
 select_checks() {
-    local path release_benchmark= kernel= authoring= native_cli= native_presentation= view_wasm= focus= application= gpu= browser= blender_package=
-    local windows= windows_presentation=
+    local path release_benchmark= kernel= authoring= native_cli= native_presentation= view_wasm= focus= application= gpu= browser= blender_package= runtime_package=
+    local windows= windows_presentation= blender_viewport=
     while IFS= read -r -d '' path; do
+        case "$path" in
+            src/authoring/rust/src/bin/kexedit-solve.rs|src/track/kexedit-blitz.ts|src/track/assets/*-LICENSE.md|\
+            scripts/package-runtime.sh|scripts/smoke-runtime.py|scripts/runtime-notices/*)
+                runtime_package=runtime-package; continue ;;
+            scripts/generate-runtime-notices.py)
+                blender_package=blender-package; runtime_package=runtime-package; continue ;;
+            scripts/package-release.sh|.github/workflows/release.yml|.github/actions/check-packages/action.yml)
+                blender_package=blender-package; runtime_package=runtime-package
+                if [[ $hosted == true ]]; then blender_viewport=blender-viewport; fi
+                continue ;;
+        esac
         if [[ $hosted == true ]]; then
             case "$path" in
-                src/timeline/*.test.ts|src/authoring/view-module-headless.ts) ;; # Not browser inputs
+                blender/extension/*|blender/native.py|blender/build.sh|blender/check.py|\
+                blender/check-viewport.py|blender/check-installed.sh|src/authoring/first-drop.kex)
+                    blender_viewport=blender-viewport ;;
+            esac
+            case "$path" in
+                src/timeline/*.test.ts|src/track/*.test.ts|src/authoring/view-module-headless.ts) ;; # Not browser inputs
                 index.html|vite.config.ts|package.json|bun.lock|.bun-version|playwright.config.ts|\
                 tests/editor.e2e.ts|tests/ride-fixture.ts|tests/headless-device.ts|tests/check-host-browser.ts|\
                 scripts/build-view-wasm.sh|src/authoring/view-*.ts|\
@@ -36,6 +52,7 @@ select_checks() {
                 src/main.ts|src/page-subject.ts|src/capability.ts|src/world.ts|src/ride.ts|\
                 src/ride-selection.ts|src/playback.ts|src/transport.ts|src/presentation.ts|src/rider-view.ts|\
                 src/path/path.ts|src/path/segments.ts|src/path/view.ts|src/timeline/*.ts|\
+                src/track/blitz.ts|src/track/mesh.ts|src/track/view.ts|src/track/wall-frames.ts|src/track/wall-gpu.ts|src/track/assets/*.json|\
                 src/trajectory/trajectory.ts|src/trajectory/transport.ts|src/authoring/prescriptions.ts)
                     windows_presentation=presentation-windows ;;
             esac
@@ -95,17 +112,29 @@ select_checks() {
             tests/native-cli.ts) native_cli=native-cli ;;
         esac
         case "$path" in
+            src/authoring/rust/src/bin/kexedit/file_edit.rs) blender_package=blender-package ;;
             src/authoring/rust/src/bin/*) ;;
             src/authoring/rust/src/*|src/authoring/rust/Cargo.*|src/authoring/legacy_keys.rs|\
             src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
             src/authoring/first-drop.kex|src/authoring/stalled.kex|src/authoring/*.ride.json|oracle/rust-core/canonical/*.kex|\
             blender/extension/*|blender/build.sh|blender/native.py|blender/check.py|blender/check-native.py|\
-            blender/native-expectations.json.gz|scripts/package-release.sh|scripts/generate-runtime-notices.py) blender_package=blender-package ;;
+            blender/native-expectations.json.gz) blender_package=blender-package ;;
+        esac
+        # Archive inputs overlap the editor and Path; keep those consumers' routes too.
+        case "$path" in
+            src/authoring/rust/src/bin/*|src/authoring/rust/src/ffi.rs|src/authoring/rust/src/distance_edit.rs) ;;
+            src/authoring/rust/src/*|src/authoring/rust/Cargo.*|src/authoring/legacy_keys.rs|\
+            src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
+            src/track/blitz.ts|src/track/paint-arc.kex|src/track/assets/*.json|\
+            src/path/path.ts|src/trajectory/trajectory.ts) runtime_package=runtime-package ;;
         esac
         case "$path" in
-            blender/README.md|blender/check-viewport.py|blender/extension/*|blender/build.sh|\
-            blender/native.py|blender/check.py|blender/check-native.py|blender/native-expectations.json.gz|\
-            scripts/package-release.sh|scripts/generate-runtime-notices.py) ;;
+            blender/README.md|blender/check-viewport.py|blender/check-installed.sh|blender/extension/*|blender/build.sh|\
+            blender/native.py|blender/check.py|blender/check-native.py|blender/native-expectations.json.gz) ;;
+            src/track/fixture.ts) application=application; gpu=gpu ;;
+            src/track/blitz.ts|src/track/mesh.ts|src/track/view.ts|src/track/wall-frames.ts|src/track/wall-gpu.ts|\
+            src/track/assets/*.json) application=application; gpu=gpu; browser=browser ;;
+            src/track/paint-arc.kex) gpu=gpu; browser=browser ;;
             src/authoring/rust/src/bin/kexedit/*|src/authoring/rust/tests/live_socket.rs|\
             docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|\
             tests/native-documents.check.ts|tests/native-launcher.sh) native_cli=native-cli ;;
@@ -163,5 +192,5 @@ select_checks() {
             *) printf '%s\n' "$all"; return ;;
         esac
     done
-    printf '%s\n' "$release_benchmark $kernel $authoring $native_cli $view_wasm ${application:-$focus} $native_presentation $gpu $browser $blender_package $windows $windows_presentation"
+    printf '%s\n' "$release_benchmark $kernel $authoring $native_cli $view_wasm ${application:-$focus} $native_presentation $gpu $browser $blender_package $runtime_package $windows $windows_presentation $blender_viewport"
 }
