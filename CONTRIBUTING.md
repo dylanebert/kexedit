@@ -67,13 +67,19 @@ Speed and distance refer to the heartline. For free motion, set `constants.heart
 
 ### Save a viewer train
 
-V5 and v6 rides accept an optional `extensions` object. KexEdit preserves other namespaces as JSON values on save. For nine identical cars, add this root member:
+On v5 and v6 rides, set `extensions["kexedit.viewer"].train`. Create missing objects without replacing sibling keys. For nine identical cars:
 
 ```json
-"extensions": { "kexedit.viewer": { "train": { "cars": 9, "carLength": 2.2, "gap": 0.25, "wheelbase": 1.8 } } }
+{
+  "extensions": {
+    "kexedit.viewer": {
+      "train": { "cars": 9, "carLength": 2.2, "gap": 0.25, "wheelbase": 1.8 }
+    }
+  }
+}
 ```
 
-The viewer accepts 1–128 cars. Dimensions are optional meters: positive length and wheelbase, nonnegative gap. Omitted dimensions use the defaults shown. Removing the override or supplying an invalid train restores the fallback. The display changes neither the solve nor the rider camera.
+`cars` must be an integer from 1 to 128. Dimensions are in meters and default to the values shown. Length and wheelbase must be positive; the gap may be zero. A missing or invalid train uses the fallback. The override changes neither the solve nor the rider camera.
 
 ### Watch a hosted ride in the browser
 
