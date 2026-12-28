@@ -1,13 +1,24 @@
 import { accelerationLimitAt, type Lane, type PrescriptionLanes, type Region } from "../authoring/prescriptions";
 
 export const laneRows = [
-    ["pitch", "Normal"], ["yaw", "Lateral"], ["roll", "Roll"], ["speed", "Velocity"],
+    ["pitch", "Pitch"], ["yaw", "Yaw"], ["roll", "Roll"], ["speed", "Velocity"],
 ] as const satisfies readonly (readonly [Lane, string])[];
 
 type CurvePoint = { tick: number; y: number };
 type Range = { min: number; max: number };
 export type DisplayRanges = Partial<Record<Exclude<Region["quantity"], "free">, Range>>;
 type Samples = { quantity: keyof DisplayRanges; values: readonly (number | null)[] };
+
+export const quantityLabels = {
+    normalG: "Normal", lateralG: "Lateral",
+    pitchRadPerSecond: "Pitch rate", yawRadPerSecond: "Yaw rate", rollRadPerSecond: "Roll",
+    pitchRadPerMeter: "Pitch rad/m", yawRadPerMeter: "Yaw rad/m", rollRadPerMeter: "Roll rad/m",
+    speedMps: "Velocity", free: "Velocity",
+} satisfies Record<Region["quantity"], string>;
+
+export function authoredLabel(quantity: Region["quantity"]) {
+    return quantity === "speedMps" ? "Velocity target" : quantityLabels[quantity];
+}
 
 /** One physical scale per quantity, independent of which view is visible. */
 export function displayRanges(lanes: PrescriptionLanes, fixed: DisplayRanges, samples: Samples[] = []) {

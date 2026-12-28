@@ -399,6 +399,10 @@ canvas {
     font-size: 12px;
 }
 
+.timeline-lane-label [data-quantity] {
+    color: var(--span-hue);
+}
+
 .timeline-span {
     position: absolute;
     z-index: 2;
@@ -479,7 +483,7 @@ canvas {
     background: var(--span-hue, #928374);
     pointer-events: none;
 }
-.timeline-span[data-kind="hold"][title] { pointer-events: auto; }
+.timeline-span[data-kind="hold"][data-quantity="speedMps"] { pointer-events: auto; }
 
 .timeline-span + .timeline-span[data-kind="hold"]:not(.clipped-start)::before {
     content: "";

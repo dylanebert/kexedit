@@ -74,7 +74,36 @@ Stop with `kexedit stop --target "$dir/ride.sock"`. The host creates an owner-on
 
 ### Save manual samples
 
-A v6 document contains `version`, `initial`, `constants`, `length`, and `lanes`. Each of `lanes.pitch`, `yaw`, `roll`, and `speed` is an ordered list of regions that covers `[0, length)` without gaps or overlaps. Write one region per authored interval, with `start`, `end`, `quantity`, and one entry in `values` per tick at 100 Hz. For example, a two-tick pitch-rate region is `{"start":0,"end":2,"quantity":"pitchRadPerSecond","values":[0.1,0.2]}`. Rates use local +X, +Y, and −Z for pitch, yaw, and roll, respectively. Use the qualified force, body-rate, or geometric quantity combination. A `speedMps` region gives target speeds and requires `accelerationLimit` in m/s² (one number or one per tick). A `free` region has only `start`, `end`, and `quantity`: it prescribes free motion, not zero speed. Edit v6 samples in the saved JSON and use `get`, `sample`, or `solve` to check the result. A host can serve v6 rides read-only; stop it before editing the file.
+Author unpowered coasts as free motion. Set the entry speed in `initial.speed`;
+let the solve determine the speed after entry. Compare measured speeds with
+`trace` or `observe` instead of copying them into target samples. The v5
+[first-drop](src/authoring/first-drop.kex) uses `"energy":{"kind":"free"}`
+with no speed lane. In v6, mark each coast explicitly:
+
+```json
+{
+  "kex": 1,
+  "version": 6,
+  "length": 2,
+  "initial": {"position":[0,0,0],"rotation":[0,0,0,1],"speed":6},
+  "constants": {"g":9.81,"heartToCom":0,"mass":500,"friction":0,"drag":0},
+  "lanes": {
+    "pitch": [{"start":0,"end":2,"quantity":"pitchRadPerSecond","values":[0.1,0.2]}],
+    "yaw": [{"start":0,"end":2,"quantity":"yawRadPerSecond","values":[0,0]}],
+    "roll": [{"start":0,"end":2,"quantity":"rollRadPerSecond","values":[0,0]}],
+    "speed": [{"start":0,"end":2,"quantity":"free"}]
+  }
+}
+```
+
+Each v6 lane must cover `[0, length)` without gaps or overlaps. Numeric regions
+have one value per tick at 100 Hz; `free` has no `values` and does not mean zero
+speed. Rates use local +X, +Y, and −Z for pitch, yaw, and roll, respectively.
+Use `speedMps` targets only where the ride is driven or braked, with an explicit
+`accelerationLimit` in m/s² (one number or one per tick). A v6 speed lane can
+mix those regions with free coasts; a missing region does not become a coast.
+Edit v6 samples in the saved JSON and check with `sample` and `solve`. Stop a
+read-only v6 host before editing its file.
 
 Speed and distance refer to the heartline. For free motion, set `constants.heartToRail` to the signed offset in meters from the heart to the rail midpoint along local +Y (e.g. `-1.2` for rails 1.2 m below the heart). Rolling loss then uses rail midpoint travel. Omit it to retain heartline travel. `heartToCom` sets the center of mass independently.
 

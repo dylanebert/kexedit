@@ -32,9 +32,10 @@ test("first-drop lane spans meet at the authored tick and selection follows the 
     await page.locator('[data-shell-ready="true"]').waitFor();
     const open = (path: string) => page.evaluate(text => window.kexedit!.openRide(text), readFileSync(path, "utf8"));
     const labels = page.locator(".timeline-lane-label");
-    await expect(labels).toHaveText(["Normal", "Lateral", "Roll", "Velocity"]);
+    await expect(labels).toHaveText(["Pitch", "Yaw", "Roll", "Velocity"]);
     await capture(page, "empty-startup");
     expect(await open(drop)).toEqual({ version: 5, length: 650, endReason: "complete", endTick: 650 });
+    await expect(labels).toHaveText(["Normal", "Lateral", "Roll", "Velocity"]);
     const surface = page.locator('[data-region="timeline-surface"]');
     const pitch = surface.locator('[data-lane="0"] button');
     const ruler = page.getByRole("slider", { name: "Timeline playhead" });
@@ -73,6 +74,8 @@ test("first-drop lane spans meet at the authored tick and selection follows the 
     await expect(surface.locator('[data-lane="3"] [data-quantity="speedMps"]')).toHaveCount(0);
     const freePath = free.locator("path");
     await expect(freePath).toHaveAttribute("d", /^M0,.*L650,[^ML]+$/);
+    await expect(freePath).toHaveCSS("stroke-dasharray", "0px, 4px");
+    await expect(surface.locator('[data-lane="3"] .timeline-span')).toHaveCount(0);
     const solvedSpeed = (await freePath.getAttribute("d"))!;
     const observed = page.getByRole("button", { name: "Observed motion" });
     await observed.click();
@@ -131,9 +134,28 @@ test("first-drop lane spans meet at the authored tick and selection follows the 
     await capture(page, "first-drop-selected");
 
     await open(fixture);
+    await expect(labels).toHaveText(["Normal", "Lateral", "Roll", "Velocity"]);
     await expect(surface.locator('[data-lane="0"] .timeline-span')).toHaveCount(3);
     await expect(surface.locator('[data-lane="0"] [data-start="20"][data-end="50"]')).toHaveAttribute("data-quantity", "pitchRadPerMeter");
     await expect(ruler).toHaveAttribute("aria-valuenow", "0");
+    for (let tick = 0; tick < 19; tick++) await ruler.press("ArrowRight");
+    await expect(ruler).toHaveAttribute("aria-valuenow", "19");
+    await expect(labels).toHaveText(["Normal", "Lateral", "Roll", "Velocity"]);
+    await ruler.press("ArrowRight");
+    await expect(ruler).toHaveAttribute("aria-valuenow", "20");
+    await expect(labels).toHaveText(["Pitch rad/m", "Yaw rad/m", "Roll rad/m", "Velocity"]);
+    const geometricHold = surface.getByRole("img", { name: "Pitch rad/m hold" });
+    await expect(geometricHold).toHaveAttribute("title", "Pitch rad/m");
+    await expect(labels.first().locator("span")).toHaveCSS("color", "rgb(184, 187, 38)");
+    await capture(page, "mixed-authored");
+    await observed.click();
+    await expect(labels).toHaveText(["Normal", "Lateral", "Roll", "Velocity"]);
+    await capture(page, "mixed-observed-at-boundary");
+    await observed.click();
+    await expect(labels).toHaveText(["Pitch rad/m", "Yaw rad/m", "Roll rad/m", "Velocity"]);
+    await ruler.press("End");
+    await expect(ruler).toHaveAttribute("aria-valuenow", "75");
+    await expect(labels).toHaveText(["Normal", "Lateral", "Roll", "Velocity"]);
     const driven = JSON.parse(readFileSync(drop, "utf8"));
     driven.energy = { kind: "driven", target: 10, accel: 1 };
     await page.evaluate(text => window.kexedit!.openRide(text), JSON.stringify(driven));
@@ -171,6 +193,8 @@ test("observed motion keeps timeline interaction and replaces traces with the so
     await expect(ruler).toHaveAttribute("aria-valuenow", String(tick));
     await expect(spans).toHaveCount(0);
     await expect(paths).toHaveCount(4);
+    await expect(labels).toHaveText(["Normal", "Lateral", "Roll", "Velocity"]);
+    await capture(page, "mixed-observed");
     for (const [i, color] of ["rgb(142, 192, 124)", "rgb(251, 73, 52)", "rgb(131, 165, 152)", "rgb(235, 219, 178)"].entries()) {
         await expect(labels.nth(i)).toHaveCSS("color", color);
         await expect(paths.nth(i)).toHaveCSS("stroke", color);
@@ -204,6 +228,22 @@ test("observed motion keeps timeline interaction and replaces traces with the so
     expect(await open(document)).toMatchObject({ endReason: "unsatisfiable", endTick: 0 });
     await expect(paths).toHaveCount(0);
     await expect(spans).toHaveCount(0);
+});
+
+test("body-rate inputs have different labels from the observed loads", async ({ page }) => {
+    await page.goto("/");
+    await page.locator('[data-shell-ready="true"]').waitFor();
+    const labels = page.locator(".timeline-lane-label");
+    const toggle = page.getByRole("button", { name: "Observed motion" });
+    const ride = readFileSync("oracle/rust-core/canonical/manual.kex", "utf8");
+    await page.evaluate(text => window.kexedit!.openRide(text), ride);
+    await expect(labels).toHaveText(["Pitch rate", "Yaw rate", "Roll", "Velocity"]);
+    await expect(page.getByRole("button", { name: "Pitch rate samples" })).toHaveAttribute("title", "Pitch rate");
+    await capture(page, "body-rates-authored");
+    await toggle.click();
+    await expect(labels).toHaveText(["Normal", "Lateral", "Roll", "Velocity"]);
+    await expect(page.getByRole("img", { name: "Normal, observed" })).toBeVisible();
+    await capture(page, "body-rates-observed");
 });
 
 test("clicking empty timeline space deselects the span without moving the playhead", async ({ page }) => {
@@ -320,7 +360,8 @@ test("open saved v4 on the ordinary page and reopen a replacement at the same fi
             await expect(spans(lane)).toHaveAttribute("data-kind", "sampled");
             await expect(spans(lane).locator("polyline")).toHaveAttribute("points", /74\.5,/);
         }
-        await expect(spans(3)).toHaveText("");
+        await expect(spans(3)).toHaveCount(0);
+        await expect(page.getByRole("img", { name: "Velocity, solved" })).toBeVisible();
         const openWithLimit = async (limits: number[]) => {
             const driven = { ...sampledRide, lanes: { ...sampledRide.lanes, speed: [{ ...rate,
                 quantity: "speedMps", accelerationLimit: limits, values: rate.values.map(() => 10),

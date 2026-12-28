@@ -59,8 +59,9 @@ test("startup has no ride until a saved ride is opened", async ({ page }) => {
     expect(scene.segments).toBeGreaterThan(0);
     expect(scene.carOpacities).toEqual([1, 1, 1, 1]);
     // First-drop prescribes free motion across the full Velocity lane, not a target speed.
-    await expect(spans).toHaveCount(5);
-    const velocity = page.locator('[data-lane="3"] .timeline-span');
+    await expect(spans).toHaveCount(4);
+    await expect(page.locator('[data-lane="3"] .timeline-span')).toHaveCount(0);
+    const velocity = page.getByRole("img", { name: "Velocity, solved" });
     await expect(velocity).toHaveCount(1);
     await expect(velocity).toHaveText("");
     await expect(velocity).toHaveAttribute("data-quantity", "free");
@@ -115,7 +116,7 @@ test("built first drop renders on the granted device and accepts input", { tag: 
     await openFixture(page);
     await step(page);
     expect(await pathPixels("first-drop"), "first-drop pitch path, not just the welcome grid").toBeGreaterThan(empty + 20);
-    await expect(page.locator('[data-lane="3"] .timeline-span')).toHaveText("");
+    await expect(page.getByRole("img", { name: "Velocity, solved" })).toBeVisible();
     const ruler = page.getByRole("slider", { name: "Timeline playhead" });
     await expect(ruler).toHaveAttribute("aria-valuemax", "650");
     await page.getByRole("button", { name: "Play", exact: true }).click();

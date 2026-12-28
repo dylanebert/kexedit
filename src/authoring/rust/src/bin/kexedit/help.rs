@@ -14,6 +14,10 @@ Session   host     Serve a ride locally
           stop     Stop a live host
           capture  Save a framed view as a PNG
 
+Author unpowered coasts as free motion. Compare measured speeds with trace
+or observe. For mixed v6 rides, use free regions without values on coasts
+and speedMps only for drives, holds and braking.
+
 solve, trace, sample and observe print full-precision text.
 Run kexedit <command> --help for examples.
 ";
@@ -105,6 +109,8 @@ Each op has a path \"p\" of member names and list indices, and one change:
   \"od\" + \"oi\" replace a member; \"oi\" adds an absent member; \"od\" removes one.
   \"li\" inserts a list item at an index; \"ld\" removes one.
 A mismatched \"od\" or \"ld\" refuses the whole edit.
+For a v5 coast, set energy to {\"kind\":\"free\"} without a speed lane.
+Keep explicit drives where equipment sets the speed.
 A saved edit need not be feasible; check the verdict with solve or trace.
 
 Appearance: optional \"style\" members \"rail\", \"spine\", \"tie\" take

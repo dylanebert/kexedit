@@ -33,7 +33,8 @@ cargo test --locked --manifest-path src/authoring/rust/Cargo.toml --features mot
 If the guides and builds already exist, use a new output directory for
 `reproduce`. It maps the historical seed and 349 fit pairs onto A-free, runs
 one Rust fit and inserts its v6 force spans into both guides. Each keeps its
-own speed lane and its own motion from brake entry. `pulse/` holds the rides
+own speed lane (free coasts and explicit transport, launch and braking)
+and its own motion from brake entry. `pulse/` holds the rides
 before calibration and the shared control keys. The unmodified `pov/launch.py`
 retimes the end of transport and drives the launch in `steady/`. No archived
 fitter runs. Use only outputs from a successful run.

@@ -3,7 +3,7 @@
     import { getContext } from "svelte";
     import { commandHint, commandsById, resolveCommand, toolbarGroups } from "./commands";
     import { TRANSPORT_CONTEXT, type EditorTransport, type TransportSnapshot } from "./transport";
-    import { accelerationTitle, curvePreview, laneRows, type LaneSpan } from "./timeline/lanes";
+    import { accelerationTitle, authoredLabel, curvePreview, laneRows, quantityLabels, type LaneSpan } from "./timeline/lanes";
     const transport = getContext<EditorTransport>(TRANSPORT_CONTEXT);
     let selectedSpan = $state.raw<LaneSpan>();
     let lanePress: { pointerId: number; x: number; y: number; moved: boolean } | undefined;
@@ -320,8 +320,22 @@
         <div class="timeline-gutter timeline-labels">
             <div class="timeline-ruler" aria-hidden="true"></div>
             <div class="timeline-lanes">
-                {#each laneRows as [, label]}
-                    <div class="timeline-lane timeline-lane-label">{label}</div>
+                {#each laneRows as [key, fallback], lane}
+                    {@const observed = snapshot?.observations?.traces?.[lane]?.quantity}
+                    {@const tick = snapshot && Math.min(snapshot.playhead, snapshot.length - 1)}
+                    {@const authored = tick == null ? undefined : snapshot?.lanes[lane]
+                        ?.find(span => span.start <= tick && tick < span.end)?.quantity}
+                    <div class="timeline-lane timeline-lane-label">
+                        {#if showingObservations}
+                            {observed ? quantityLabels[observed] : "—"}
+                        {:else if key === "speed"}
+                            {fallback}
+                        {:else if authored}
+                            <span data-quantity={authored}>{authoredLabel(authored)}</span>
+                        {:else}
+                            {fallback}
+                        {/if}
+                    </div>
                 {/each}
             </div>
         </div>
@@ -394,14 +408,14 @@
                 }
             }}
         >
-            {#each laneRows as [, label], lane}
+            {#each laneRows as _, lane}
                 <div class="timeline-lane" data-region="timeline-lane" data-lane={lane}>
                     {#if showingObservations}
                         {@const trace = snapshot?.observations?.traces?.[lane]}
                         {#if snapshot && viewport && trace?.path}
                             <svg class="timeline-trace" data-quantity={trace.quantity}
                                 viewBox={`${viewport.start * snapshot.headerRate} 0 ${viewport.span * snapshot.headerRate} 1`}
-                                preserveAspectRatio="none" role="img" aria-label={`${label}, observed`}>
+                                preserveAspectRatio="none" role="img" aria-label={`${quantityLabels[trace.quantity]}, observed`}>
                                 <path d={trace.path} vector-effect="non-scaling-stroke" />
                             </svg>
                         {/if}
@@ -413,15 +427,15 @@
                             <span class="timeline-span" data-kind="hold" data-quantity={span.quantity} {style}
                                 data-start={span.start} data-end={span.end}
                                 class:clipped-start={!!viewport && span.start < viewport.start * rate}
-                                style:--value-y={span.y} aria-hidden={span.accelerationLimit === undefined}
-                                title={accelerationTitle(span)}
+                                style:--value-y={span.y} role="img" aria-label={`${authoredLabel(span.quantity)} hold`}
+                                title={accelerationTitle(span) ?? authoredLabel(span.quantity)}
                                 onpointermove={span.accelerationLimit === undefined ? undefined : event => inspectAcceleration(event, span, rate)}></span>
                         {:else if style && viewport && span.kind === "free" && span.path}
                             {@const start = Math.max(span.start, viewport.start * rate)}
                             {@const end = Math.min(span.end, (viewport.start + viewport.span) * rate)}
-                            <svg class="timeline-span timeline-trace" data-kind="free" data-quantity="free" {style}
+                            <svg class="timeline-trace" data-kind="free" data-quantity="free" {style}
                                 data-start={span.start} data-end={span.end} viewBox={`${start} 0 ${end - start} 1`}
-                                preserveAspectRatio="none" aria-hidden="true">
+                                preserveAspectRatio="none" role="img" aria-label="Velocity, solved">
                                 <path d={span.path} vector-effect="non-scaling-stroke" />
                             </svg>
                         {:else if style && viewport && "curve" in span}
@@ -435,8 +449,8 @@
                                 data-kind={span.kind}
                                 data-quantity={span.quantity}
                                 data-start={span.start} data-end={span.end}
-                                aria-label={`${label} ${span.kind === "transition" ? "transition" : "samples"}`}
-                                title={accelerationTitle(span)}
+                                aria-label={`${authoredLabel(span.quantity)} ${span.kind === "transition" ? "transition" : "samples"}`}
+                                title={accelerationTitle(span) ?? authoredLabel(span.quantity)}
                                 onpointermove={span.accelerationLimit === undefined ? undefined : event => inspectAcceleration(event, span, rate)}
                                 class:clipped-start={start > span.start}
                                 class:clipped-end={end < span.end}
