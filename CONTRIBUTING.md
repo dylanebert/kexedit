@@ -1,6 +1,16 @@
 # Contributing
 
-For anyone changing KexEdit, person or agent. Each API's contract is the JSDoc beside it. This page holds what the tree, the CLI and a failing check do not say.
+This guide covers changing and testing KexEdit. To try it first, [solve a ride](README.md#quick-start).
+
+## Where to look
+
+| Change | Start here |
+| --- | --- |
+| Motion and placement | [Rust kernel](src/trajectory/kernel), [solver checks](docs/solver-correctness.md) |
+| Saved rides and commands | [Authoring crate](src/authoring/rust), [CLI](src/authoring/rust/src/bin/kexedit), [contract examples](docs/cli-contract.md) |
+| Track assembly | [Blitz](src/track/blitz.ts) |
+| Browser viewer | [App](src/App.svelte), [scene](src/world.ts), [timeline](src/timeline) |
+| Blender Path | [Extension and checks](blender/README.md) |
 
 ## Layout
 
@@ -26,11 +36,11 @@ kexedit --help
 
 Rebuild after Rust changes. The link follows that checkout; use `bin/kexedit` in another worktree. Ride and output paths are relative to the caller.
 
-`bun run kexedit` asks Cargo to refresh the binary before each invocation. Use `bun run --silent kexedit` to suppress Bun’s script echo. Only `capture` and `host --view` need Bun on `PATH` when using the launcher directly. For those commands, install the project dependencies and build the [viewer](#commands) (`build:view` for capture, `build` for hosting).
+`bun run kexedit` asks Cargo to refresh the binary before each invocation. Use `bun run --silent kexedit` to suppress Bun’s script echo. Hosting a ride, connecting with `--target` and capturing a view require Unix.
 
 ## Commands
 
-Install Cargo and the `wasm32-unknown-unknown` target (`rustup target add wasm32-unknown-unknown`). `dev` and `build` compile the viewer module at startup. Run `bun run build:view` after Rust changes or before direct capture and GPU tests on a fresh checkout.
+For browser development and capture, install Bun and Cargo, then run `bun install --frozen-lockfile` and `rustup target add wasm32-unknown-unknown`. `dev` and `build` compile the viewer module at startup. Run `bun run build:view` after Rust changes or before direct capture and GPU tests on a fresh checkout.
 
 ```bash
 bun run dev             # vite
@@ -41,7 +51,9 @@ bun run typecheck       # Svelte diagnostics
 kexedit solve src/authoring/straight.ride.json # scene-free motion
 ```
 
-Use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To import a legacy `.ride.json` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
+### Edit a ride
+
+With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To import a legacy `.ride.json` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
 
 ```bash
 dir=$(mktemp -d)
@@ -83,7 +95,7 @@ On v5 and v6 rides, set `extensions["kexedit.viewer"].train`. Create missing obj
 
 ### Watch a hosted ride in the browser
 
-Build the editor, then start the host with a browser view (using `$ride` and `$dir` from above):
+On Unix, complete the [browser setup](#commands) and [copy a ride](#edit-a-ride) to set `$ride` and `$dir`. Then build the viewer and start the host:
 
 ```bash
 bun run build
@@ -94,7 +106,7 @@ The host prints a private, single-use loopback URL and opens it in your default 
 
 ### Capture the 3D view without a browser
 
-Run `kexedit capture "$ride" --output "$dir/drop.png"`, or replace `"$ride"` with `--target SOCKET`. Capture opens the editor's 3D view in Dawn and frames the solved path. It writes a PNG and prints its path, dimensions and camera pose as JSON. The timeline is not drawn; use `get` or `sample` to read its content. An existing output file is kept unless you pass `--replace`.
+On Unix, follow the [capture setup](#commands) and run `bun run build:view`. Run `kexedit capture "$ride" --output "$dir/drop.png"`, or replace `"$ride"` with `--target SOCKET`. Capture opens the editor's 3D view in Dawn and frames the solved path. It writes a PNG and prints its path, dimensions and camera pose as JSON. The timeline is not drawn; use `get` or `sample` to read its content. An existing output file is kept unless you pass `--replace`.
 
 ## Tests
 
