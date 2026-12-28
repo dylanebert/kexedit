@@ -1,6 +1,6 @@
 //! Native saved-ride ABI v1. No file I/O or presentation geometry.
 
-use crate::open_saved_ride;
+use crate::{SavedRide, open_saved_ride};
 use kexedit_trajectory_kernel::{policy::Lane, publication::Verdict, spatial::PackedPose};
 use serde_json::{Value, json};
 use std::{mem::size_of_val, panic::catch_unwind, ptr, slice};
@@ -43,9 +43,19 @@ fn publish(input: &[u8]) -> Result<Response, String> {
         }
         None => (Value::Null, Vec::new()),
     };
+    let targets = match &saved {
+        SavedRide::Shaped(document) => Some(
+            document
+                .transitions
+                .iter()
+                .map(|t| t.to)
+                .collect::<Vec<_>>(),
+        ),
+        _ => None,
+    };
     Ok(Response {
         metadata: json!({"endReason": reason, "endTick": trajectory.end_tick(),
-            "refusal": refusal, "path": path})
+            "refusal": refusal, "path": path, "transitionTargets": targets})
         .to_string()
         .into_bytes(),
         poses,
@@ -116,6 +126,19 @@ unsafe extern "C" fn kex_ride_v1_free(response: *mut Response) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn transition_targets_follow_canonical_order_at_authored_precision() {
+        let text = include_str!("../../first-drop.kex");
+        let mut ride: Value = serde_json::from_str(text).unwrap();
+        ride["transitions"].as_array_mut().unwrap().reverse();
+        let metadata = publish(ride.to_string().as_bytes()).unwrap().metadata;
+        let metadata: Value = serde_json::from_slice(&metadata).unwrap();
+        assert_eq!(
+            metadata["transitionTargets"],
+            json!([-0.2497659112738484, 3.5477512392044126])
+        );
+    }
 
     #[test]
     fn handles_have_independent_streams_and_own_their_diagnostics() {

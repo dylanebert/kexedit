@@ -3,7 +3,8 @@ from uuid import uuid4
 
 import bpy
 
-from .pose import apply, from_blender, pose_ops, same_pose, to_blender
+from .file_edit import apply
+from .pose import from_blender, pose_ops, same_pose, to_blender
 
 
 TAG = 'kexedit_anchor_session'
@@ -94,7 +95,7 @@ class Anchor:
             if obj:
                 obj.hide_viewport = True
             return
-        editable, pose, edit_path, self.observed_revision = overlay.frame
+        editable, pose, edit_path, self.observed_revision, _ = overlay.frame
         if self.edit_path != edit_path:
             self.done.clear()
             self.undone.clear()

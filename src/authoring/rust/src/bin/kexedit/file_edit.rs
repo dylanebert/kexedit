@@ -277,6 +277,23 @@ impl Session {
         self.writer
             .ensure_revision(expected)
             .map_err(|err| err.to_string())?;
+        // The caller may have seen a new revision of the same inode while this
+        // session still holds the old document. Do not edit that cached tree.
+        let mut current = Vec::new();
+        self.writer
+            .parent
+            .read(&self.writer.name)
+            .and_then(|file| {
+                file.take(self.snapshot.len() as u64 + 1)
+                    .read_to_end(&mut current)
+            })
+            .map_err(|err| format!("Cannot verify the ride snapshot: {err}"))?;
+        if current != self.snapshot.as_bytes() {
+            return Err(
+                "Edit refused: stale ride snapshot. Stop the host and reopen the ride before retrying."
+                    .into(),
+            );
+        }
         self.edit_with(Edit::Apply, Some(Ops::Inline(ops)), |writer, bytes| {
             replace_guarded(writer, bytes, fs::File::sync_all, |writer| {
                 before_rename()?;
@@ -582,7 +599,7 @@ mod tests {
     const EDIT: &str = r#"[{"p":["initial","speed"],"od":6.7,"oi":0}]"#;
     #[cfg(unix)]
     #[test]
-    fn conditional_edit_refuses_in_place_save_during_staging() {
+    fn conditional_target_edit_refuses_in_place_save_during_staging() {
         let scratch = Scratch::new("conditional-staging");
         let path = scratch.0.0.join("ride.kex");
         fs::write(&path, RIDE).unwrap();
@@ -590,13 +607,36 @@ mod tests {
         let mut session = Session::open(path.to_str().unwrap()).unwrap();
         let expected = session.writer.revision().unwrap();
         let intervening = RIDE.replace("6.7", "7.1 ");
+        let target = r#"[{"p":["transitions",1,"to"],"od":3.5477512392044126,"oi":3.25}]"#;
         let error = session
-            .apply_for_file_with(path.to_str().unwrap(), &expected, EDIT, || {
+            .apply_for_file_with(path.to_str().unwrap(), &expected, target, || {
                 fs::write(&path, &intervening)
             })
             .unwrap_err();
         assert!(error.contains("saved again"), "{error}");
         assert_eq!(fs::read_to_string(path).unwrap(), intervening);
+        assert!(session.history.is_empty());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn conditional_target_edit_refuses_fresh_revision_of_stale_session() {
+        let scratch = Scratch::new("conditional-stale-session");
+        let path = scratch.path().join("ride.kex");
+        fs::write(&path, RIDE).unwrap();
+        let path = path.canonicalize().unwrap();
+        let path_str = path.to_str().unwrap();
+        let mut session = Session::open(path_str).unwrap();
+        let initial = session.writer.revision().unwrap();
+        let intervening = RIDE.replace("\"speed\": 6.7", "\"speed\": 7.1");
+        fs::write(&path, &intervening).unwrap();
+        let expected = session.writer.revision().unwrap();
+        assert_ne!(expected, initial);
+        let target = r#"[{"p":["transitions",1,"to"],"od":3.5477512392044126,"oi":3.25}]"#;
+        let result = session.apply_for_file(path_str, &expected, target);
+        assert_eq!(fs::read_to_string(&path).unwrap(), intervening, "{result:?}");
+        assert!(result.unwrap_err().contains("stale ride snapshot"));
+        assert_eq!(session.writer.revision().unwrap(), expected);
         assert!(session.history.is_empty());
     }
 

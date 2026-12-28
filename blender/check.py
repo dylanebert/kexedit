@@ -13,6 +13,7 @@ from math import isclose
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from time import monotonic, sleep
+from unittest import TestCase
 from unittest.mock import patch
 
 if not __debug__:
@@ -187,7 +188,8 @@ def saved_revision(path):
 
 def focused(pkg):
     sys.path.insert(0, str(pkg))
-    from pose import CLI, apply, from_blender, pose_ops, to_blender
+    from file_edit import CLI, apply
+    from pose import from_blender, pose_ops, to_blender
 
     # +90° about KexEdit +Y becomes +90° about Blender +Z.
     h = .5 ** .5
@@ -264,8 +266,57 @@ def focused(pkg):
         assert selected.read_bytes() == other.read_bytes() == before
 
 
+def targets(pkg):
+    sys.path.insert(0, str(pkg))
+    from file_edit import CLI, transition_target
+
+    refuses = TestCase().assertRaisesRegex
+    for owner in (False, True):
+        with saved_ride() as path, (hosted(path, CLI) if owner else nullcontext()) as target:
+            original = saved_revision(path)
+            document = json.loads(before)
+            first, pullout = (t['to'] for t in document['transitions'])
+            rounded = struct.unpack('f', struct.pack('f', first))[0]
+            assert rounded != first
+
+            def submit(index, old, new, revision, *, baseline=None):
+                return transition_target(path, index, old, new,
+                                         baseline=old if baseline is None else baseline,
+                                         expected_path=str(path), revision=revision)
+
+            assert submit(0, first, rounded, original, baseline=rounded) is None
+            assert submit(1, pullout, pullout, original) is None
+            with refuses(ValueError, 'finite transition target'):
+                submit(1, pullout, float('inf'), original)
+            with refuses(ValueError, 'bad path'):
+                submit(2, pullout, 3.25, original)
+            with refuses(ValueError, r'expected -0\.24976591765880585, found -0\.2497659112738484'):
+                submit(0, rounded, 3.25, original)
+            assert saved_revision(path) == original and path.read_bytes() == before
+
+            edited = submit(1, pullout, 3.25, original)
+            assert edited == saved_revision(path) != original
+            document['transitions'][1]['to'] = 3.25
+            assert json.loads(path.read_bytes()) == document
+            restored = submit(1, 3.25, pullout, edited)
+            assert restored == saved_revision(path) and path.read_bytes() == before
+            with refuses(ValueError, 'saved again'):
+                submit(1, pullout, 3.25, original)
+
+            edited = submit(1, pullout, 3.25, restored)
+            external = ['--target', target] if target else [path]
+            subprocess.run([CLI, 'apply', *external,
+                            '[{"p":["initial","speed"],"od":6.7,"oi":7.1}]'],
+                           stdout=subprocess.DEVNULL, check=True)
+            current = saved_revision(path), path.read_bytes()
+            with refuses(ValueError, 'saved again'):
+                submit(1, 3.25, pullout, edited)
+            assert (saved_revision(path), path.read_bytes()) == current
+
+
 def plain(pkg):
     sys.path.insert(0, str(pkg))
+    from file_edit import transition_target
     from live import Watch, WORKER, reap_workers
 
     @contextmanager
@@ -297,10 +348,25 @@ def plain(pkg):
 
     with saved_ride() as path, following(path) as watch:
         _, _, lines, box, frame = arrives(watch, 'Live', 'complete at tick 650')
-        assert frame == [True, [[0, 0, 0], [0, 0, 0, 1]], str(path), saved_revision(path)]
+        assert frame == [True, [[0, 0, 0], [0, 0, 0, 1]], str(path), saved_revision(path),
+                         [-0.2497659112738484, 3.5477512392044126]]
         axes = list(zip(*(p for rgb in lines for p in points(lines, rgb))))
         assert box == [list(map(min, axes)), list(map(max, axes))], 'Bounds omit drawn vertices'
         assert points(lines, CHORD)[0] == (0, 0, 0)
+        first, pullout = frame[4]
+        rounded = struct.unpack('f', struct.pack('f', first))[0]
+        assert transition_target(path, 0, first, rounded, baseline=rounded,
+                                 expected_path=frame[2], revision=frame[3]) is None
+        assert saved_revision(path) == frame[3]
+        edited_revision = transition_target(path, 1, pullout, 3.25, baseline=pullout,
+                                            expected_path=frame[2], revision=frame[3])
+        _, _, changed, _, edited_frame = arrives(watch, 'Live', 'complete at tick 650')
+        assert edited_frame[3] == edited_revision and changed[CHORD] != lines[CHORD]
+        assert edited_frame[4] == [first, 3.25]
+        restored = transition_target(path, 1, edited_frame[4][1], pullout, baseline=edited_frame[4][1],
+                                     expected_path=edited_frame[2], revision=edited_frame[3])
+        _, _, restored_lines, _, restored_frame = arrives(watch, 'Live', 'complete at tick 650')
+        assert restored_frame[3:] == [restored, frame[4]] and restored_lines == lines
         edited = json.loads(before)
         edited['initialLanes']['yaw']['value'] = .25
         replace(path, json.dumps(edited).encode())
@@ -672,6 +738,10 @@ else:
     if '--pose' in sys.argv:
         focused(package)
         print('Pose conversion and conditional edit checks passed')
+        raise SystemExit(0)
+    targets(package)
+    if '--targets' in sys.argv:
+        print('Conditional transition target checks passed')
         raise SystemExit(0)
     plain(package)
 assert ride.read_bytes() == before and straight.read_bytes() == straight_bytes
