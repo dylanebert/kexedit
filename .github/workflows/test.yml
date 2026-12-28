@@ -131,7 +131,7 @@ jobs:
       - name: Native launcher and file/live contract
         run: |
           bash tests/native-launcher.sh
-          bun --no-install tests/cli-contract.ts native -- "$PWD/scripts/kexedit-native.sh"
+          bun --no-install tests/cli-contract.ts native -- "$PWD/bin/kexedit"
           bun test ./tests/native-documents.check.ts
       - name: Directory sync, permissions, aliases and shutdown
         run: |

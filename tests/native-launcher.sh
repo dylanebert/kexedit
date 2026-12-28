@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 root=$PWD
-launcher=$root/scripts/kexedit-native.sh
+launcher=$root/bin/kexedit
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cp src/authoring/first-drop.kex "$work/ride.kex"
@@ -11,13 +11,14 @@ cp src/authoring/first-drop.kex "$work/ride.kex"
 checkout=$work/checkout
 mkdir -p "$checkout"/{scripts,bin,src/authoring/rust/target/release}
 cp package.json "$checkout/"
-cp scripts/{build-native-cli,kexedit-native}.sh "$checkout/scripts/"
+cp scripts/build-native-cli.sh "$checkout/scripts/"
+cp bin/kexedit "$checkout/bin/"
 cp "$work/ride.kex" "$checkout/ride.kex"
 printf 'await Bun.write("reference-used", "");\n' > "$checkout/src/authoring/cli.ts"
 (
     cd "$checkout"
     status=0
-    scripts/kexedit-native.sh solve ride.kex > stdout 2> stderr || status=$?
+    bin/kexedit solve ride.kex > stdout 2> stderr || status=$?
     [[ $status == 1 && ! -s stdout && ! -e reference-used ]]
     grep -Fq 'Native CLI not built' stderr
 
@@ -42,7 +43,9 @@ mkdir -p src/authoring
 printf '%s\n' '#!/bin/sh' 'touch ran-caller-bun' > bun
 chmod +x bun
 printf "throw Error('caller companion ran');\n" > src/authoring/presentation-companion.ts
-if ! PATH=. "$launcher" solve ride.kex > solve; then
+mkdir commands
+ln -s "$launcher" commands/kexedit
+if ! PATH="$work/commands:." kexedit solve ride.kex > solve; then
     echo 'Native project launcher needs Bun for an ordinary solve' >&2
     exit 1
 fi

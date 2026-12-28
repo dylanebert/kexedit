@@ -8,7 +8,7 @@
         "bun": ">=1.5.0"
     },
     "scripts": {
-        "kexedit": "bash scripts/build-native-cli.sh --quiet && exec scripts/kexedit-native.sh",
+        "kexedit": "bash scripts/build-native-cli.sh --quiet && exec bin/kexedit",
         "build:view": "bash scripts/build-view-wasm.sh",
         "dev": "bun run build:view && vite",
         "build": "bun run build:view && vite build",

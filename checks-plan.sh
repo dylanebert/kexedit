@@ -9,7 +9,7 @@ select_local_checks() {
             src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
             tests/resolved-march/*|tests/driven-policy/*|oracle/rust-core/policy-targets.check.ts|\
             oracle/rust-core/publication-targets.check.ts) kernel=kernel-local ;;
-            src/authoring/rust/*|scripts/build-native-cli.sh|scripts/kexedit-native.sh|\
+            src/authoring/rust/*|scripts/build-native-cli.sh|bin/kexedit|\
             scripts/build-view-wasm.sh|scripts/view-rustc.sh) authoring=authoring-unit ;;
             src/authoring/legacy_keys.rs|src/authoring/legacy_regions.rs)
                 kernel=kernel-local; authoring=authoring-unit ;;
@@ -76,7 +76,7 @@ select_checks() {
         esac
         # Capture shares edit state and staging; the viewer shares Get serialization.
         case "$path" in
-            scripts/build-native-cli.sh|scripts/kexedit-native.sh|scripts/native-inspection.ts|tests/native-host-view.ts|\
+            scripts/build-native-cli.sh|bin/kexedit|scripts/native-inspection.ts|tests/native-host-view.ts|\
             src/authoring/presentation-companion.ts|src/authoring/capture.ts|src/authoring/host-view*.ts|\
             src/authoring/rust/src/bin/kexedit/main.rs|src/authoring/rust/src/bin/kexedit/live.rs|\
             src/authoring/rust/src/bin/kexedit/capture.rs|src/authoring/rust/src/bin/kexedit/viewer.rs|\
@@ -109,7 +109,7 @@ select_checks() {
             src/authoring/rust/src/bin/kexedit/*|src/authoring/rust/tests/live_socket.rs|\
             docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|\
             tests/native-documents.check.ts|tests/native-launcher.sh) native_cli=native-cli ;;
-            scripts/build-native-cli.sh|scripts/kexedit-native.sh|scripts/native-inspection.ts)
+            scripts/build-native-cli.sh|bin/kexedit|scripts/native-inspection.ts)
                 native_cli=native-cli; application=application; browser=browser ;;
             tests/native-host-view.ts|src/authoring/presentation-companion.ts|\
             src/authoring/rust/tests/windows_file.rs|scripts/test-named.sh) ;;

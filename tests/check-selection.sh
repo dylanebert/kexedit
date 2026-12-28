@@ -364,7 +364,7 @@ view_input oracle/rust-core/canonical/first-drop.kex 'kernel authoring-rust nati
 view_input src/authoring/stalled.kex 'application gpu browser blender-package'
 view_input blender/check-viewport.py ''
 view_input blender/export.ts "$full"
-for input in scripts/build-native-cli.sh scripts/kexedit-native.sh; do
+for input in scripts/build-native-cli.sh bin/kexedit; do
     host_input "$input" 'native-cli application native-presentation browser' ''
 done
 host_input scripts/native-inspection.ts 'native-cli application native-presentation browser' native-windows
@@ -498,7 +498,7 @@ for route in "$(bash "$runner" plan "$unknown_kernel" "$cli_only")" "$(bash "$ru
         "cargo test $cargo_args --features cli --bin kexedit --test live_socket" \
         "cargo build $cargo_args --target-dir src/authoring/rust/target --release --features cli --bin kexedit" \
         'launcher-control' \
-        "bun tests/cli-contract.ts native -- $tmp/scripts/kexedit-native.sh"; do
+        "bun tests/cli-contract.ts native -- $tmp/bin/kexedit"; do
         if [[ $(grep -Fxc "$required" <<< "$commands") != 1 ]]; then
             printf 'Native CLI route [%s] must run once: %s\n' "$route" "$required" >&2
             exit 1

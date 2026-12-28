@@ -16,7 +16,15 @@ Chrome and canvas are not page content: no text selection, tap highlight, drag, 
 
 The [executable examples](docs/cli-contract.md) specify the native CLI. `solve`, `sample` and `observe` print one full-precision text result for both people and scripts. Keep the same format for files and live targets, terminals and pipes. `get`, `apply` and `undo` print reusable JSON documents or operations.
 
-From the checkout, build with `bash scripts/build-native-cli.sh` and run `scripts/kexedit-native.sh --help`. Rebuild after Rust changes. To run from another directory, use the launcher’s absolute path. Ride and output paths are relative to the caller.
+From the checkout, build and link the command into a directory on your `PATH`:
+
+```bash
+bash scripts/build-native-cli.sh
+ln -s "$PWD/bin/kexedit" ~/.local/bin/kexedit
+kexedit --help
+```
+
+Rebuild after Rust changes. The link follows that checkout; use `bin/kexedit` in another worktree. Ride and output paths are relative to the caller.
 
 `bun run kexedit` asks Cargo to refresh the binary before each invocation. Use `bun run --silent kexedit` to suppress Bun’s script echo. Only `capture` and `host --view` need Bun on `PATH` when using the launcher directly. For those commands, install the project dependencies and build the [viewer](#commands) (`build:view` for capture, `build` for hosting).
 
@@ -30,26 +38,26 @@ bun run build           # vite build
 bun run test            # cheap and headless GPU tiers
 bun check               # TypeScript
 bun run typecheck       # Svelte diagnostics
-bun run kexedit solve src/authoring/straight.ride.json # scene-free motion
+kexedit solve src/authoring/straight.ride.json # scene-free motion
 ```
 
-Use `bun run kexedit --help` to list commands and `bun run kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To import a legacy `.ride.json` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
+Use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To import a legacy `.ride.json` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
 
 ```bash
 dir=$(mktemp -d)
 ride=$dir/ride.kex
 cp src/authoring/first-drop.kex "$ride"
 ops='[{"p":["initialLanes","yaw","value"],"od":0,"oi":0.25}]'
-bun run kexedit apply "$ride" "$ops" > "$dir/inverse.json"
-bun run kexedit sample "$ride" 0
-bun run kexedit undo "$ride" --ops-file "$dir/inverse.json"
+kexedit apply "$ride" "$ops" > "$dir/inverse.json"
+kexedit sample "$ride" 0
+kexedit undo "$ride" --ops-file "$dir/inverse.json"
 ```
 
 `apply` prints the inverse op list; `undo` prints the restored document. An op with a mismatched old value refuses the whole edit. `sample` reads the inputs for a step without solving. `observe` reads the motion arriving at a tick. See the [paired example](docs/cli-contract.md) for timing, offsets and exit codes.
 
-To share a ride between CLI clients, start `bun run kexedit host "$ride" --target "$dir/ride.sock"` in one shell. In another, replace the ride path with `--target SOCKET`, for example `bun run kexedit get --target "$dir/ride.sock"`. The host writes the ride and keeps undo history in memory; host `undo` takes no inverse argument. It completes one operation before starting another. A client disconnect does not stop it. If a mutation reports `outcome_unknown`, read the current document before deciding what to do; the client does not resend it.
+To share a ride between CLI clients, start `kexedit host "$ride" --target "$dir/ride.sock"` in one shell. In another, replace the ride path with `--target SOCKET`, for example `kexedit get --target "$dir/ride.sock"`. The host writes the ride and keeps undo history in memory; host `undo` takes no inverse argument. It completes one operation before starting another. A client disconnect does not stop it. If a mutation reports `outcome_unknown`, read the current document before deciding what to do; the client does not resend it.
 
-Stop with `bun run kexedit stop --target "$dir/ride.sock"`. The host creates an owner-only socket, refuses existing endpoints and excludes other KexEdit writers for its ride. Do not edit the file out of band while the host owns it. After forced termination, confirm the owner is gone before removing any leftover socket or `RIDE.kexedit-lock` directory.
+Stop with `kexedit stop --target "$dir/ride.sock"`. The host creates an owner-only socket, refuses existing endpoints and excludes other KexEdit writers for its ride. Do not edit the file out of band while the host owns it. After forced termination, confirm the owner is gone before removing any leftover socket or `RIDE.kexedit-lock` directory.
 
 ### Save manual samples
 
@@ -63,14 +71,14 @@ Build the editor, then start the host with a browser view (using `$ride` and `$d
 
 ```bash
 bun run build
-bun run kexedit host "$ride" --target "$dir/ride.sock" --view
+kexedit host "$ride" --target "$dir/ride.sock" --view
 ```
 
 The host prints a private, single-use loopback URL and opens it in your default browser. Keep the URL private. The editor removes the token from the address bar and exchanges it for a session credential stored in that tab for the host's origin. Reloading the tab keeps the session. If you close the tab, restart the host to get a new URL. Add `--no-open` to print it without launching a browser. The editor follows committed CLI edits and undo without reloading and does not write to the ride. Without a host URL, the editor starts empty. Use `stop --target` as above to close both listeners.
 
 ### Capture the 3D view without a browser
 
-Run `bun run kexedit capture "$ride" --output "$dir/drop.png"`, or replace `"$ride"` with `--target SOCKET`. Capture opens the editor's 3D view in Dawn and frames the solved path. It writes a PNG and prints its path, dimensions and camera pose as JSON. The timeline is not drawn; use `get` or `sample` to read its content. An existing output file is kept unless you pass `--replace`.
+Run `kexedit capture "$ride" --output "$dir/drop.png"`, or replace `"$ride"` with `--target SOCKET`. Capture opens the editor's 3D view in Dawn and frames the solved path. It writes a PNG and prints its path, dimensions and camera pose as JSON. The timeline is not drawn; use `get` or `sample` to read its content. An existing output file is kept unless you pass `--replace`.
 
 ## Tests
 

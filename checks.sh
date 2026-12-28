@@ -88,7 +88,7 @@ case "${1:-}" in
         view_built=0
         browser_built=0
         manifest=src/authoring/rust/Cargo.toml
-        native=$PWD/scripts/kexedit-native.sh
+        native=$PWD/bin/kexedit
         binary=$PWD/src/authoring/rust/target/release/kexedit
         build_native() {
             if (( !native_built )); then

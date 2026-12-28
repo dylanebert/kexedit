@@ -1,3 +1,3 @@
 import { fileURLToPath } from "node:url";
 
-export const cli = fileURLToPath(new URL("../scripts/kexedit-native.sh", import.meta.url));
+export const cli = fileURLToPath(new URL("../bin/kexedit", import.meta.url));
