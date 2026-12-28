@@ -132,25 +132,25 @@ Use the runtime for integrations that need the solved path or track geometry wit
 - `kexedit-solve --preview` reads a saved ride and returns the verdict and solved path. Check `end` before using a partial result. Omit `--preview` to include ticks and car poses
 - `kexedit-blitz` reads `ticks` and `end` from the full solve. Pass the ride’s `constants.heartToRail` when set. The response contains frames, wall profiles, meshes and part placements
 
-For joint development on Linux x64 with glibc, install the [project dependencies](#shallot) and Python 3, then build into a new directory:
+For joint development on Linux x64 with glibc, install the [project dependencies](#shallot), Python 3 and the official Node.js Linux x64 distribution named by `bash scripts/package-runtime.sh --help`. Keep its `LICENSE` alongside `bin/`. Build into a new directory:
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
-rustup component add rust-docs
+rustup component add rust-docs rust-src
 bash scripts/package-runtime.sh build-runtime
 ```
 
-Use the archive for local development only. The bundled Bun executable still needs a redistribution review, including the source and relinking requirements in [Bun’s license](scripts/runtime-notices/Bun-LICENSE.md).
+Bun bundles the track code. Node.js packages it as a standalone executable. Consumers need neither tool installed. The Linux x64 track helper needs `libatomic.so.1` and symbols through `GLIBC_2.28` and `GLIBCXX_3.4.21`. These are binary requirements, not a list of tested distributions. Use the local archive for joint development. For distribution, pin the KexEdit release tag and the archive’s SHA-256 from `SHA256SUMS`.
 
 ## Releases
 
-`main` carries the next unpublished version in `package.json`. A push of the matching `v<version>` tag runs the full checks and packages the Blender extension for Linux x64 before creating a GitHub Release. `-next.N` releases are prereleases and never Latest; stable releases are Latest. Advance the version on `main` after publishing. The release attaches `kexedit_path.zip` and `SHA256SUMS`; it does not publish to npm or package the editor separately.
+`main` carries the next unpublished version in `package.json`. A push of the matching `v<version>` tag runs the full checks and packages the Blender Path extension and headless runtime for Linux x64 before creating a GitHub Release. `-next.N` releases are prereleases and never Latest; stable releases are Latest. Advance the version on `main` after publishing. The release attaches `kexedit_path.zip`, `kexedit-runtime-linux-x64.tar.gz` and `SHA256SUMS`; it does not publish to npm or package the editor separately.
 
 To rehearse on GitHub, run the `release` workflow manually on the candidate ref. It runs the same qualification and packaging as a tag push but uploads only a workflow artifact, even when dispatched on a tag. Publication requires Linux, Windows and macOS qualification and the Linux x64 package job. The package job verifies the official Blender archive checksum and checks the release zip in background Blender and an isolated Xvfb viewport. A green push or Mac-only run does not qualify a release.
 
-`bash checks.sh run blender-package` checks the zip contents, extension manifest, file follower and checksum without launching Blender. It requires Linux x64, Cargo, Python 3.11 or newer, `zip` and `unzip`. The full local rehearsal defers this tier to Ubuntu CI on other hosts.
+`bash checks.sh run blender-package` checks the zip contents, extension manifest, file follower and checksum without launching Blender. It requires Linux x64, Cargo with the toolchain’s notices (`rustup component add rust-docs rust-src`), Python 3.11 or newer, `zip` and `unzip`. The full local rehearsal defers this tier to Ubuntu CI on other hosts.
 
-For a local release rehearsal on Linux x64, install the project dependencies and test prerequisites, then run `bash tests/release-mode.sh && bash pre-land.sh --full`. The full run includes `blender-package` and discards its temporary artifacts.
+For a local release rehearsal on Linux x64, install the project dependencies and test prerequisites, then run `bash tests/release-mode.sh && bash pre-land.sh --full`. The full run checks Path only at the packaging step. With the [runtime prerequisites](#headless-runtime) installed, run `bash scripts/package-release.sh release --runtime` to check both archives and their digests in a new `release/` directory.
 
 For in-Blender checks of the packaged extension, see [Blender build and check](blender/README.md#build-and-check-from-the-repository-root).
 
