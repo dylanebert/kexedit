@@ -32,7 +32,7 @@ quantity, value and unit, or `free`. It does not solve: step N starts at tick N,
 ends at N+1 (10 ms later), and exists for `0 <= N < length`, even in an unsolved
 tail. V5 shapes are evaluated at the step midpoint.
 
-`solve` and `observe` start with the solve verdict (`complete`, `stalled` or
+`solve`, `trace` and `observe` start with the solve verdict (`complete`, `stalled` or
 `unsatisfiable`). `Ticks: end of length` gives the last solved tick and authored
 length. Extrema give the minimum and maximum with their tick indices (`@N`).
 Numbers round-trip, including `-0`, and may use decimal exponents.
@@ -49,13 +49,24 @@ incoming step N−1, not step N's prescription. Tick 0 uses the initial state
 and the first step's motion when one was solved; an immediate refusal has no
 reading. The last solved boundary can be read even if there is no next input
 step. `get`, `apply` and `undo` still print JSON. TypeScript readers can
-use [the inspection parser](../scripts/native-inspection.ts).
+use [the inspection parser](../scripts/native-inspection.ts) for `solve`,
+`sample` and `observe`.
+
+For `trace`, read the verdict and extent first, then pass the header (the
+line starting with `tick,`) and all following lines to a CSV reader. Tick N
+is N/100 seconds from the start. Positions, quaternion components and
+signed speed round-trip to the packed motion rows; loads use the same
+calculation as zero-offset `observe`. The table retains repeated positions
+and the initial pose and speed even on immediate refusal. Empty load fields
+mean no accepted step at tick 0, not zero load. Trace does not build a spatial
+path or apply the host's view offset.
 
 ```console
 $ kexedit --help
 Usage: kexedit <command> [arguments]
 
 Inspect   solve    Evaluate motion and summarize the ride
+          trace    Print pose, speed and loads for every solved tick
           sample   Read an authored input step
           observe  Read speed, forces and roll rate at a solved tick
 
@@ -68,7 +79,7 @@ Session   host     Serve a ride locally
           stop     Stop a live host
           capture  Save a framed view as a PNG
 
-solve, sample and observe print full-precision text.
+solve, trace, sample and observe print full-precision text.
 Run kexedit <command> --help for examples.
 ```
 
@@ -101,6 +112,22 @@ Rotation [xyzw]: 0.19884876906871796 0 0 0.9800301790237427
 Omega [rad/s]: 0.6182672381401062 0 0
 End speed [m/s]: 41.85440444946289
 End acceleration [m/s²]: -3.7955503463745117
+```
+
+```console
+$ kexedit trace --help
+Usage: kexedit trace <ride>
+       kexedit trace --target <socket>
+
+Print the verdict and tick extent, then CSV from tick 0 through the last
+solved tick, including stationary ticks. Time is tick / 100 seconds.
+Pose is the reference heart position in meters and quaternion in xyzw order.
+Speed is signed in m/s; loads are in units of the ride's gravity.
+Loads use the incoming step at each arrival, or the first accepted step at
+tick 0. If no step was accepted, the initial row has empty load fields.
+Physical refusals exit 0; check the verdict before using the trace.
+
+Example: kexedit trace drop.kex > trace.txt
 ```
 
 ```console
@@ -186,6 +213,7 @@ Each op has a path "p" of member names and list indices, and one change:
   "od" + "oi" replace a member; "oi" adds an absent member; "od" removes one.
   "li" inserts a list item at an index; "ld" removes one.
 A mismatched "od" or "ld" refuses the whole edit.
+A saved edit need not be feasible; check the verdict with solve or trace.
 
 Appearance: optional "style" members "rail", "spine", "tie" take
 three sRGB numbers in [0, 1]. Add the object if absent; delete an override
@@ -215,8 +243,8 @@ Edit refused at initial.speed (op 0): expected 6.7, found 0.
 No changes written. The requested speed is already set.
 ```
 
-The first edit set the speed to zero. The rejected retry left it there.
-Solving now reports a physical refusal (exit 0):
+The first edit saved a valid document, not a feasible motion. The rejected
+retry left the speed at zero. Solving reports a physical refusal (exit 0):
 
 ```console
 $ kexedit solve drop.kex
@@ -237,6 +265,19 @@ Rotation [xyzw]: 0 0 0 1
 Omega [rad/s]: 0 0 0
 End speed [m/s]: 0
 End acceleration [m/s²]: 0
+```
+
+```console
+$ kexedit trace drop.kex
+Verdict: unsatisfiable
+Ticks: 0 of 650
+Refusal tick: 0
+Refusal lane: forces
+Refusal quantity: speed magnitude
+Need [m/s]: >= 5
+Have [m/s]: 0
+tick,time_s,x_m,y_m,z_m,qx,qy,qz,qw,speed_mps,normal_g,lateral_g,longitudinal_g
+0,0.0,0.0,0.0,0.0,0.0,0.0,0.0,1.0,0.0,,,
 ```
 
 ```console

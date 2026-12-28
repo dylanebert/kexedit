@@ -29,6 +29,7 @@ enum Read {
     Get,
     Sample(i64),
     Solve,
+    Trace,
     Observe { tick: i64, offset: Option<f64> },
 }
 
@@ -140,7 +141,7 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>, String> {
             "distance-preview" => Live::DistancePreview(distance::Request::parse(args)?),
             #[cfg(unix)]
             "capture" => Live::Capture(capture::parse(args).ok_or_else(invalid)?),
-            "get" | "sample" | "solve" | "observe" => Live::Read(parse_read(verb, args)?),
+            "get" | "sample" | "solve" | "trace" | "observe" => Live::Read(parse_read(verb, args)?),
             _ => return Err(invalid()),
         };
         return Ok(Command::Live { target, action });
@@ -215,6 +216,7 @@ fn parse_read(verb: &str, args: &[&str]) -> Result<Read, String> {
     let read = match (verb, tick) {
         ("get", _) => Read::Get,
         ("solve", _) => Read::Solve,
+        ("trace", _) => Read::Trace,
         ("sample", Some(tick)) => Read::Sample(tick),
         ("observe", Some(tick)) => Read::Observe { tick, offset },
         _ => unreachable!(),

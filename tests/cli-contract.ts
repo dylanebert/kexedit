@@ -36,6 +36,8 @@ const cliExample = (args: string[], options?: Parameters<typeof lookup>[1]) => l
 
 const file = ["drop.kex"], target = ["--target", "ride.sock"];
 const solve = (location: string[]) => ["solve", ...location];
+const trace = (location: string[]) => ["trace", ...location];
+const traceHeader = "tick,time_s,x_m,y_m,z_m,qx,qy,qz,qw,speed_mps,normal_g,lateral_g,longitudinal_g";
 const sampleAt324 = (location: string[]) => ["sample", ...location, "324"];
 const observeAt325 = (location: string[]) => ["observe", ...location, "325"];
 const editFile = "edit.json", inverseFile = "inverse.json";
@@ -90,7 +92,7 @@ function diagnostic(args: string[], status: number, pattern: RegExp) {
 }
 
 function rejectsJson(location: string[]) {
-    for (const args of [solve(location), sampleAt324(location), observeAt325(location)]) {
+    for (const args of [solve(location), trace(location), sampleAt324(location), observeAt325(location)]) {
         text([...args, "--json"], `${args[0]}: unexpected argument '--json'\n`, 1);
     }
 }
@@ -116,7 +118,7 @@ function inspect(location: string[]) {
 
 function checkHelp() {
     const top = run(["--help"]).output;
-    for (const verb of ["solve", "sample", "observe", "get", "distance-preview", "apply", "undo", "host", "stop", "capture"]) {
+    for (const verb of ["solve", "trace", "sample", "observe", "get", "distance-preview", "apply", "undo", "host", "stop", "capture"]) {
         assert.match(top, new RegExp(`\\b${verb} +`), `--help lists ${verb}`);
         assert(run([verb, "--help"]).output.startsWith(`Usage: kexedit ${verb} `), `${verb} --help shows usage`);
     }
@@ -201,6 +203,7 @@ function editRide(ride: string, location: string[], live: boolean) {
     text(applyFromFile(location), staleText, 1);
     bytes(ride, changed);
     inspection(solve(location), expected.refused, cliExample(solve(file), { occurrence: 1 }));
+    text(trace(location), cliExample(trace(file)));
     const { length, endTick, endReason, refusal } = expected.refused;
     inspection(["observe", ...location, "0"], {
         length, endTick, endReason, refusal, tick: 0, offsetMeters: 0, observation: null,
@@ -215,6 +218,40 @@ function editRide(ride: string, location: string[], live: boolean) {
         diagnostic(undo, 1, /no edit in history|nothing to undo|history is empty/i);
         bytes(ride, original);
     }
+}
+
+function traceRows(output: string, extent: string, end: number) {
+    const lines = output.trimEnd().split("\n");
+    assert.equal(lines.slice(0, 2).join("\n"), extent, "trace verdict and extent");
+    const rows = lines.slice(lines.indexOf(traceHeader) + 1);
+    assert(lines.includes(traceHeader), "missing trace CSV header");
+    assert.equal(rows.length, end + 1, "trace must contain every retained tick and no unsolved ticks");
+    return rows.map((row, tick) => {
+        const fields = row.split(",");
+        assert.equal(fields.length, 13, `trace tick ${tick}: column count`);
+        assert(fields.every(field => field !== "" && Number.isFinite(Number(field))), `trace tick ${tick}: numeric fields`);
+        const values = fields.map(Number);
+        assert.deepEqual(values.slice(0, 2), [tick, tick / 100], "trace tick and time");
+        return values;
+    });
+}
+
+function checkTraceEdit(location: string[], live: boolean) {
+    const before = run(trace(location)).output;
+    const extent = "Verdict: complete\nTicks: 650 of 650";
+    const originalRows = traceRows(before, extent, 650);
+    const { transitions: [first] } = JSON.parse(original);
+    const ops = [{ p: ["transitions", 0, "to"], od: first.to, oi: first.to + 0.125 }];
+    const inverse = run(["apply", ...location, JSON.stringify(ops)]).output;
+    const after = run(trace(location)).output;
+    const edited = traceRows(after, extent, 650);
+    for (const [label, lo, hi] of [["pose", 2, 9], ["speed", 9, 10], ["loads", 10, 13]] as const) {
+        assert(edited.some((row, i) => row.slice(lo, hi).some((value, j) => value !== originalRows[i][lo + j])),
+            `editing a pitch target must change trace ${label}`);
+    }
+    text(["undo", ...location, ...(live ? [] : [inverse])], original);
+    text(trace(location), before);
+    return { before, after };
 }
 
 const sharp = "sharp.kex";
@@ -276,6 +313,22 @@ function writeAcceleratingRoll() {
         },
     }));
 }
+function checkAnalyticTrace() {
+    const rows = traceRows(run(trace([acceleratingRoll])).output, "Verdict: complete\nTicks: 2 of 2", 2);
+    // Analytic straight translation under constant acceleration, with body
+    // roll about forward (-Z): 0.08 radians after step 0, then held.
+    for (const [tick, z, angle, speed, accel] of [
+        [0, 0, 0, 2.125, 200], [1, -0.03125, 0.08, 4.125, 200], [2, -0.09375, 0.08, 8.375, 425],
+    ]) {
+        const row = rows[tick];
+        assert.deepEqual(row.slice(2, 10), [0, 0, z, 0, 0, angle ? Math.fround(-Math.sin(angle / 2)) : 0,
+            Math.fround(Math.cos(angle / 2)), speed], `analytic trace pose and speed at ${tick}`);
+        assert(Math.abs(row[10] - Math.cos(angle)) < 1e-9, `analytic normal load at ${tick}`);
+        assert(Math.abs(row[11] + Math.sin(angle)) < 5e-9, `analytic lateral load at ${tick}`);
+        assert.equal(row[12], accel / 8, `incoming acceleration load at ${tick}`);
+    }
+}
+
 function checkDisplacedRoll(location: string[]) {
     // Constant acceleration: v = v0 + at and s = v0*t + a*t²/2.
     // At 5 ms in step 0: v = 3.125 m/s, s = 0.013125 m, roll = 0.04 rad.
@@ -743,6 +796,7 @@ async function checkContract() {
     checkSharp([sharp]);
     writeAcceleratingRoll();
     checkDisplacedRoll([acceleratingRoll]);
+    checkAnalyticTrace();
     const partial = "partial.kex";
     const sampleDocument = `{
         "kex":1,"version":6,"length":4,
@@ -759,18 +813,44 @@ async function checkContract() {
     }`;
     writeFileSync(join(cwd, partial), sampleDocument);
     checkPartial([partial]);
+    const prefix = run(trace([partial])).output;
+    assert.match(prefix, /\nRefusal tick: 2\n/);
+    for (const [tick, row] of traceRows(prefix, "Verdict: unsatisfiable\nTicks: 2 of 4", 2).entries()) {
+        assert.deepEqual(row.slice(2), [0, 0, tick ? Math.fround(-tick / 100) : 0, 0, 0, 0, 1, 1, 1, 0, 0]);
+    }
+    const dwell = JSON.parse(sampleDocument);
+    dwell.length = 2;
+    dwell.initial.speed = 0;
+    dwell.lanes.pitch.pop();
+    dwell.lanes.yaw.pop();
+    dwell.lanes.roll[0].end = dwell.lanes.speed[0].end = 2;
+    dwell.lanes.roll[0].values = [0, 0];
+    dwell.lanes.speed[0].values = [0, 0];
+    writeFileSync(join(cwd, "dwell.kex"), JSON.stringify(dwell));
+    const holds = traceRows(run(trace(["dwell.kex"])).output, "Verdict: complete\nTicks: 2 of 2", 2);
+    for (const row of holds) assert.deepEqual(row.slice(2), [0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0], "stationary trace row");
+
+    // A short motion prefix can be valid even when the spatial path is too
+    // large to allocate. Trace must not depend on spatial path execution.
+    dwell.initial.speed = 1e10;
+    dwell.lanes.speed[0].values = [1e10, 1e10];
+    writeFileSync(join(cwd, "long-travel.kex"), JSON.stringify(dwell));
+    const travel = traceRows(run(trace(["long-travel.kex"])).output, "Verdict: complete\nTicks: 2 of 2", 2);
+    assert.equal(travel[2][4], -2e8, "trace retains the endpoint without a spatial path");
+    diagnostic(solve(["long-travel.kex"]), 2, /ride capacity/);
     if (probe) {
         inspection(sampleAt324(file), expected.sample);
         rejectsJson(file);
     } else {
         discovery(["--help"]);
         discovery(["slove"], 1);
-        for (const verb of ["solve", "sample", "observe", "apply"]) discovery([verb, "--help"]);
+        for (const verb of ["solve", "trace", "sample", "observe", "apply"]) discovery([verb, "--help"]);
         checkHelp();
         rejectsJson(file);
         writeFileSync(join(cwd, editFile), `${edit}\n`);
         inspect(file);
         editRide(file[0], file, false);
+        const fileTraces = checkTraceEdit(file, false);
         editStyle(file[0], file, false);
         assert(!existsSync(fileLock), "file writer lock remains after undo");
 
@@ -780,6 +860,7 @@ async function checkContract() {
         broken.spans[0].normal.push({ tick: 25, value: -1e308, ease: "hold" });
         writeFileSync(join(cwd, "evaluation-error.ride.json"), JSON.stringify(broken));
         diagnostic(["solve", "evaluation-error.ride.json"], 2, /normal discriminant/i);
+        diagnostic(trace(["evaluation-error.ride.json"]), 2, /normal discriminant/i);
 
         const stalled = JSON.parse(sampleDocument);
         stalled.initial.speed = 0;
@@ -798,10 +879,14 @@ async function checkContract() {
             await checkUnixSocket("live.kex", location => {
                 inspect(location);
                 editRide("live.kex", location, true);
+                assert.deepEqual(checkTraceEdit(location, true), fileTraces, "file and live trace bytes before and after edit");
                 editStyle("live.kex", location, true);
                 bytes("drop.kex", original);
             });
-            await checkUnixSocket(partial, checkPartial);
+            await checkUnixSocket(partial, location => {
+                checkPartial(location);
+                text(trace(location), prefix);
+            });
             await checkUnixSocket(sharp, checkSharp);
             await checkUnixSocket(acceleratingRoll, checkDisplacedRoll);
         }

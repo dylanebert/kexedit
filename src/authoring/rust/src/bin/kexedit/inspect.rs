@@ -6,7 +6,8 @@ use kexedit_authoring::{
     save_legacy_v4_document, save_sampled_document,
 };
 use kexedit_trajectory_kernel::{
-    observation::{Observation, Range, StationReader, extrema},
+    motion::Prefix,
+    observation::{Observation, Range, StationReader, at_tick, extrema},
     policy::{Lane, Refusal},
     publication::Verdict,
 };
@@ -28,29 +29,14 @@ pub fn read(ride: &SavedRide, command: Read) -> Result<String, Failure> {
         }
         Read::Sample(tick) => return Ok(sample(ride.sample(tick).map_err(input_error)?)),
         Read::Solve => None,
+        Read::Trace => return trace(&ride.solve_prefix().map_err(evaluation_error)?),
         Read::Observe { tick, offset } => Some((tick, offset.unwrap_or(0.0))),
     };
-    let evaluation_error = |err| (2, format!("evaluation error: {err}"));
     let solved = ride.solve().map_err(evaluation_error)?.prefix;
     let length = solved.length;
     let t = &solved.trajectory;
     let end_tick = t.end_tick();
-    let (reason, refusal) = match &t.verdict {
-        Verdict::Complete => ("complete", None),
-        Verdict::Stalled(refusal) => ("stalled", Some(refusal)),
-        Verdict::Unsatisfiable(refusal) => ("unsatisfiable", Some(refusal)),
-    };
-    if let Some(error) = refusal.and_then(Refusal::evaluation_error) {
-        return Err(evaluation_error(error.to_string()));
-    }
-    let refusal = refusal.map(|r| {
-        let mut value = json!({"reason": reason, "tick": r.tick, "need": r.need, "have": r.have,
-            "lane": match r.lane { Lane::Energy => "energy", Lane::Forces(_) => "forces" }});
-        if let Lane::Forces(quantity) = &r.lane {
-            value["quantity"] = json!(quantity.label());
-        }
-        value
-    });
+    let (reason, refusal) = outcome(&t.verdict)?;
     if let Some((tick, offset)) = observe {
         let observation = StationReader::new(&t.rows, &t.verdict, t.constants.g, t.rate, offset)
             .map_err(|err| input_error(err.message()))?
@@ -80,6 +66,58 @@ pub fn read(ride: &SavedRide, command: Read) -> Result<String, Failure> {
     ))
 }
 
+fn evaluation_error(err: String) -> Failure {
+    (2, format!("evaluation error: {err}"))
+}
+
+fn outcome(verdict: &Verdict) -> Result<(&'static str, Option<Value>), Failure> {
+    let (reason, refusal) = match verdict {
+        Verdict::Complete => ("complete", None),
+        Verdict::Stalled(refusal) => ("stalled", Some(refusal)),
+        Verdict::Unsatisfiable(refusal) => ("unsatisfiable", Some(refusal)),
+    };
+    if let Some(error) = refusal.and_then(Refusal::evaluation_error) {
+        return Err(evaluation_error(error.to_string()));
+    }
+    let refusal = refusal.map(|r| {
+        let mut value = json!({"reason": reason, "tick": r.tick, "need": r.need, "have": r.have,
+            "lane": match r.lane { Lane::Energy => "energy", Lane::Forces(_) => "forces" }});
+        if let Lane::Forces(quantity) = &r.lane {
+            value["quantity"] = json!(quantity.label());
+        }
+        value
+    });
+    Ok((reason, refusal))
+}
+
+fn trace(prefix: &Prefix) -> Result<String, Failure> {
+    let t = &prefix.trajectory;
+    let (reason, refusal) = outcome(&t.verdict)?;
+    let mut out = verdict(&json!({"length": prefix.length, "endReason": reason,
+        "endTick": t.end_tick(), "refusal": refusal}))
+    .ok_or_else(|| input_error("invalid inspection result"))?;
+    out.push_str(
+        "tick,time_s,x_m,y_m,z_m,qx,qy,qz,qw,speed_mps,normal_g,lateral_g,longitudinal_g\n",
+    );
+    for (tick, row) in t.rows.iter().enumerate() {
+        write!(out, "{tick},{:?}", tick as f64 / t.rate).unwrap();
+        for value in row
+            .position
+            .into_iter()
+            .chain(row.rotation)
+            .chain([row.speed])
+        {
+            write!(out, ",{:?}", f64::from(value)).unwrap();
+        }
+        if let Some(o) = at_tick(&t.rows, &t.verdict, t.constants.g, tick as f64) {
+            writeln!(out, ",{},{},{}", o.normal, o.lateral, o.longitudinal).unwrap();
+        } else {
+            out.push_str(",,,\n");
+        }
+    }
+    Ok(out)
+}
+
 fn line(value: Value) -> String {
     format!("{value}\n")
 }
@@ -104,9 +142,9 @@ fn sample(lanes: [SampledPrescription; 4]) -> String {
     line(json!({"pitch": pitch, "yaw": yaw, "roll": roll, "speed": speed}))
 }
 
-// File and socket readers return the same structured data. Only the CLI renders it.
+// Trace is already text; avoid building and parsing a second table on the wire.
 pub fn present(output: String, read: Read) -> Result<String, Failure> {
-    if matches!(read, Read::Get) {
+    if matches!(read, Read::Get | Read::Trace) {
         return Ok(output);
     }
     serde_json::from_str(&output)
@@ -115,7 +153,7 @@ pub fn present(output: String, read: Read) -> Result<String, Failure> {
             Read::Sample(tick) => sample_text(&value, tick),
             Read::Observe { .. } => observation_text(&value),
             Read::Solve => solve_text(&value),
-            Read::Get => unreachable!(),
+            Read::Get | Read::Trace => unreachable!(),
         })
         .ok_or_else(|| input_error("invalid inspection result"))
 }

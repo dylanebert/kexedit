@@ -1,6 +1,7 @@
 pub const TOP: &str = "Usage: kexedit <command> [arguments]
 
 Inspect   solve    Evaluate motion and summarize the ride
+          trace    Print pose, speed and loads for every solved tick
           sample   Read an authored input step
           observe  Read speed, forces and roll rate at a solved tick
 
@@ -13,7 +14,7 @@ Session   host     Serve a ride locally
           stop     Stop a live host
           capture  Save a framed view as a PNG
 
-solve, sample and observe print full-precision text.
+solve, trace, sample and observe print full-precision text.
 Run kexedit <command> --help for examples.
 ";
 
@@ -26,6 +27,22 @@ const COMMANDS: &[(&str, &str)] = &[
 Show the verdict, last solved pose and extrema. Physical refusals exit 0.
 
 Example: kexedit solve drop.kex
+",
+    ),
+    (
+        "trace",
+        "Usage: kexedit trace <ride>
+       kexedit trace --target <socket>
+
+Print the verdict and tick extent, then CSV from tick 0 through the last
+solved tick, including stationary ticks. Time is tick / 100 seconds.
+Pose is the reference heart position in meters and quaternion in xyzw order.
+Speed is signed in m/s; loads are in units of the ride's gravity.
+Loads use the incoming step at each arrival, or the first accepted step at
+tick 0. If no step was accepted, the initial row has empty load fields.
+Physical refusals exit 0; check the verdict before using the trace.
+
+Example: kexedit trace drop.kex > trace.txt
 ",
     ),
     (
@@ -88,6 +105,7 @@ Each op has a path \"p\" of member names and list indices, and one change:
   \"od\" + \"oi\" replace a member; \"oi\" adds an absent member; \"od\" removes one.
   \"li\" inserts a list item at an index; \"ld\" removes one.
 A mismatched \"od\" or \"ld\" refuses the whole edit.
+A saved edit need not be feasible; check the verdict with solve or trace.
 
 Appearance: optional \"style\" members \"rail\", \"spine\", \"tie\" take
 three sRGB numbers in [0, 1]. Add the object if absent; delete an override

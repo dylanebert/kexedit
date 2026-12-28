@@ -4,10 +4,10 @@ use crate::{
     Lane, LaneDocument, MotionVersion, SampledDocument, SampledPrescription, StateError,
     legacy_ride::LegacyRide, read_lane_document, read_legacy_v1_document, read_legacy_v2_document,
     read_legacy_v3_document, read_legacy_v4_document, read_ride_envelope, read_sampled_document,
-    read_shaped_prescriptions, ride::evaluate_ride, sampled_ride::with_sampled_lanes,
+    read_shaped_prescriptions, ride::source, sampled_ride::with_sampled_lanes,
 };
 use kexedit_trajectory_kernel::{
-    motion::Evaluation,
+    motion::{self, Evaluation, Prefix, Source},
     prescriptions::{self, Lanes, Region, Speed},
     shaped_regions::AngularSamples,
 };
@@ -131,12 +131,24 @@ impl SavedRide {
         self.solve_with_lanes(|_| ()).map(|(solved, ())| solved)
     }
 
+    /// Evaluate the retained motion rows without building a spatial path.
+    pub fn solve_prefix(&self) -> Result<Prefix, String> {
+        self.with_source(|source, _| motion::evaluate_prefix(source))
+    }
+
     /// Evaluate and read the full authored lanes from the same normalized
     /// regions, including any unsolved tail. Only visit lanes on success.
     pub fn solve_with_lanes<T>(
         &self,
         read: impl FnOnce(Lanes<'_>) -> T,
     ) -> Result<(Evaluation, T), String> {
+        self.with_source(|source, lanes| Ok((motion::evaluate(source, None)?, read(lanes))))
+    }
+
+    fn with_source<T>(
+        &self,
+        evaluate: impl FnOnce(Source<'_>, Lanes<'_>) -> Result<T, motion::Error>,
+    ) -> Result<T, String> {
         let (state, length) = match self {
             Self::Legacy(ride) => ride.state_and_length(),
             Self::Shaped(ride) => (&ride.state, ride.length),
@@ -144,18 +156,18 @@ impl SavedRide {
         };
         let diagnostic = |error: prescriptions::Error| error.to_string();
         prescriptions::check_intent_capacity(length as u64).map_err(diagnostic)?;
-        let evaluate = |lanes: Lanes<'_>| {
+        let evaluate_lanes = |lanes: Lanes<'_>| {
             let intents = prescriptions::resolve_owned(length as usize, Lanes { ..lanes })
                 .map_err(diagnostic)?;
-            let solved = evaluate_ride(state, length, &intents)?;
-            Ok((solved, read(lanes)))
+            evaluate(source(state, length, &intents), lanes)
+                .map_err(|error| error.diagnostic().to_owned())
         };
         match self {
             Self::Legacy(ride) => ride
                 .read_prescriptions()?
-                .with_lanes(|_, lanes| evaluate(lanes)),
-            Self::Shaped(ride) => read_shaped_prescriptions(ride)?.with_lanes(evaluate),
-            Self::Sampled(ride) => with_sampled_lanes(ride, evaluate).map_err(diagnostic)?,
+                .with_lanes(|_, lanes| evaluate_lanes(lanes)),
+            Self::Shaped(ride) => read_shaped_prescriptions(ride)?.with_lanes(evaluate_lanes),
+            Self::Sampled(ride) => with_sampled_lanes(ride, evaluate_lanes).map_err(diagnostic)?,
         }
     }
 }

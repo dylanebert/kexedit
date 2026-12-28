@@ -51,6 +51,7 @@ pub fn client(target: &str, action: Live<'_>) -> Reply {
             let words = match read {
                 Read::Get => vec!["get".into()],
                 Read::Solve => vec!["solve".into()],
+                Read::Trace => vec!["trace".into()],
                 Read::Sample(tick) => vec!["sample".into(), tick.to_string()],
                 Read::Observe { tick, offset } => {
                     let mut words = vec!["observe".into(), tick.to_string()];
@@ -209,7 +210,7 @@ fn run_request(
         ("capture", _) => session.capture(
             capture::parse(args).ok_or_else(|| input_error("invalid host capture request"))?,
         ),
-        ("get" | "sample" | "solve" | "observe", _) => {
+        ("get" | "sample" | "solve" | "trace" | "observe", _) => {
             let mut read = parse_read(verb, args).map_err(input_error)?;
             if let Read::Observe { offset, .. } = &mut read {
                 *offset = offset.or(default_offset);
