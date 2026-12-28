@@ -75,7 +75,13 @@ jobs:
           BLENDER_USER_RESOURCES=$(mktemp -d) xvfb-run -a "$BLENDER" -b --factory-startup --gpu-backend opengl \
             --python-exit-code 1 -P blender/check.py -- "$PWD/release/kexedit_path.zip"
       - name: Check installed viewport in Blender
+        env:
+          KEXEDIT_XVFB_CAPTURE: '1'
         run: |
+          if ! command -v import; then
+            sudo apt-get update
+            sudo apt-get install -y --no-install-recommends imagemagick
+          fi
           cargo build --locked --release --manifest-path src/authoring/rust/Cargo.toml \
             --features cli --bin kexedit --target-dir "$RUNNER_TEMP/target"
           view=$(mktemp -d)

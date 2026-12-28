@@ -68,8 +68,13 @@ def scenario():
         # Let the compositor receive the redraw before reading Blender's window pixels.
         area.tag_redraw()
         yield lambda: True
-        with bpy.context.temp_override(window=window, area=area, region=region):
-            assert bpy.ops.screen.screenshot(filepath=str(evidence / f'{label}.png')) == {'FINISHED'}
+        path = str(evidence / f'{label}.png')
+        if os.environ.get('KEXEDIT_XVFB_CAPTURE') == '1':
+            # Mesa can return a black Blender screenshot even when Xvfb shows the path.
+            subprocess.run(['import', '-window', 'root', path], check=True)
+        else:
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                assert bpy.ops.screen.screenshot(filepath=path) == {'FINISHED'}
         state[label] = dict(view=pose(), overlays=space.overlay.show_overlays,
                             status=addon.watch_status, path=addon.overlay.status if addon.overlay else None,
                             batches=len(addon.overlay.batches) if addon.overlay else 0)
