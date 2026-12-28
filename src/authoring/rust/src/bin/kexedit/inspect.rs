@@ -110,7 +110,19 @@ fn trace(prefix: &Prefix) -> Result<String, Failure> {
             write!(out, ",{:?}", f64::from(value)).unwrap();
         }
         if let Some(o) = at_tick(&t.rows, &t.verdict, t.constants.g, tick as f64) {
-            writeln!(out, ",{},{},{}", o.normal, o.lateral, o.longitudinal).unwrap();
+            for (name, load) in [
+                ("normal", o.normal),
+                ("lateral", o.lateral),
+                ("longitudinal", o.longitudinal),
+            ] {
+                if !load.is_finite() {
+                    return Err(input_error(format!(
+                        "trace: nonfinite {name} load at tick {tick}"
+                    )));
+                }
+                write!(out, ",{load}").unwrap();
+            }
+            out.push('\n');
         } else {
             out.push_str(",,,\n");
         }

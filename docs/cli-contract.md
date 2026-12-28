@@ -59,7 +59,8 @@ signed speed round-trip to the packed motion rows; loads use the same
 calculation as zero-offset `observe`. The table retains repeated positions
 and the initial pose and speed even on immediate refusal. Empty load fields
 mean no accepted step at tick 0, not zero load. Trace does not build a spatial
-path or apply the host's view offset.
+path or apply the host's view offset. A nonfinite load fails the whole trace:
+stdout stays empty, and stderr identifies the load and tick (exit 1).
 
 ```console
 $ kexedit --help

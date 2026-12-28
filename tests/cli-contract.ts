@@ -797,6 +797,19 @@ async function checkContract() {
     writeAcceleratingRoll();
     checkDisplacedRoll([acceleratingRoll]);
     checkAnalyticTrace();
+    const nonfiniteLoads = "nonfinite-loads.kex";
+    const tinyGravity = JSON.parse(readFileSync(join(cwd, acceleratingRoll), "utf8"));
+    tinyGravity.constants.g = 1e-308;
+    // Keep the first two rows finite: an error on the last row must not
+    // publish those rows or even the verdict. run() requires empty stdout.
+    tinyGravity.lanes.speed[0].accelerationLimit[0] = 1;
+    writeFileSync(join(cwd, nonfiniteLoads), JSON.stringify(tinyGravity));
+    const checkNonfiniteLoads = (location: string[]) => {
+        run(["observe", ...location, "1", "--offset", "0"]);
+        diagnostic(["observe", ...location, "2", "--offset", "0"], 1, /invalid inspection result/);
+        diagnostic(trace(location), 1, /nonfinite longitudinal load at tick 2/);
+    };
+    checkNonfiniteLoads([nonfiniteLoads]);
     const partial = "partial.kex";
     const sampleDocument = `{
         "kex":1,"version":6,"length":4,
@@ -889,6 +902,7 @@ async function checkContract() {
             });
             await checkUnixSocket(sharp, checkSharp);
             await checkUnixSocket(acceleratingRoll, checkDisplacedRoll);
+            await checkUnixSocket(nonfiniteLoads, checkNonfiniteLoads);
         }
         const unchecked = examples.filter(entry => !matched.has(entry) &&
             !(filesOnly && entry.command.split(" ").includes("--target")));
