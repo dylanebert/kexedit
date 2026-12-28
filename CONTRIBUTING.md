@@ -9,6 +9,7 @@ This guide covers changing and testing KexEdit. To try it first, [solve a ride](
 | Motion and placement | [Rust kernel](src/trajectory/kernel), [solver checks](docs/solver-correctness.md) |
 | Saved rides and commands | [Authoring crate](src/authoring/rust), [CLI](src/authoring/rust/src/bin/kexedit), [contract examples](docs/cli-contract.md) |
 | Track assembly | [Blitz](src/track/blitz.ts) |
+| Headless runtime | [Solve](src/authoring/rust/src/bin/kexedit-solve.rs), [track](src/track/kexedit-blitz.ts), [package](#headless-runtime) |
 | Browser viewer | [App](src/App.svelte), [scene](src/world.ts), [timeline](src/timeline) |
 | Blender Path | [Extension and checks](blender/README.md) |
 
@@ -123,6 +124,23 @@ On Unix, follow the [capture setup](#commands) and run `bun run build:view`. Run
 - Compare the routine plan (`bash checks.sh plan-local BASE HEAD`) with qualification (`bash checks.sh plan BASE HEAD`). Routine kernel edits run Rust unit tests and the three named native/WASM release suites for [resolved motion, policy, and publication](docs/solver-correctness.md). Routine authoring Rust edits run unit tests; editor changes run static diagnostics. Adding a qualification consumer does not add a routine check.
 - Use `bash checks.sh run TIER ...` for the specific integration behavior under test, such as saved rides, browser interaction or Blender packaging. Reserve `bash pre-land.sh --full` for release rehearsal
 - Aim for 20 s or less on a warm Omarchy checkout. Before widening pre-land, compare plans for the same affected edit, an unfamiliar path and both together. Time the whole affected route with a changed input and warm dependencies. Name the failure that cannot wait for CI. The budget guides which checks block landing, not whether a run passes
+
+## Headless runtime
+
+Use the runtime for integrations that need the solved path or track geometry without the browser. Both commands read one JSON document from stdin and write one to stdout. The [packaged example](scripts/smoke-runtime.py) runs them together.
+
+- `kexedit-solve --preview` reads a saved ride and returns the verdict and solved path. Check `end` before using a partial result. Omit `--preview` to include ticks and car poses
+- `kexedit-blitz` reads `ticks` and `end` from the full solve. Pass the ride’s `constants.heartToRail` when set. The response contains frames, wall profiles, meshes and part placements
+
+For joint development on Linux x64 with glibc, install the [project dependencies](#shallot) and Python 3, then build into a new directory:
+
+```bash
+rustup target add x86_64-unknown-linux-musl
+rustup component add rust-docs
+bash scripts/package-runtime.sh build-runtime
+```
+
+Use the archive for local development only. The bundled Bun executable still needs a redistribution review, including the source and relinking requirements in [Bun’s license](scripts/runtime-notices/Bun-LICENSE.md).
 
 ## Releases
 
