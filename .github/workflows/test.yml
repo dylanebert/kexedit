@@ -22,6 +22,10 @@ on:
       windows_runtime_only:
         type: boolean
         default: false
+    outputs:
+      runtime_sha256:
+        description: SHA-256 of the Windows runtime ZIP before upload
+        value: ${{ jobs.runtime-windows.outputs.runtime_sha256 }}
 
 permissions:
   contents: read
@@ -229,6 +233,8 @@ jobs:
     if: inputs.windows_runtime_only
     runs-on: windows-2025
     timeout-minutes: 10
+    outputs:
+      runtime_sha256: ${{ steps.digest.outputs.runtime_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -259,6 +265,12 @@ jobs:
           rustup component add rust-docs rust-src
           bun install --frozen-lockfile
           python -B scripts/package-runtime.py runtime-windows
+      - name: Record runtime ZIP digest before upload
+        id: digest
+        shell: pwsh
+        run: |
+          $hash = (Get-FileHash -Algorithm SHA256 runtime-windows/kexedit-runtime-windows-x64.zip).Hash.ToLowerInvariant()
+          "runtime_sha256=$hash" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v7
         with:
           name: kexedit-runtime-windows-x64
