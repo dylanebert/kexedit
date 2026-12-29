@@ -1,6 +1,7 @@
-Supplement to the official Node.js v26.13.1 LICENSE (Linux x64, glibc)
+Supplement to the official Node.js v26.13.1 LICENSE
 
-These notices cover additional components of the executable, including
+These notices cover additional components across the packaged executables,
+where present, including
 vendored V8 and LIEF code and the Rust crates used by V8 Temporal. The
 Node.js sources referenced below are from the upstream v26.13.1 source
 archive (node-v26.13.1.tar.xz, SHA-256
@@ -9,7 +10,7 @@ Identical license texts are listed once. Where Mbed TLS and TF-PSA-Crypto
 are dual licensed, distribution uses the Apache-2.0 option. SQLite is
 public domain (https://sqlite.org/copyright.html).
 
-This distribution does not include the host C or C++ shared libraries.
+The runtime archives do not include host shared libraries.
 The V8 glibc trig sources in the upstream source tree are not used in
 this Node GYP build, which uses V8's fdlibm-based implementation.
 

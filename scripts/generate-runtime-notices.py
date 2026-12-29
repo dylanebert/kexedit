@@ -1,4 +1,4 @@
-"""Collect third-party notices for the runtime tarball or the Blender Path ZIP."""
+"""Collect third-party notices for the runtime archive or the Blender Path ZIP."""
 import html
 import json
 from pathlib import Path
@@ -18,16 +18,16 @@ def include(label, path):
     sys.stdout.buffer.write(f'\n--- {label} ---\n'.encode() + text + b'\n')
 
 
-def write_blitz_notices(metafile, node_license):
-    sys.stdout.buffer.write(b'''kexedit-blitz is modified from the official Node.js v26.13.1 Linux x64
+def write_blitz_notices(metafile, node_license, platform, node_version):
+    sys.stdout.buffer.write(f'''kexedit-blitz is modified from the official Node.js v{node_version} {platform}
 executable by embedding the KexEdit Blitz bundle with Node's --build-sea.
-Upstream binary and source: https://nodejs.org/dist/v26.13.1/
-''')
+Upstream binary and source: https://nodejs.org/dist/v{node_version}/
+'''.encode())
     for name in ('IndividualKex', 'Open-Coasters'):
         include(f'{name} (Blitz assets)', Path(f'src/track/assets/{name}-LICENSE.md'))
-    include('Node.js v26.13.1 Linux x64 | LICENSE', node_license)
-    include('Node.js v26.13.1 | supplemental notices',
-            Path('scripts/runtime-notices/node-v26.13.1-supplement.txt'))
+    include(f'Node.js v{node_version} {platform} | LICENSE', node_license)
+    include(f'Node.js v{node_version} | supplemental notices',
+            Path(f'scripts/runtime-notices/node-v{node_version}-supplement.txt'))
 
     bundle = json.loads(metafile.read_bytes())
     packages = set()
@@ -94,10 +94,10 @@ def write_rust_notices(target, rustc, features):
         include('musl 1.2.5 | COPYRIGHT', Path('scripts/runtime-notices/musl-1.2.5-COPYRIGHT'))
 
 
-if len(sys.argv) == 6 and sys.argv[1] == 'runtime':
-    _, _, target, rustc, metafile, license_file = sys.argv
-    sys.stdout.buffer.write(b'KexEdit Linux x64 runtime: third-party notices\n\n')
-    write_blitz_notices(Path(metafile), Path(license_file))
+if len(sys.argv) == 8 and sys.argv[1] == 'runtime':
+    _, _, target, rustc, metafile, license_file, platform, node_version = sys.argv
+    sys.stdout.buffer.write(f'KexEdit {platform} runtime: third-party notices\n\n'.encode())
+    write_blitz_notices(Path(metafile), Path(license_file), platform, node_version)
     write_rust_notices(target, rustc, ('motion',))
 elif len(sys.argv) == 4 and sys.argv[1] == 'path':
     _, _, target, rustc = sys.argv
@@ -108,4 +108,4 @@ Host shared libraries are not included in this ZIP.
 ''')
     write_rust_notices(target, rustc, ('cli', 'ffi'))
 else:
-    raise SystemExit('Usage: generate-runtime-notices.py {path TARGET RUSTC | runtime TARGET RUSTC BLITZ_METAFILE NODE_LICENSE}')
+    raise SystemExit('Usage: generate-runtime-notices.py {path TARGET RUSTC | runtime TARGET RUSTC BLITZ_METAFILE NODE_LICENSE PLATFORM NODE_VERSION}')

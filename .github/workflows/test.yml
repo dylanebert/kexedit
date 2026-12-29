@@ -10,18 +10,25 @@ on:
         description: Run only macOS native and presentation checks
         type: boolean
         default: false
+      windows_runtime_only:
+        description: Build and smoke only the Windows x64 runtime artifact
+        type: boolean
+        default: false
   workflow_call:
     inputs:
       full:
         type: boolean
-        required: true
+        default: false
+      windows_runtime_only:
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 jobs:
   select:
-    if: ${{ !inputs.mac_only }}
+    if: ${{ !inputs.mac_only && !inputs.windows_runtime_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -120,7 +127,7 @@ jobs:
           path: test-results
 
   native-macos:
-    if: inputs.mac_only
+    if: inputs.mac_only && !inputs.windows_runtime_only
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -217,3 +224,43 @@ jobs:
         with:
           name: windows-page-failure
           path: test-results
+
+  runtime-windows:
+    if: inputs.windows_runtime_only
+    runs-on: windows-2025
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: dylanebert/kexedit
+          ref: ${{ job.workflow_sha }}
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version-file: .bun-version
+      - name: Verify and extract official Node.js for Windows x64
+        shell: pwsh
+        working-directory: ${{ runner.temp }}
+        run: |
+          $dist = 'node-v26.13.1-win-x64'
+          Invoke-WebRequest "https://nodejs.org/dist/v26.13.1/$dist.zip" -OutFile "$dist.zip"
+          if ((Get-FileHash "$dist.zip").Hash -ne 'e2edda75bfb089654705cf65a13b58933bfd5f57148e8ebda916f58a2474f1f7') {
+            throw 'Node.js archive checksum mismatch'
+          }
+          Expand-Archive "$dist.zip" -DestinationPath .
+          Join-Path $PWD $dist >> $env:GITHUB_PATH
+          $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
+          $signtool = Get-ChildItem "$sdk/*/x64/signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
+          if ($signtool) { $signtool.DirectoryName >> $env:GITHUB_PATH }
+      - name: Build and smoke the extracted runtime
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          rustup component add rust-docs rust-src
+          bun install --frozen-lockfile
+          python -B scripts/package-runtime.py runtime-windows
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kexedit-runtime-windows-x64
+          path: runtime-windows/
+          if-no-files-found: error

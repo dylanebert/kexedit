@@ -390,7 +390,7 @@ expect 'authoring-rust view-wasm' "$view_base" "$view_rust"
         .github/workflows/release.yml .github/actions/check-packages/action.yml
     package_inputs blender-viewport blender/check-viewport.py blender/check-installed.sh
     package_inputs runtime-package src/authoring/rust/src/bin/kexedit-solve.rs src/track/kexedit-blitz.ts \
-        scripts/package-runtime.sh scripts/smoke-runtime.py scripts/runtime-notices/musl-1.2.5-COPYRIGHT \
+        scripts/package-runtime.sh scripts/package-runtime.py scripts/smoke-runtime.py scripts/runtime-notices/musl-1.2.5-COPYRIGHT \
         scripts/runtime-notices/node-v26.13.1-supplement.txt src/track/assets/Open-Coasters-LICENSE.md
     package_inputs "application gpu browser runtime-package $presentation_hosts" src/track/blitz.ts src/track/assets/ModernRail.json
     package_inputs "application gpu browser $presentation_hosts" src/track/wall-frames.ts

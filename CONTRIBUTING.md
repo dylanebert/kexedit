@@ -161,15 +161,13 @@ Use the runtime for integrations that need the solved path or track geometry wit
 - `kexedit-solve --preview` reads a saved ride and returns the verdict and solved path. Check `end` before using a partial result. Omit `--preview` to include ticks and car poses
 - `kexedit-blitz` reads `ticks` and `end` from the full solve. Pass the ride’s `constants.heartToRail` when set. The response contains frames, wall profiles, meshes and part placements
 
-For joint development on Linux x64 with glibc, install the [project dependencies](#shallot), Python 3 and the official Node.js Linux x64 distribution named by `bash scripts/package-runtime.sh --help`. Keep its `LICENSE` alongside `bin/`. Build into a new directory:
+Build on Linux x64 with glibc, macOS arm64, or Windows x64 with the MSVC Rust toolchain. Install the [project dependencies](#shallot), Python 3.11 or newer, and the official Node.js distribution named by `bash scripts/package-runtime.sh --help`. Put its executable on `PATH` without moving it out of the distribution directory. Run `rustup component add rust-docs rust-src`; on Linux also run `rustup target add x86_64-unknown-linux-musl`. Build into a new directory with `bash scripts/package-runtime.sh build-runtime` (on Windows, `python -B scripts/package-runtime.py build-runtime`). Windows needs the Windows SDK's `signtool` on `PATH` to strip the upstream signature from the Node.js template before embedding Blitz.
 
-```bash
-rustup target add x86_64-unknown-linux-musl
-rustup component add rust-docs rust-src
-bash scripts/package-runtime.sh build-runtime
-```
+The output contains `SHA256SUMS` and one archive: `kexedit-runtime-linux-x64.tar.gz`, `kexedit-runtime-macos-arm64.tar.gz`, or `kexedit-runtime-windows-x64.zip`. Each archive contains only the two helpers (`.exe` on Windows) and `THIRD_PARTY_NOTICES.txt` at its root. macOS Blitz is ad hoc signed, not notarized; the Windows binaries are not release-signed.
 
-Bun bundles the track code. Node.js packages it as a standalone executable. Consumers need neither tool installed. The Linux x64 track helper needs `libatomic.so.1` and symbols through `GLIBC_2.28` and `GLIBCXX_3.4.21`. These are binary requirements, not a list of tested distributions. Use the local archive for joint development. For distribution, pin the KexEdit release tag and the archive’s SHA-256 from `SHA256SUMS`.
+To check Windows on a draft branch without publishing, dispatch `gh workflow run test.yml --ref <branch> -f windows_runtime_only=true`. Download `kexedit-runtime-windows-x64` from that run. Another repository can call `dylanebert/kexedit/.github/workflows/test.yml@<commit-sha>` with `windows_runtime_only: true` and download the artifact within its own run.
+
+Bun bundles the track code. Node.js packages it as a standalone executable. Consumers need neither tool installed. The Linux x64 track helper needs `libatomic.so.1` and symbols through `GLIBC_2.28` and `GLIBCXX_3.4.21`. These are binary requirements, not a list of tested distributions. Use these archives for joint development. For the published Linux runtime, pin the KexEdit release tag and the archive’s SHA-256 from `SHA256SUMS`.
 
 ## Releases
 

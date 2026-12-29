@@ -27,7 +27,7 @@ select_checks() {
     while IFS= read -r -d '' path; do
         case "$path" in
             src/authoring/rust/src/bin/kexedit-solve.rs|src/track/kexedit-blitz.ts|src/track/assets/*-LICENSE.md|\
-            scripts/package-runtime.sh|scripts/smoke-runtime.py|scripts/runtime-notices/*)
+            scripts/package-runtime.sh|scripts/package-runtime.py|scripts/smoke-runtime.py|scripts/runtime-notices/*)
                 runtime_package=runtime-package; continue ;;
             scripts/generate-runtime-notices.py)
                 blender_package=blender-package; runtime_package=runtime-package; continue ;;
