@@ -217,14 +217,16 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
             return Err(INVALID);
         }
         let rate = if distance { speed } else { 1. };
-        let roll = -sample(node.keys[0], t, 0.) * rate;
+        // Both legacy exporters reflect X. Keep the distance clock in its
+        // original frame; reflect lateral, yaw and roll at the lane boundary.
+        let roll = sample(node.keys[0], t, 0.) * rate;
         if force {
-            let lateral = -sample(node.keys[2], t, 0.);
+            let lateral = sample(node.keys[2], t, 0.);
             let normal = sample(node.keys[1], t, 1.);
             lanes[0].push(normal);
             lanes[1].push(lateral);
             if distance {
-                let (next, travel) = coast.step(speed, normal, lateral, roll);
+                let (next, travel) = coast.step(speed, normal, -lateral, -roll);
                 d += travel;
                 if !driven {
                     speed = next;
@@ -232,7 +234,7 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
             }
         } else {
             lanes[0].push(sample(node.keys[3], t, 0.) * rate);
-            lanes[1].push(sample(node.keys[4], t, 0.) * rate);
+            lanes[1].push(-sample(node.keys[4], t, 0.) * rate);
             d += speed / 100.;
         }
         lanes[2].push(roll);
@@ -325,7 +327,9 @@ fn rotation(p: &[u8]) -> Result<[f64; 4]> {
     for v in &mut q {
         *v /= norm;
     }
-    Ok(q)
+    // Reflect both world X and local right: R' = diag(-1,1,1) R diag(-1,1,1).
+    let [x, y, z, w] = q;
+    Ok([x, -y, -z, w])
 }
 
 pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
@@ -379,7 +383,7 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
     }
     let state = RideState {
         initial: InitialState {
-            position: [number(p, 0), number(p, 4), number(p, 8)],
+            position: [-number(p, 0), number(p, 4), number(p, 8)],
             rotation: rotation(p)?,
             speed: number(p, 52),
         },
@@ -422,6 +426,23 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
     Ok((doc, warning))
 }
 
+#[cfg(test)]
+#[test]
+fn legacy_export_reflects_the_anchor_and_its_frame_across_x() {
+    // A banked start facing +X becomes a start facing -X. The old exporters
+    // write (-x,y,z) for position and (nx,-ny,-nz) for the up vector.
+    let mut bytes = include_bytes!("../tests/shuttle.kex").to_vec();
+    let point = [2_f32, 3., 4., 1., 0., 0., 0., 1., 0., 0., 0., 1.];
+    for (dst, value) in bytes[92..140].chunks_exact_mut(4).zip(point) {
+        dst.copy_from_slice(&value.to_le_bytes());
+    }
+    let initial = convert(&bytes).unwrap().0.state.initial;
+    assert_eq!(initial.position, [-2., 3., 4.]);
+    let [x, y, z, w] = initial.rotation;
+    assert_eq!(2. * (x * z + w * y), 1.); // local +Z points along +X
+    assert_eq!(2. * (y * z + w * x), -1.); // local +Y points along -Z
+}
+
 #[cfg(all(test, feature = "motion"))]
 #[test]
 fn shuttle_preserves_independent_controls_and_only_explicit_speed_overrides() {
@@ -433,6 +454,11 @@ fn shuttle_preserves_independent_controls_and_only_explicit_speed_overrides() {
     let crate::SavedRide::Sampled(doc) = crate::open_saved_ride(&text).unwrap() else {
         panic!()
     };
+    // The first roll key after launch is negative in the exported rider frame.
+    let RegionSamples::Values { values, .. } = &doc.lanes[2][1].samples else {
+        panic!("missing roll samples");
+    };
+    assert!((values.last().unwrap() + 0.0143582355).abs() < 1e-7);
     // The first roll key after launch is at 0.9 s; Normal changes at 1.4994 s.
     for (lane, boundary) in [(2, 339.), (0, 399.)] {
         assert!(
