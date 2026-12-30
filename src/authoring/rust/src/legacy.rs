@@ -1,10 +1,15 @@
-//! Unity GraphSerializer (v0.11.1). Read the little-endian records in place;
+//! Legacy GraphSerializer. Read the little-endian records in place;
 //! entity handles and editor state are not graph connections.
 use crate::{
     AccelerationLimit, InitialState, RegionSamples, RideConstants, RideState, SampledDocument,
     SampledRegion,
 };
 use std::collections::HashMap;
+
+#[cfg(feature = "motion")]
+mod reconstruct;
+
+const MAX_TICKS: usize = 1_000_000;
 
 type Result<T> = std::result::Result<T, &'static str>;
 const INVALID: &str = "Invalid legacy ride";
@@ -39,7 +44,7 @@ struct Node<'a> {
     overrides: u8,
     duration: Option<&'a [u8]>,
     ports: [&'a [u8]; 2],
-    keys: [&'a [u8]; 6],
+    keys: [&'a [u8]; 9],
 }
 impl<'a> Node<'a> {
     fn read(r: &mut Reader<'a>, version: u8) -> Result<Self> {
@@ -67,11 +72,11 @@ impl<'a> Node<'a> {
             r.take(512)?;
         }
         let ports = [r.array(132)?, r.array(132)?];
-        let mut keys = [&[][..]; 6];
+        let mut keys = [&[][..]; 9];
         for lane in &mut keys {
             *lane = r.array(48)?;
         }
-        for _ in 0..if version >= 4 { 4 } else { 3 } {
+        if version >= 4 {
             r.array(48)?;
         }
         Ok(Self {
@@ -199,7 +204,7 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
     } else {
         midpoints.len() + 1 < (length as f32 * 100.) as usize
     } {
-        if doc.length >= 1_000_000. {
+        if doc.length >= MAX_TICKS as f64 {
             return Err("Legacy ride exceeds one million ticks");
         }
         let tick = midpoints.len() as f64;
@@ -350,7 +355,8 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
         nodes.push(node);
     }
     let mut edges = HashMap::new();
-    for edge in r.array(16)?.chunks_exact(16) {
+    let connections = r.array(16)?;
+    for edge in connections.chunks_exact(16) {
         if let Some(&target) = inputs.get(&word(edge, 8)) {
             // A reverse or copy branch can precede the forward route on disk.
             let to = edges.entry(word(edge, 4)).or_insert(target);
@@ -403,6 +409,8 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
         lanes: Default::default(),
         extensions: None,
     };
+    #[cfg(feature = "motion")]
+    let mut route = Vec::new();
     let mut seen = vec![false; nodes.len()];
     let mut warning = "The path may differ substantially from the legacy ride.";
     loop {
@@ -416,6 +424,8 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
             break;
         }
         seen[index] = true;
+        #[cfg(feature = "motion")]
+        route.push(node);
         append(&mut doc, node)?;
         let Some(to) = next(node) else { break };
         index = to;
@@ -423,7 +433,77 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
     if nodes.iter().zip(seen).any(|(n, s)| !s && n.kind <= 1) {
         warning = PARTIAL;
     }
+    #[cfg(feature = "motion")]
+    if version == 5
+        && warning == BRIDGE
+        && let [launch, coast, brake] = route.as_slice()
+        && reconstruct::closes(&nodes[index], launch, &nodes, connections)
+        && let Some(new) = reconstruct::convert(&doc, launch, coast, brake)
+    {
+        return Ok((
+            new,
+            "Approximate legacy reconstruction. Timing, curves and friction adjusted; bridge fitted to the starting pose.",
+        ));
+    }
     Ok((doc, warning))
+}
+
+#[cfg(all(test, feature = "motion"))]
+#[test]
+fn flat_turn_retains_free_holds_and_returns_to_the_launch() {
+    // Synthetic revision 5. A five-tick launch at 10 m/s, a 2.6 s flat turn
+    // with a lateral pulse from 1.0 to 1.8 s, a five-tick brake and a free bridge.
+    let (text, _) = crate::ride_text(include_bytes!("../tests/flat-turn.kex")).unwrap();
+    let crate::SavedRide::Sampled(doc) = crate::open_saved_ride(&text).unwrap() else {
+        panic!()
+    };
+    let replay = crate::solve_sampled_ride(&doc).unwrap();
+    let rows = &replay.prefix.trajectory.rows;
+    // Before the pulse, legacy deceleration is a = 0.02g even in a turn.
+    // Integrate v=10-at and heading = (20/a) ln(10/v) for 0.75 s from z=-0.5.
+    let at = &rows[80];
+    assert!(
+        (at.speed - 9.85290).abs() < 0.001,
+        "coast speed {}",
+        at.speed
+    );
+    assert!(
+        (at.position[0] + 4.61380).abs() < 0.002 && (at.position[2] + 5.43584).abs() < 0.002,
+        "turn {:?}",
+        at.position
+    );
+    let yaw = &doc.lanes[1];
+    assert_eq!(
+        yaw.len(),
+        8,
+        "launch, two holds around three transitions, brake, bridge"
+    );
+    for i in [1, 5] {
+        let RegionSamples::Values { values, .. } = &yaw[i].samples else {
+            panic!()
+        };
+        assert!(
+            values.iter().all(|&v| v == (-20. / G) as f32 as f64),
+            "lateral hold {i}"
+        );
+    }
+    let speed = &doc.lanes[3];
+    assert_eq!(speed.len(), 4);
+    for i in [1, 3] {
+        assert!(matches!(speed[i].samples, RegionSamples::Free));
+    }
+    assert_eq!(rows.len(), doc.length as usize + 1);
+    let end = rows.last().unwrap();
+    assert!(
+        end.position.iter().all(|v| v.abs() < 0.001),
+        "open bridge {:?}",
+        end.position
+    );
+    assert!(
+        end.rotation[..3].iter().all(|v| v.abs() < 0.0001),
+        "bridge orientation {:?}",
+        end.rotation
+    );
 }
 
 #[cfg(test)]

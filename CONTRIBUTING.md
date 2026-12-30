@@ -165,7 +165,7 @@ On Unix, follow the [capture setup](#commands) and run `bun run build:view`. Run
 
 Use the runtime for integrations that need the solved path or track geometry without the browser. The helpers read one file from stdin and write JSON to stdout. The [packaged example](scripts/smoke-runtime.py) runs them together.
 
-- `kexedit-solve --import` converts a legacy ride to sampled v6 JSON. Check stderr for omitted sections and approximations
+- `kexedit-solve --import` converts a legacy ride to sampled v6 JSON. Check stderr for omitted sections and approximations. For revision 5 rides with one time-keyed free coast between straight drives and a closing bridge, the importer can refit curves, timing and friction. Other layouts may preserve commands but miss the path. Compare the result in track order with the original application's NoLimits 2 export, not just the endpoint
 - `kexedit-solve --preview` reads a saved ride and returns the verdict and solved path. Check `end` before using a partial result. Omit `--preview` to include ticks and car poses
 - `kexedit-blitz` reads `ticks` and `end` from the full solve. Pass the ride’s `constants.heartToRail` when set. The response contains frames, wall profiles, meshes and part placements
 

@@ -4,7 +4,8 @@ use super::{gravity_lift, rotate, step, transverse_load, Input, State, Vec3};
 use core::fmt;
 use libm::sqrt;
 
-const FORCE_FLOOR: f64 = 5.0;
+/// Minimum absolute entry speed (m/s) for a force prescription.
+pub const FORCE_FLOOR: f64 = 5.0;
 
 #[derive(Clone, Copy)]
 pub struct Constants {
