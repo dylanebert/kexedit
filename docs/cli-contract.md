@@ -72,7 +72,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          preview  Replay or refit a v5 proposal without saving
+          preview  Propose, replay or refit a v5 edit without saving
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -204,6 +204,58 @@ Roll rate [rad/s]: 0
 Speed [m/s]: 23.770206451416016
 ```
 
+## Preview a driven distance edit
+
+Copy [the driven v5 example](driven-preview.kex) to `driven.kex` and
+`driven-live.kex` in a scratch directory. The example starts pitched up at
+10 m/s. Each recipe below previews the original ride; none writes it.
+
+```console
+$ kexedit preview driven.kex yaw-ramp 20 100 4.95 0.5 --ops-out yaw.json > yaw.txt
+$ kexedit preview driven.kex level 20 100 4.95 > level.txt
+$ kexedit preview driven.kex tapered-arc yaw 20 100 4.95 -0.4 > arc.txt
+$ kexedit apply driven.kex --ops-file yaw.json > yaw-inverse.json
+$ kexedit sample driven.kex 70
+Input step: 70 (starts at tick 70)
+Pitch: pitchRadPerSecond 0 rad/s
+Yaw: yawRadPerSecond 2 rad/s
+Roll: rollRadPerSecond 0 rad/s
+Speed: speedMps 10 m/s; accel limit 0 m/s²
+$ kexedit undo driven.kex --ops-file yaw-inverse.json > restored.kex
+```
+
+All three reach 4.95 m relative to tick 20 during the step from tick 69 to
+70, arriving at 5 m. The angle applies through that arrival, not at an
+interpolated endpoint. Tick 100 is only the latest allowed arrival. The yaw
+example holds 2 rad/s after crossing through ride end; leveling and tapering
+hold zero on their selected lanes. A hold is a time rate, not a distance
+profile. The next transition, if any, must keep its original incoming rate.
+Exit error is measured at the crossing and suffix error includes motion
+under the post-crossing hold. Keep custom profiles in code using the
+[distance API example](../src/authoring/rust/examples/distance.rs).
+
+A recipe refusal (for example, no crossing by the limit) exits 1. A native
+physical refusal prints the native verdict and refusal details and does not
+export ops; a native evaluation error exits 2.
+
+On Unix, start `kexedit host driven-live.kex --target ride.sock` in another
+shell. Preview and apply from the client, then undo in the host:
+
+```console
+$ kexedit preview --target ride.sock tapered-arc yaw 20 100 4.95 -0.4 --ops-out arc.json > live-arc.txt
+$ kexedit apply --target ride.sock --ops-file arc.json > arc-inverse.json
+$ kexedit sample --target ride.sock 70
+Input step: 70 (starts at tick 70)
+Pitch: pitchRadPerSecond 0 rad/s
+Yaw: yawRadPerSecond 0 rad/s
+Roll: rollRadPerSecond 0 rad/s
+Speed: speedMps 10 m/s; accel limit 0 m/s²
+$ kexedit undo --target ride.sock > live-restored.kex
+```
+
+End with `kexedit stop --target ride.sock`. Both exported files use the
+ordinary full-snapshot guard: even an unrelated edit invalidates them.
+
 ## Preview a structural edit
 
 Preview reads one v5 snapshot and replays both versions locally. The affected
@@ -218,25 +270,38 @@ $ kexedit preview --help
 Usage: kexedit preview <ride> <edit> [--ops-out <new-file>]
        kexedit preview --target <socket> <edit> [--ops-out <new-file>]
 
-Edits (ticks are nonnegative integers at 100 Hz):
-  split <lane> <tick>                    Split inside a cubic transition.
-  smooth <lane> <tick>                   Match slopes at a touching cubic join.
+Preview never changes the ride. Ticks are nonnegative integers at 100 Hz.
+
+Transitions (lanes: pitch, yaw, roll, speed):
+  split <lane> <tick>                    Split inside a cubic without reshaping it.
+  smooth <lane> <tick>                   Match slopes at a shared cubic boundary.
   zero-lateral <start> <end>             Remove a Lateral excursion between zeros.
-  merge-normal <start> <peak-tick> <g>    Replace two Normal rises with one.
+  merge-normal <start> <peak-tick> <g>   Merge two rises from the first start tick.
+
+Refit a transition proposal against the original, before applying it:
   refit <proposal-ops-file> --exit <tick> --limits <m> <rad> <m/s>
     [--free <lane> <start> <min> <max>]... [--end <lane> <start> <min> <max>]
-    [--match exit|time|distance]          Prefer exit (default) or path match.
+    [--match exit|time|distance]
 
-Lanes: pitch, yaw, roll, speed. Merge starts at the first rise's start tick.
-Refit takes ordinary transition edit ops or a guarded preview ops file.
-Select up to four targets in lane units and/or one end range of up to 16 ticks.
-Bounds include the hand values. The exit tick stays fixed and must follow all
-changes, including holds and inherited transition inputs. Exit limits are
-required in all match modes. Path matching scores samples through the exit.
+Identify transitions in the proposal by lane and start tick. Vary up to four
+values (--free, in lane units) or one end tick (--end, up to 16 choices), or
+both. Bounds must include the proposed values. Place the exit after all
+changes, including inherited values. Every fit must meet the exit limits.
+Prefer exit accuracy (default) or path agreement by time or distance.
 
-Preview uses one v5 snapshot without changing the ride. --ops-out creates a
-new ops file only for a complete proposal or a completed fit within limits.
-Use apply --ops-file; any authored change since preview invalidates the guard.
+Driven body-rate edits:
+  yaw-ramp <start> <limit> <m> <rad>     Smoothstep to a yaw-rate hold.
+  level <start> <limit> <m>              Cancel entry pitch and end at zero pitch rate.
+  tapered-arc <pitch|yaw> <start> <limit> <m> <rad>
+                                        Turn and end at zero rate.
+
+The edit ends at the first tick reaching the requested distance from start,
+no later than <limit>. Angles are signed about local +X (pitch) or +Y (yaw).
+Other axes must be still. The final rate holds until the next transition on
+that lane or ride end. A constant rate need not give constant curvature.
+
+--ops-out creates a new file only for a complete proposal or a fit within
+limits. Apply with apply --ops-file against the unchanged original ride.
 
 Example: kexedit preview drop.kex split pitch 160 --ops-out split.json
 ```
@@ -304,8 +369,8 @@ All modes require the position, rotation and speed errors at the same fixed
 exit tick to meet the nonnegative `--limits`. The original, hand and fitted
 reports compare replay verdicts, exit errors and shared suffix maxima. The
 affected intervals compare original to hand and hand to fitted, by lane,
-including holds and inherited transition inputs. The
-exit here is after the unload at tick 125: its incoming value changes with the
+including holds and inherited transition inputs. The exit is at tick 125,
+after the unload. The unload’s incoming value changes with the
 peak, even though its authored target does not. Unchanged suffix controls do
 not imply unchanged suffix motion.
 
@@ -320,9 +385,8 @@ their scores are dimensionless and are not tolerances.
 An invalid proposal or scope is an input error (exit 1). Replay refusals,
 unscoreable trials and missed limits appear in the report (exit 0). Trial
 refusals, evaluation errors and correspondence failures are counted separately.
-No fit is
-exported unless original and hand replays complete and a scored, complete
-candidate meets the exit limits. A bounded local search can miss feasible
+Export requires complete original and hand replays and a complete fitted
+replay within the exit limits. A bounded local search can miss feasible
 fits; failure to export does not prove infeasibility.
 
 ## Apply operations

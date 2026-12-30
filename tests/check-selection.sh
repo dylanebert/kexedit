@@ -301,6 +301,10 @@ for input in docs/cli-contract.md tests/cli-contract.ts tests/cli-contract-resul
     src/authoring/rust/src/bin/kexedit/help.rs; do
     host_input "$input" native-cli native-windows
 done
+host_input docs/driven-preview.kex native-cli native-windows
+expect_local authoring-unit "$previous^" "$previous"
+host_input src/authoring/rust/examples/pullout.kex 'authoring-rust native-cli' native-windows
+expect_local authoring-unit "$previous^" "$previous"
 for input in tests/native-launcher.sh src/authoring/rust/tests/live_socket.rs; do
     host_input "$input" native-cli ''
 done

@@ -91,10 +91,21 @@ fn outcome(verdict: &Verdict) -> Result<(&'static str, Option<Value>), Failure> 
 }
 
 pub(super) fn prefix_verdict(prefix: &Prefix) -> Result<String, Failure> {
-    let t = &prefix.trajectory;
-    let (reason, refusal) = outcome(&t.verdict)?;
-    verdict(&json!({"length": prefix.length, "endReason": reason,
-        "endTick": t.end_tick(), "refusal": refusal}))
+    publication_verdict(
+        &prefix.trajectory.verdict,
+        prefix.trajectory.end_tick(),
+        prefix.length,
+    )
+}
+
+pub(super) fn publication_verdict(
+    result: &Verdict,
+    end: usize,
+    length: usize,
+) -> Result<String, Failure> {
+    let (reason, refusal) = outcome(result)?;
+    verdict(&json!({"length": length, "endReason": reason,
+        "endTick": end, "refusal": refusal}))
     .ok_or_else(|| input_error("invalid inspection result"))
 }
 

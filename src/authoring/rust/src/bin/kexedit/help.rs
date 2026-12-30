@@ -6,7 +6,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          preview  Replay or refit a v5 proposal without saving
+          preview  Propose, replay or refit a v5 edit without saving
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -66,25 +66,38 @@ Example: kexedit sample drop.kex 324
         "Usage: kexedit preview <ride> <edit> [--ops-out <new-file>]
        kexedit preview --target <socket> <edit> [--ops-out <new-file>]
 
-Edits (ticks are nonnegative integers at 100 Hz):
-  split <lane> <tick>                    Split inside a cubic transition.
-  smooth <lane> <tick>                   Match slopes at a touching cubic join.
+Preview never changes the ride. Ticks are nonnegative integers at 100 Hz.
+
+Transitions (lanes: pitch, yaw, roll, speed):
+  split <lane> <tick>                    Split inside a cubic without reshaping it.
+  smooth <lane> <tick>                   Match slopes at a shared cubic boundary.
   zero-lateral <start> <end>             Remove a Lateral excursion between zeros.
-  merge-normal <start> <peak-tick> <g>    Replace two Normal rises with one.
+  merge-normal <start> <peak-tick> <g>   Merge two rises from the first start tick.
+
+Refit a transition proposal against the original, before applying it:
   refit <proposal-ops-file> --exit <tick> --limits <m> <rad> <m/s>
     [--free <lane> <start> <min> <max>]... [--end <lane> <start> <min> <max>]
-    [--match exit|time|distance]          Prefer exit (default) or path match.
+    [--match exit|time|distance]
 
-Lanes: pitch, yaw, roll, speed. Merge starts at the first rise's start tick.
-Refit takes ordinary transition edit ops or a guarded preview ops file.
-Select up to four targets in lane units and/or one end range of up to 16 ticks.
-Bounds include the hand values. The exit tick stays fixed and must follow all
-changes, including holds and inherited transition inputs. Exit limits are
-required in all match modes. Path matching scores samples through the exit.
+Identify transitions in the proposal by lane and start tick. Vary up to four
+values (--free, in lane units) or one end tick (--end, up to 16 choices), or
+both. Bounds must include the proposed values. Place the exit after all
+changes, including inherited values. Every fit must meet the exit limits.
+Prefer exit accuracy (default) or path agreement by time or distance.
 
-Preview uses one v5 snapshot without changing the ride. --ops-out creates a
-new ops file only for a complete proposal or a completed fit within limits.
-Use apply --ops-file; any authored change since preview invalidates the guard.
+Driven body-rate edits:
+  yaw-ramp <start> <limit> <m> <rad>     Smoothstep to a yaw-rate hold.
+  level <start> <limit> <m>              Cancel entry pitch and end at zero pitch rate.
+  tapered-arc <pitch|yaw> <start> <limit> <m> <rad>
+                                        Turn and end at zero rate.
+
+The edit ends at the first tick reaching the requested distance from start,
+no later than <limit>. Angles are signed about local +X (pitch) or +Y (yaw).
+Other axes must be still. The final rate holds until the next transition on
+that lane or ride end. A constant rate need not give constant curvature.
+
+--ops-out creates a new file only for a complete proposal or a fit within
+limits. Apply with apply --ops-file against the unchanged original ride.
 
 Example: kexedit preview drop.kex split pitch 160 --ops-out split.json
 ",

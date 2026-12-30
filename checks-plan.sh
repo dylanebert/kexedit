@@ -9,7 +9,7 @@ select_local_checks() {
             src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
             tests/resolved-march/*|tests/driven-policy/*|oracle/rust-core/policy-targets.check.ts|\
             oracle/rust-core/publication-targets.check.ts) kernel=kernel-local ;;
-            src/authoring/rust/*|scripts/build-native-cli.sh|bin/kexedit|\
+            docs/driven-preview.kex|src/authoring/rust/*|scripts/build-native-cli.sh|bin/kexedit|\
             scripts/build-view-wasm.sh|scripts/view-rustc.sh) authoring=authoring-unit ;;
             src/authoring/legacy_keys.rs|src/authoring/legacy_regions.rs)
                 kernel=kernel-local; authoring=authoring-unit ;;
@@ -57,6 +57,7 @@ select_checks() {
                     windows_presentation=presentation-windows ;;
             esac
             case "$path" in
+                docs/driven-preview.kex|src/authoring/rust/examples/pullout.kex|\
                 docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|tests/native-documents.check.ts|\
                 oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|src/authoring/*.ride.json|\
                 tests/native-cli.ts|scripts/native-inspection.ts|\
@@ -135,7 +136,7 @@ select_checks() {
             src/track/blitz.ts|src/track/mesh.ts|src/track/view.ts|src/track/wall-frames.ts|src/track/wall-gpu.ts|\
             src/track/assets/*.json) application=application; gpu=gpu; browser=browser ;;
             src/track/paint-arc.kex) gpu=gpu; browser=browser ;;
-            src/authoring/rust/src/bin/kexedit/*|src/authoring/rust/tests/live_socket.rs|\
+            src/authoring/rust/src/bin/kexedit/*|src/authoring/rust/tests/live_socket.rs|docs/driven-preview.kex|\
             docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|\
             tests/native-documents.check.ts|tests/native-launcher.sh) native_cli=native-cli ;;
             scripts/build-native-cli.sh|bin/kexedit|scripts/native-inspection.ts)
@@ -158,6 +159,7 @@ select_checks() {
             src/authoring/*.gpu.test.ts) application=application; gpu=gpu ;;
             tests/preload.ts) kernel=kernel; authoring=authoring-rust; application=application; gpu=gpu ;;
             src/authoring/preload.ts) printf '%s\n' "$all"; return ;;
+            src/authoring/rust/examples/pullout.kex) authoring=authoring-rust; native_cli=native-cli ;;
             src/authoring/rust/*|oracle/rust-core/saved-ride.check.ts|oracle/rust-core/v1-v4-motion-reference.jsonl|\
             oracle/rust-core/v[56]-motion-reference.jsonl|oracle/rust-core/legacy-key-*.tsv) authoring=authoring-rust ;;
             src/authoring/legacy_keys.rs|src/authoring/legacy_regions.rs)

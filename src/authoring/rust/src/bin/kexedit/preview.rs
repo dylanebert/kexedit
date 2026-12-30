@@ -18,6 +18,8 @@ use kexedit_trajectory_kernel::{motion::Prefix, publication::Verdict};
 
 use super::{Failure, input_error, inspect, load, tick};
 
+mod driven;
+
 #[derive(Debug, PartialEq)]
 pub(super) enum Source<'a> {
     File(&'a str),
@@ -37,6 +39,7 @@ enum Edit<'a> {
     ZeroLateral(u64, u64),
     MergeNormal(u32, u32, f64),
     Refit(super::refit::Request<'a>),
+    Driven(driven::Request),
 }
 
 pub(super) fn parse<'a>(args: &[&'a str]) -> Option<(Source<'a>, Request<'a>)> {
@@ -70,7 +73,7 @@ pub(super) fn parse<'a>(args: &[&'a str]) -> Option<(Source<'a>, Request<'a>)> {
         ["refit", proposal, options @ ..] if path(proposal) => {
             Edit::Refit(super::refit::parse(proposal, options)?)
         }
-        _ => return None,
+        _ => Edit::Driven(driven::parse(args)?),
     };
     Some((source, Request { edit, ops_out }))
 }
@@ -157,7 +160,7 @@ impl Edit<'_> {
                 };
                 (proposal, lane, start, end)
             }
-            Self::Refit(_) => unreachable!(),
+            Self::Refit(_) | Self::Driven(_) => unreachable!(),
         };
         Ok((
             proposal,
@@ -282,20 +285,46 @@ pub(super) fn run(source: Source<'_>, request: Request<'_>) -> Result<String, Fa
     if let Edit::Refit(refit) = request.edit {
         return super::refit::run(doc, refit, request.ops_out);
     }
+    if let Edit::Driven(driven) = request.edit {
+        return driven::run(&original, doc, driven, request.ops_out);
+    }
     let (next, window) = request
         .edit
         .propose(doc)
         .map_err(|error| input_error(format!("preview refused: {error}")))?;
+    let exit = window.end;
+    report(
+        &original,
+        doc,
+        next,
+        window,
+        exit,
+        String::new(),
+        request.ops_out,
+    )
+}
+
+fn report(
+    original: &SavedRide,
+    doc: &LaneDocument,
+    next: LaneDocument,
+    window: Window,
+    exit: usize,
+    mut out: String,
+    ops_out: Option<&str>,
+) -> Result<String, Failure> {
     let quantity = doc.initial_lanes[window.lane as usize]
         .as_ref()
         .unwrap()
         .quantity;
-    let mut out = format!(
-        "Affected lane: {} ({quantity})\nAffected steps: [{}, {})\n",
+    writeln!(
+        out,
+        "Affected lane: {} ({quantity})\nAffected steps: [{}, {})",
         window.lane.name(),
         window.start,
         window.end
-    );
+    )
+    .unwrap();
     commands(&mut out, "Original", &window, doc);
     commands(&mut out, "Proposal", &window, &next);
     let proposal = SavedRide::Shaped(next);
@@ -303,10 +332,10 @@ pub(super) fn run(source: Source<'_>, request: Request<'_>) -> Result<String, Fa
     let after = proposal.solve_prefix();
     replay(&mut out, "Original", &before);
     replay(&mut out, "Proposal", &after);
-    errors(&mut out, window.end, &before, &after);
+    errors(&mut out, exit, &before, &after);
     if !matches!(&after, Ok(prefix) if matches!(prefix.trajectory.verdict, Verdict::Complete)) {
         out.push_str("Proposal refused; no operations exported.\n");
-    } else if let Some(path) = request.ops_out {
+    } else if let Some(path) = ops_out {
         let SavedRide::Shaped(next) = &proposal else {
             unreachable!()
         };

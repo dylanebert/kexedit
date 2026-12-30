@@ -121,6 +121,25 @@ function checkHelp() {
         assert.match(top, new RegExp(`\\b${verb} +`), `--help lists ${verb}`);
         assert(run([verb, "--help"]).output.startsWith(`Usage: kexedit ${verb} `), `${verb} --help shows usage`);
     }
+    const previewArgs = ["preview", "--help"];
+    const previewHelp = run(previewArgs).output;
+    const lines = previewHelp.split("\n").map(line => line.trim());
+    for (const signature of [
+        "split <lane> <tick>",
+        "smooth <lane> <tick>",
+        "zero-lateral <start> <end>",
+        "merge-normal <start> <peak-tick> <g>",
+        "refit <proposal-ops-file> --exit <tick> --limits <m> <rad> <m/s>",
+        "[--free <lane> <start> <min> <max>]... [--end <lane> <start> <min> <max>]",
+        "[--match exit|time|distance]",
+        "yaw-ramp <start> <limit> <m> <rad>",
+        "level <start> <limit> <m>",
+        "tapered-arc <pitch|yaw> <start> <limit> <m> <rad>",
+    ]) {
+        assert(lines.some(line => line === signature || line.startsWith(`${signature}  `)),
+            `preview --help omits ${signature}`);
+    }
+    assert.equal(previewHelp, cliExample(previewArgs), "preview --help transcript");
     const retired = ["create", "describe", "energy", "key", "live", "open", "rates", "retime", "roll", "span", "target"];
     for (const args of [["describe"], ["describe", "--target", "unused.sock"], ...retired.map(verb => [verb, ...file])]) {
         text(args, `Unknown command '${args[0]}'. Run kexedit --help for available commands.\n`, 1);
@@ -195,6 +214,70 @@ function previewEdit(ride: string, location: string[], live: boolean) {
     assert.equal(undo(setup), original);
     bytes(ride, original);
     rmSync(artifactPath);
+}
+
+function drivenPreview(ride: string, location: string[], live: boolean) {
+    const get = ["get", ...location];
+    const preview = ["preview", ...location];
+    const apply = ["apply", ...location];
+    const undo = ["undo", ...location];
+    const snapshot = run(get).output;
+    const originalBytes = readFileSync(join(cwd, ride), "utf8");
+    const yaw = ["yaw-ramp", "20", "100", "4.95", "0.5"];
+    const level = ["level", "20", "100", "4.95"];
+    const arc = ["tapered-arc", "yaw", "20", "100", "4.95", "-0.4"];
+    const crossing = (output: string, lane: string, rate: number) => {
+        assert.match(output, /Stations relative to tick 20\nRequested station \[m\]: 4\.95\nCrossing step: 69 -> 70\n/);
+        assert.match(output, /Crossing station \[m\]: 5\n/);
+        assert(output.includes(`Post-crossing ${lane} rate [rad/s]: ${rate} on steps [70, 140)\n`));
+        assert.match(output, /Exit error at tick 70: .*\nSuffix max error at ticks 70\.\.=140:/);
+    };
+    if (!live) {
+        for (const [edit, destination, lane] of [[level, "level.txt", "pitch"], [arc, "arc.txt", "yaw"]] as const) {
+            const args = [...preview, ...edit];
+            assert.equal(cliExample(args, { redirect: destination }), "");
+            crossing(run(args).output, lane, 0);
+        }
+    }
+    const opsFile = live ? "arc.json" : "yaw.json";
+    const args = [...preview, ...(live ? arc : yaw), "--ops-out", opsFile];
+    assert.equal(cliExample(args, { redirect: live ? "live-arc.txt" : "yaw.txt" }), "");
+    crossing(run(args).output, "yaw", live ? 0 : 2);
+    bytes(ride, originalBytes);
+    text(get, snapshot);
+
+    const refusalOps = "no-crossing.json";
+    diagnostic([...preview, "level", "20", "69", "4.95", "--ops-out", refusalOps], 1, /not reached by the limit tick/);
+    assert(!existsSync(join(cwd, refusalOps)));
+    const unrelated = run([...apply, '[{"p":["style"],"oi":{"tie":[0,0,0]}}]']).output;
+    const changed = run(get).output;
+    const accept = [...apply, "--ops-file", opsFile];
+    diagnostic(accept, 1, /stale/i);
+    bytes(ride, changed);
+    text([...undo, ...(live ? [] : [unrelated])], snapshot);
+
+    const inverseFile = live ? "arc-inverse.json" : "yaw-inverse.json";
+    assert.equal(cliExample(accept, { redirect: inverseFile }), "");
+    writeFileSync(join(cwd, inverseFile), run(accept).output);
+    const applied = run(get).output;
+    const [{ p, od, oi }] = JSON.parse(readFileSync(join(cwd, opsFile), "utf8"));
+    const { kex, ...unmarked } = JSON.parse(snapshot);
+    assert.deepEqual(p, []);
+    assert.deepEqual(od, unmarked);
+    assert.deepEqual(oi, { ...unmarked, transitions: oi.transitions });
+    assert.equal(oi.transitions.length, 1);
+    assert.equal(oi.transitions[0].lane, "yaw");
+    assert.equal(oi.transitions[0].start, 20);
+    assert.equal(oi.transitions[0].end, 70);
+    assert.deepEqual(JSON.parse(applied), { kex, ...oi });
+    text(["get", ride], applied);
+    bytes(ride, applied);
+    const sample = ["sample", ...location, "70"];
+    text(sample, cliExample(sample));
+    const restore = [...undo, ...(live ? [] : ["--ops-file", inverseFile])];
+    assert.equal(cliExample(restore, { redirect: live ? "live-restored.kex" : "restored.kex" }), "");
+    text(restore, snapshot);
+    bytes(ride, snapshot);
 }
 
 function refitPullout(ride: string, location: string[], live: boolean) {
@@ -691,7 +774,7 @@ async function checkContract() {
     } else {
         discovery(["--help"]);
         discovery(["slove"], 1);
-        for (const verb of ["solve", "trace", "sample", "observe", "preview", "apply"]) discovery([verb, "--help"]);
+        for (const verb of ["solve", "trace", "sample", "observe", "apply"]) discovery([verb, "--help"]);
         checkHelp();
         rejectsJson(file);
         writeFileSync(join(cwd, editFile), `${edit}\n`);
@@ -702,6 +785,9 @@ async function checkContract() {
         checkListInsertion(file[0], file, false);
         previewEdit(file[0], file, false);
         previewRefusals();
+        const driven = readFileSync(join(root, "docs/driven-preview.kex"));
+        writeFileSync(join(cwd, "driven.kex"), driven);
+        drivenPreview("driven.kex", ["driven.kex"], false);
         const pullout = "pullout.kex";
         writeFileSync(join(cwd, pullout), readFileSync(join(root, "src/authoring/rust/examples/pullout.kex")));
         refitPullout(pullout, [pullout], false);
@@ -801,6 +887,9 @@ async function checkContract() {
                 bytes("drop.kex", original);
             });
             await checkUnixSocket(pullout, location => refitPullout(pullout, location, true));
+            const drivenLive = "driven-live.kex";
+            writeFileSync(join(cwd, drivenLive), driven);
+            await checkUnixSocket(drivenLive, location => drivenPreview(drivenLive, location, true));
             await checkUnixSocket(partial, location => {
                 checkPartial(location);
                 text(trace(location), prefix);
