@@ -1,5 +1,7 @@
 #[cfg(feature = "motion")]
 pub mod candidate;
+#[cfg(feature = "motion")]
+pub mod distance;
 mod edit;
 mod envelope;
 #[cfg(feature = "ffi")]

@@ -44,6 +44,10 @@ name = "path_fit"
 required-features = ["motion"]
 
 [[example]]
+name = "distance"
+required-features = ["motion"]
+
+[[example]]
 name = "saved_ride_release"
 required-features = ["motion"]
 
