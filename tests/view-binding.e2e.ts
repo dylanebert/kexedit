@@ -24,12 +24,12 @@ test("the built consumer rejects a broken binding, then opens a ride when restor
     expect(await page.evaluate(text => window.kexedit!.openRide(text), drop))
         .toEqual({ version: 5, length: 650, endReason: "complete", endTick: 650 });
     const open = await page.evaluate(async ({ handoff, drop }) => {
-        let release!: (text: string) => void;
+        let release!: (bytes: ArrayBuffer) => void;
         const delayed = new File([], "older.kex");
-        delayed.text = () => new Promise(resolve => { release = resolve; });
+        delayed.arrayBuffer = () => new Promise(resolve => { release = resolve; });
         const older = window.kexedit!.openRide(delayed).catch((error: Error) => error.message);
         const newer = await window.kexedit!.openRide(handoff);
-        release(drop);
+        release(new TextEncoder().encode(drop).buffer);
         return { older: await older, newer };
     }, { handoff, drop });
     expect(open).toEqual({ older: "Ride open was superseded",
