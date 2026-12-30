@@ -72,7 +72,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          preview  Replay a v5 structural edit without saving
+          preview  Replay or refit a v5 proposal without saving
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -223,12 +223,20 @@ Edits (ticks are nonnegative integers at 100 Hz):
   smooth <lane> <tick>                   Match slopes at a touching cubic join.
   zero-lateral <start> <end>             Remove a Lateral excursion between zeros.
   merge-normal <start> <peak-tick> <g>    Replace two Normal rises with one.
+  refit <proposal-ops-file> --exit <tick> --limits <m> <rad> <m/s>
+    [--free <lane> <start> <min> <max>]... [--end <lane> <start> <min> <max>]
+    [--match exit|time|distance]          Prefer exit (default) or path match.
 
 Lanes: pitch, yaw, roll, speed. Merge starts at the first rise's start tick.
-Preview replays one v5 snapshot and its proposal without changing the ride.
-Read the replay verdicts and the position, rotation and speed errors before applying.
---ops-out creates a new ops file only for a complete proposal. Apply it with
-apply --ops-file; a change anywhere in the authored ride since preview refuses it.
+Refit takes ordinary transition edit ops or a guarded preview ops file.
+Select up to four targets in lane units and/or one end range of up to 16 ticks.
+Bounds include the hand values. The exit tick stays fixed and must follow all
+changes, including holds and inherited transition inputs. Exit limits are
+required in all match modes. Path matching scores samples through the exit.
+
+Preview uses one v5 snapshot without changing the ride. --ops-out creates a
+new ops file only for a complete proposal or a completed fit within limits.
+Use apply --ops-file; any authored change since preview invalidates the guard.
 
 Example: kexedit preview drop.kex split pitch 160 --ops-out split.json
 ```
@@ -262,6 +270,60 @@ To accept the proposal, run `kexedit apply drop.kex --ops-file split.json > spli
 Undo with `kexedit undo drop.kex --ops-file split-inverse.json`.
 For a hosted ride, substitute `--target ride.sock` for the ride path in preview
 and apply; hosted undo takes only `--target ride.sock`.
+
+## Refit a proposal against its original
+
+Copy the [pullout fixture](../src/authoring/rust/examples/pullout.kex) into a
+scratch directory as `pullout.kex`. From there, make a hand proposal, then let
+the refit adjust the merged Normal peak and its end tick:
+
+```bash
+kexedit preview pullout.kex merge-normal 15 95 3.04 --ops-out hand.json
+kexedit preview pullout.kex refit hand.json --exit 125 --limits .03 .004 .015 \
+  --free pitch 15 2.5 3.5 --end pitch 15 80 95 --ops-out fitted.json
+kexedit apply pullout.kex --ops-file fitted.json > fit-inverse.json
+kexedit undo pullout.kex --ops-file fit-inverse.json
+```
+
+The hand ops apply to the original snapshot in memory. You can also write a
+normal `apply` ops file that edits transitions only. Do not apply the hand edit
+before refitting. A guard in the hand ops must still match. The fitted ops
+also guard the whole original, not the hand proposal. Use `--target ride.sock`
+in place of the ride path for all four commands, and omit the inverse file
+operand for hosted undo.
+
+Selectors identify transitions by lane and start in the hand proposal. The
+search changes only the selected `to` values and optional selected `end`.
+Bounds are inclusive; equal bounds hold a control fixed. The optional end
+range enumerates whole ticks and cannot cross the next start. Dropping `--end`
+keeps hand timing; the example then misses the limits. Searches poll at most
+32 times per timing and refuse a request whose worst-case budget exceeds
+32 million replay steps.
+
+All modes require the position, rotation and speed errors at the same fixed
+exit tick to meet the nonnegative `--limits`. The original, hand and fitted
+reports compare replay verdicts, exit errors and shared suffix maxima. The
+affected intervals compare original to hand and hand to fitted, by lane,
+including holds and inherited transition inputs. The
+exit here is after the unload at tick 125: its incoming value changes with the
+peak, even though its authored target does not. Unchanged suffix controls do
+not imply unchanged suffix motion.
+
+`--match exit` prefers smaller exit errors. `--match time` prefers smaller
+pose and speed errors at corresponding ticks from entry through exit.
+`--match distance` prefers smaller pose errors at the original heartline
+stations in that interval, without scoring speed along the path. Distance
+matching requires strictly increasing stations through the exit and coverage
+of the original exit station by the fixed exit tick. These preferences rank fits;
+their scores are dimensionless and are not tolerances.
+
+An invalid proposal or scope is an input error (exit 1). Replay refusals,
+unscoreable trials and missed limits appear in the report (exit 0). Trial
+refusals, evaluation errors and correspondence failures are counted separately.
+No fit is
+exported unless original and hand replays complete and a scored, complete
+candidate meets the exit limits. A bounded local search can miss feasible
+fits; failure to export does not prove infeasibility.
 
 ## Apply operations
 

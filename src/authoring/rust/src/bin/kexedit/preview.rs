@@ -26,16 +26,17 @@ pub(super) enum Source<'a> {
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Request<'a> {
-    edit: Edit,
+    edit: Edit<'a>,
     ops_out: Option<&'a str>,
 }
 
 #[derive(Debug, PartialEq)]
-enum Edit {
+enum Edit<'a> {
     Split(Lane, u64),
     Smooth(Lane, u64),
     ZeroLateral(u64, u64),
     MergeNormal(u32, u32, f64),
+    Refit(super::refit::Request<'a>),
 }
 
 pub(super) fn parse<'a>(args: &[&'a str]) -> Option<(Source<'a>, Request<'a>)> {
@@ -66,6 +67,9 @@ pub(super) fn parse<'a>(args: &[&'a str]) -> Option<(Source<'a>, Request<'a>)> {
             tick(end)?.try_into().ok()?,
             super::offset::parse(peak)?,
         ),
+        ["refit", proposal, options @ ..] if path(proposal) => {
+            Edit::Refit(super::refit::parse(proposal, options)?)
+        }
         _ => return None,
     };
     Some((source, Request { edit, ops_out }))
@@ -88,10 +92,10 @@ impl Source<'_> {
 }
 
 #[derive(Debug, PartialEq)]
-struct Window {
-    lane: Lane,
-    start: usize,
-    end: usize,
+pub(super) struct Window {
+    pub lane: Lane,
+    pub start: usize,
+    pub end: usize,
 }
 
 impl Window {
@@ -102,7 +106,7 @@ impl Window {
     }
 }
 
-impl Edit {
+impl Edit<'_> {
     fn propose(&self, doc: &LaneDocument) -> Result<(LaneDocument, Window), String> {
         let lane_commands = |lane| doc.transitions.iter().filter(move |t| t.lane == lane);
         let (proposal, lane, start, end) = match *self {
@@ -153,6 +157,7 @@ impl Edit {
                 };
                 (proposal, lane, start, end)
             }
+            Self::Refit(_) => unreachable!(),
         };
         Ok((
             proposal,
@@ -177,8 +182,16 @@ fn structural_error(err: EditError) -> String {
 }
 
 fn commands(out: &mut String, label: &str, window: &Window, doc: &LaneDocument) {
+    report_commands(out, label, window.commands(doc));
+}
+
+pub(super) fn report_commands<'a>(
+    out: &mut String,
+    label: &str,
+    commands: impl Iterator<Item = &'a Transition>,
+) {
     writeln!(out, "{label} transitions:").unwrap();
-    let mut commands = window.commands(doc).peekable();
+    let mut commands = commands.peekable();
     if commands.peek().is_none() {
         out.push_str("  none (hold)\n");
     }
@@ -192,7 +205,11 @@ fn commands(out: &mut String, label: &str, window: &Window, doc: &LaneDocument) 
     }
 }
 
-fn replay(out: &mut String, label: &str, result: &Result<Prefix, String>) {
+pub(super) fn replay(out: &mut String, label: &str, result: &Result<Prefix, String>) {
+    replay_prefix(out, label, result.as_ref().map_err(String::as_str));
+}
+
+pub(super) fn replay_prefix(out: &mut String, label: &str, result: Result<&Prefix, &str>) {
     writeln!(out, "{label} replay:").unwrap();
     match result {
         Ok(prefix) => match inspect::prefix_verdict(prefix) {
@@ -211,7 +228,7 @@ fn replay(out: &mut String, label: &str, result: &Result<Prefix, String>) {
     }
 }
 
-fn errors(
+pub(super) fn errors(
     out: &mut String,
     exit: usize,
     original: &Result<Prefix, String>,
@@ -262,6 +279,9 @@ pub(super) fn run(source: Source<'_>, request: Request<'_>) -> Result<String, Fa
     let SavedRide::Shaped(doc) = &original else {
         return Err(input_error("preview requires a version 5 ride"));
     };
+    if let Edit::Refit(refit) = request.edit {
+        return super::refit::run(doc, refit, request.ops_out);
+    }
     let (next, window) = request
         .edit
         .propose(doc)
@@ -296,7 +316,11 @@ pub(super) fn run(source: Source<'_>, request: Request<'_>) -> Result<String, Fa
     Ok(out)
 }
 
-fn export(path: &str, original: &LaneDocument, proposal: &LaneDocument) -> Result<(), Failure> {
+pub(super) fn export(
+    path: &str,
+    original: &LaneDocument,
+    proposal: &LaneDocument,
+) -> Result<(), Failure> {
     // Apply compares the entire unmarked document. Embed canonical JSON
     // directly to retain signed zero and avoid another numeric decoder.
     let old = save_lane_document(original, Unmarked);

@@ -25,7 +25,10 @@ pub fn at_time(replay: &Publication, seconds: f64) -> Option<Pose> {
 /// A single-valued station map for a strictly increasing published distance
 /// lane. Stations are meters of native heartline travel from the initial row
 /// (not a fraction of total length or a nearest-point projection).
-pub struct Stations<'a>(&'a Publication);
+pub struct Stations<'a> {
+    replay: &'a Publication,
+    end: usize,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StationError {
@@ -37,21 +40,27 @@ impl<'a> Stations<'a> {
     /// Reject repeated or decreasing distances rather than choosing a pose at
     /// an ambiguous station. Timed queries are still available for such paths.
     pub fn new(replay: &'a Publication) -> Result<Self, StationError> {
+        Self::through_tick(replay, replay.end_tick())
+    }
+
+    /// Compare only stations in the retained interval from entry through `end`.
+    /// A later stationary suffix does not make this interval ambiguous.
+    pub fn through_tick(replay: &'a Publication, end: usize) -> Result<Self, StationError> {
+        let rows = replay
+            .rows
+            .get(..=end)
+            .ok_or(StationError::NoRetainedPath)?;
         if !readable(replay) {
             return Err(StationError::NoRetainedPath);
         }
-        if replay
-            .rows
-            .windows(2)
-            .any(|w| w[0].distance >= w[1].distance)
-        {
+        if rows.windows(2).any(|w| w[0].distance >= w[1].distance) {
             return Err(StationError::NonIncreasingDistance);
         }
-        Ok(Self(replay))
+        Ok(Self { replay, end })
     }
 
     pub fn length(&self) -> f64 {
-        self.station(self.0.rows.len() - 1)
+        self.station(self.end)
     }
 
     /// Sample at a caller-supplied station, without clamping or extrapolating.
@@ -61,16 +70,14 @@ impl<'a> Stations<'a> {
         if !(0.0..=self.length()).contains(&meters) {
             return None;
         }
-        let origin = f64::from(self.0.rows[0].distance);
-        let hi = self
-            .0
-            .rows
+        let origin = f64::from(self.replay.rows[0].distance);
+        let hi = self.replay.rows[..=self.end]
             .partition_point(|r| f64::from(r.distance) - origin < meters);
-        Some(sample(self.0, hi, meters, |i| self.station(i)))
+        Some(sample(self.replay, hi, meters, |i| self.station(i)))
     }
 
     fn station(&self, i: usize) -> f64 {
-        f64::from(self.0.rows[i].distance) - f64::from(self.0.rows[0].distance)
+        f64::from(self.replay.rows[i].distance) - f64::from(self.replay.rows[0].distance)
     }
 }
 
@@ -117,13 +124,29 @@ mod tests {
                 speed: 2.0,
                 distance: 0.0,
             },
-            &[Intent {
-                shape: Shape::Rates([0.0; 3]),
-                energy: Energy::Driven {
-                    target: 4.0,
-                    accel: 4.0,
+            &[
+                Intent {
+                    shape: Shape::Rates([0.0; 3]),
+                    energy: Energy::Driven {
+                        target: 4.0,
+                        accel: 4.0,
+                    },
                 },
-            }],
+                Intent {
+                    shape: Shape::Rates([0.0; 3]),
+                    energy: Energy::Driven {
+                        target: 0.0,
+                        accel: 8.0,
+                    },
+                },
+                Intent {
+                    shape: Shape::Rates([0.0; 3]),
+                    energy: Energy::Driven {
+                        target: 0.0,
+                        accel: 8.0,
+                    },
+                },
+            ],
             2.0,
             Constants {
                 g: 9.81,
@@ -137,7 +160,13 @@ mod tests {
         .unwrap();
         assert!(matches!(replay.verdict, Verdict::Complete));
         replay.rows[1].rotation = [0.0, 0.0, 0.0, -1.0];
-        let stations = Stations::new(&replay).unwrap();
+        assert!(matches!(
+            Stations::new(&replay),
+            Err(StationError::NonIncreasingDistance)
+        ));
+        let stations = Stations::through_tick(&replay, 1).unwrap();
+        assert_eq!(stations.length(), 1.5);
+        assert!(stations.at(1.6).is_none());
         // The rows bracket 1.5 m, not entry speed × 0.5 s = 1 m.
         for pose in [at_time(&replay, 0.25), stations.at(0.75)] {
             let pose = pose.unwrap();

@@ -197,6 +197,99 @@ function previewEdit(ride: string, location: string[], live: boolean) {
     rmSync(artifactPath);
 }
 
+function refitPullout(ride: string, location: string[], live: boolean) {
+    const input = readFileSync(join(cwd, ride), "utf8");
+    const get = ["get", ...location];
+    const snapshot = run(get).output;
+    const apply = ["apply", ...location];
+    const undo = (inverse: string) => ["undo", ...location, ...(live ? [] : [inverse])];
+    const preview = ["preview", ...location];
+    const extent = "Verdict: complete\nTicks: 220 of 220";
+    const before = traceRows(run(trace(location)).output, extent, 220);
+    const handFile = "pullout-hand.json";
+    const out = "pullout-fitted.json";
+    const destination = ["--ops-out", out];
+    run([...preview, "merge-normal", "15", "95", "3.04", "--ops-out", handFile]);
+    const [{ od, oi: hand }] = JSON.parse(readFileSync(join(cwd, handFile), "utf8"));
+    const ordinary = "pullout-ordinary.json";
+    writeFileSync(join(cwd, ordinary), JSON.stringify([
+        { p: ["transitions"], od: od.transitions, oi: hand.transitions },
+    ]));
+    const free = ["--free", "pitch", "15", "2.5", "3.5"];
+    const timing = ["--end", "pitch", "15", "80", "95"];
+    const controls = ["--exit", "125", "--limits", ".03", ".004", ".015", ...free];
+    const fit = [...preview, "refit", handFile, ...controls];
+    const fixed = run([...fit, ...destination]).output;
+    assert.match(fixed, /Search: 1 timings/);
+    assert.match(fixed, /Fitted preference score: .*; within limits: false/);
+    assert.match(fixed, /did not meet the exit limits; no operations exported/);
+    assert(!existsSync(join(cwd, out)), "unmet limits exported operations");
+    const exact = run([...preview, "refit", ordinary, "--exit", "125", "--limits", "0", "0", "0",
+        ...free, ...timing, ...destination]).output;
+    assert.match(exact, /Search: 16 timings/);
+    assert.match(exact, /did not meet the exit limits; no operations exported/);
+    assert(!existsSync(join(cwd, out)), "retiming with unmet exact limits exported operations");
+    diagnostic([...preview, "refit", ordinary, "--exit", "105", "--limits", ".03", ".004", ".015", ...free, ...destination],
+        1, /pitch controls at or after exit tick 105 change, including inherited values/);
+    assert(!existsSync(join(cwd, out)), "invalid scope exported operations");
+    if (!live) {
+        const otherLane = "pullout-two-lanes.json";
+        writeFileSync(join(cwd, otherLane), JSON.stringify([{ p: ["transitions"], od: od.transitions,
+            oi: [{ ...hand.transitions[1], start: 0, end: 10, to: .01 }, ...hand.transitions] }]));
+        const twoLanes = run([...preview, "refit", otherLane, ...controls]).output;
+        assert.match(twoLanes, /yaw \(lateralG\) \[0, 60\)\nOriginal transitions:\n  \[25, 60\).*\nHand transitions:\n  \[0, 10\)/);
+        for (const mode of ["time", "distance"]) {
+            const report = run([...preview, "refit", ordinary, ...controls, ...timing, "--match", mode]).output;
+            assert.match(report, mode === "time" ? /matching ticks through exit/ : /matching original heartline stations/);
+            assert.match(report, /Fitted preference score: .*; within limits: true/);
+        }
+    }
+    const report = run([...fit, ...timing, ...destination]).output;
+    assert.match(report, /Affected steps \(Original -> Hand\):\npitch \(normalG\) \[15, 125\)/);
+    assert.match(report, /Original transitions:\n  \[15, 50\).*\n  \[50, 85\).*\n  \[105, 125\)/);
+    assert.match(report, /Affected steps \(Hand -> Fitted\):\npitch \(normalG\) \[15, 125\)/);
+    assert.match(report, /Hand preference score: .*; within limits: false/);
+    assert.match(report, /Fitted preference score: .*; within limits: true/);
+    assert.match(report, /Fitted replay:\nVerdict: complete\nTicks: 220 of 220/);
+    text(get, snapshot);
+    bytes(ride, input);
+    const [artifact] = JSON.parse(readFileSync(join(cwd, out), "utf8"));
+    assert.deepEqual(artifact.p, []);
+    assert.deepEqual(artifact.od, od);
+    const [peak, ...rest] = artifact.oi.transitions;
+    assert.deepEqual(rest, hand.transitions.slice(1), "unselected transitions fixed");
+    assert.deepEqual({ ...artifact.oi, transitions: [{ ...peak, to: 3.04, end: 95 }, ...rest] }, hand);
+    assert(peak.to >= 2.5 && peak.to <= 3.5 && peak.end >= 80 && peak.end < 95 && Number.isInteger(peak.end));
+
+    const unrelated = run([...apply, '[{"p":["style"],"oi":{"tie":[0,0,0]}}]']).output;
+    const changed = run(get).output;
+    diagnostic([...fit, ...timing], 1, /stale old value/);
+    diagnostic([...apply, "--ops-file", out], 1, /stale/i);
+    text(get, changed);
+    text(undo(unrelated), snapshot);
+    const inverse = run([...apply, "--ops-file", out]).output;
+    const after = traceRows(run(trace(location)).output, extent, 220);
+    const errors = after.slice(125).map((row, i) => {
+        const ref = before[125 + i];
+        const norm = (q: number[]) => { const n = Math.hypot(...q); return q.map(v => v / n); };
+        const a = norm(row.slice(5, 9)), b = norm(ref.slice(5, 9));
+        const angle = 2 * Math.acos(Math.min(1, Math.abs(a.reduce((sum, v, j) => sum + v * b[j], 0))));
+        return [Math.hypot(row[2] - ref[2], row[3] - ref[3], row[4] - ref[4]), angle, Math.abs(row[9] - ref[9])];
+    });
+    assert(errors[0].every((error, i) => error <= [.03, .004, .015][i]), `applied exit: ${errors[0]}`);
+    const suffix = errors[0].map((_, i) => Math.max(...errors.map(error => error[i])));
+    const reported = [...report.matchAll(/Suffix max error at ticks 125\.\.=220: (\S+) m, (\S+) rad, (\S+) m\/s/g)];
+    assert.equal(reported.length, 2, "hand and fitted suffix reports");
+    assert(suffix.every((e, i) => Math.abs(e - Number(reported[1][i + 1])) < 1e-7), `applied suffix: ${suffix}`);
+    assert(suffix[0] < Number(reported[0][1]), "fitted downstream position improved over hand");
+    text(["get", ride], run(get).output);
+    text(undo(inverse), snapshot);
+    text(get, snapshot);
+    bytes(ride, snapshot);
+    rmSync(join(cwd, handFile));
+    rmSync(join(cwd, out));
+}
+
 function previewRefusals() {
     const ride = "preview-refusals.kex";
     const doc = JSON.parse(original);
@@ -246,6 +339,15 @@ function previewRefusals() {
         assert(!existsSync(join(cwd, opsFile)), "incomplete proposal exported operations");
         bytes(ride, input);
     }
+    writeFileSync(join(cwd, "native-refusal.json"), JSON.stringify([
+        { p: ["transitions", 0, "to"], od: 0.8, oi: 10000 },
+    ]));
+    const refit = run(["preview", ride, "refit", "native-refusal.json", "--exit", "20",
+        "--limits", "1", "1", "1", "--free", "pitch", "0", "0", "10000", ...destination]).output;
+    assert.match(refit, /Hand replay:\nVerdict: unsatisfiable/);
+    assert.match(refit, /Original or hand replay refused; no operations exported/);
+    assert(!existsSync(join(cwd, opsFile)), "native hand refusal exported operations");
+    bytes(ride, input);
 }
 
 function editStyle(ride: string, location: string[], live: boolean) {
@@ -600,6 +702,9 @@ async function checkContract() {
         checkListInsertion(file[0], file, false);
         previewEdit(file[0], file, false);
         previewRefusals();
+        const pullout = "pullout.kex";
+        writeFileSync(join(cwd, pullout), readFileSync(join(root, "src/authoring/rust/examples/pullout.kex")));
+        refitPullout(pullout, [pullout], false);
         assert(!existsSync(fileLock), "file writer lock remains after undo");
 
         writeFileSync(join(cwd, "bad.kex"), "{");
@@ -618,6 +723,49 @@ async function checkContract() {
                 yaw: { quantity: "yawRadPerSecond", value: 0 }, roll: { quantity: "rollRadPerSecond", value: 0 } },
             transitions: [],
         };
+        const mixed = "mixed-refit.kex";
+        const mixedOps = "mixed-refit.json";
+        const mixedOut = "mixed-fitted.json";
+        writeFileSync(join(cwd, mixed), JSON.stringify({
+            ...bodyRates, length: 20, initial: { ...bodyRates.initial, speed: 6.7 },
+            initialLanes: { ...bodyRates.initialLanes, speed: { quantity: "speedMps", value: 6.7 } },
+            transitions: [
+                { lane: "pitch", quantity: "pitchRadPerSecond", start: 0, end: 10, to: .8, shape: { id: "linear", params: null } },
+                { lane: "speed", quantity: "speedMps", start: 0, end: 10, to: 6.7, shape: { id: "linear", params: null } },
+            ],
+            energy: { kind: "driven", target: 6.7, accel: 400 },
+        }));
+        writeFileSync(join(cwd, mixedOps), '[{"p":["transitions",1,"to"],"od":6.7,"oi":3.5}]');
+        const mixedFit = ["preview", mixed, "refit", mixedOps, "--exit", "20", "--limits", "10", "10", "10",
+            "--free", "pitch", "0", "0", "1e308", "--free", "speed", "0", "3.5", "3.5", "--match"];
+        const distanceFail = run([...mixedFit, "distance", "--ops-out", mixedOut]).output;
+        assert.match(distanceFail, /Native evaluation failures: [1-9]\d*[\s\S]*Native evaluation error: .*Infinity/);
+        assert.match(distanceFail, /Correspondence failures: [1-9]\d*[\s\S]*Correspondence refused: .*exit station/);
+        assert.match(distanceFail, /No candidate could be scored; no operations exported/);
+        assert(!existsSync(join(cwd, mixedOut)));
+        const timeFit = run([...mixedFit, "time", "--ops-out", mixedOut]).output;
+        assert.match(timeFit, /Native evaluation failures: [1-9]\d*/);
+        assert.match(timeFit, /Correspondence failures: 0/);
+        assert.match(timeFit, /Fitted preference score: .*; within limits: true/);
+        assert(existsSync(join(cwd, mixedOut)));
+        const stationarySuffix = "stationary-suffix.kex";
+        const linear = { id: "linear", params: null };
+        writeFileSync(join(cwd, stationarySuffix), JSON.stringify({
+            ...bodyRates,
+            initialLanes: { ...bodyRates.initialLanes, speed: { quantity: "speedMps", value: 2 } },
+            transitions: [
+                { lane: "yaw", quantity: "yawRadPerSecond", start: 0, end: 2, to: 0, shape: linear },
+                { lane: "yaw", quantity: "yawRadPerSecond", start: 3, end: 5, to: 0, shape: linear },
+                { lane: "speed", quantity: "speedMps", start: 10, end: 11, to: 0, shape: linear },
+            ],
+            energy: { kind: "driven", target: 2, accel: 400 },
+        }));
+        writeFileSync(join(cwd, "stationary-suffix-hand.json"), '[{"p":["transitions",0,"to"],"od":0,"oi":0.1}]');
+        const stoppedTail = traceRows(run(trace([stationarySuffix])).output, "Verdict: complete\nTicks: 18 of 18", 18);
+        assert.equal(stoppedTail[17][4], stoppedTail[18][4], "fixture stops after exit");
+        const stationFit = run(["preview", stationarySuffix, "refit", "stationary-suffix-hand.json",
+            "--exit", "5", "--limits", ".1", ".1", ".1", "--free", "yaw", "0", "0", ".2", "--match", "distance"]).output;
+        assert.match(stationFit, /Fitted preference score: 0; within limits: true/, "station matching ignores stationary suffix");
         writeFileSync(join(cwd, "free-body-rates.kex"), JSON.stringify({
             ...bodyRates, energy: { kind: "free" },
         }));
@@ -652,6 +800,7 @@ async function checkContract() {
                 previewEdit("live.kex", location, true);
                 bytes("drop.kex", original);
             });
+            await checkUnixSocket(pullout, location => refitPullout(pullout, location, true));
             await checkUnixSocket(partial, location => {
                 checkPartial(location);
                 text(trace(location), prefix);

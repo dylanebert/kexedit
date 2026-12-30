@@ -11,6 +11,7 @@ mod offset;
 #[cfg(unix)]
 mod presentation;
 mod preview;
+mod refit;
 #[cfg(unix)]
 mod viewer;
 

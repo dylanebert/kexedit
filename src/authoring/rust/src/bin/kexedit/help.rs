@@ -6,7 +6,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          preview  Replay a v5 structural edit without saving
+          preview  Replay or refit a v5 proposal without saving
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -71,12 +71,20 @@ Edits (ticks are nonnegative integers at 100 Hz):
   smooth <lane> <tick>                   Match slopes at a touching cubic join.
   zero-lateral <start> <end>             Remove a Lateral excursion between zeros.
   merge-normal <start> <peak-tick> <g>    Replace two Normal rises with one.
+  refit <proposal-ops-file> --exit <tick> --limits <m> <rad> <m/s>
+    [--free <lane> <start> <min> <max>]... [--end <lane> <start> <min> <max>]
+    [--match exit|time|distance]          Prefer exit (default) or path match.
 
 Lanes: pitch, yaw, roll, speed. Merge starts at the first rise's start tick.
-Preview replays one v5 snapshot and its proposal without changing the ride.
-Read the replay verdicts and the position, rotation and speed errors before applying.
---ops-out creates a new ops file only for a complete proposal. Apply it with
-apply --ops-file; a change anywhere in the authored ride since preview refuses it.
+Refit takes ordinary transition edit ops or a guarded preview ops file.
+Select up to four targets in lane units and/or one end range of up to 16 ticks.
+Bounds include the hand values. The exit tick stays fixed and must follow all
+changes, including holds and inherited transition inputs. Exit limits are
+required in all match modes. Path matching scores samples through the exit.
+
+Preview uses one v5 snapshot without changing the ride. --ops-out creates a
+new ops file only for a complete proposal or a completed fit within limits.
+Use apply --ops-file; any authored change since preview invalidates the guard.
 
 Example: kexedit preview drop.kex split pitch 160 --ops-out split.json
 ",
