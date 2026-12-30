@@ -15,6 +15,8 @@ pub mod pullout;
 mod sampled_document;
 mod save;
 mod state;
+#[cfg(feature = "motion")]
+pub mod structural;
 
 pub use edit::{
     ComponentError, ComponentRefusal, LaneBatchError, apply_components, apply_lane_batch,

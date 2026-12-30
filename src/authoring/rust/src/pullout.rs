@@ -1,9 +1,6 @@
 //! A structural proposal, independent of how its parameters are fitted.
 
-use crate::{
-    FileRevision, Lane, LaneDocument, Shape, StateError, parse_unique_json, read_lane_document,
-    save_lane_document,
-};
+use crate::{Lane, LaneDocument, Shape, StateError, structural::validate_proposal};
 
 #[derive(Debug)]
 pub enum PulloutError {
@@ -59,7 +56,5 @@ pub fn merge_normal_rises(
     replacement.end = f64::from(peak_tick);
     replacement.to = peak_g;
     replacement.shape = Shape::Preset("linear");
-    let json = parse_unique_json(&save_lane_document(&proposed, FileRevision::Unmarked))
-        .expect("canonical v5 writer must emit JSON");
-    read_lane_document(&json).map_err(PulloutError::InvalidDocument)
+    validate_proposal(&proposed).map_err(PulloutError::InvalidDocument)
 }

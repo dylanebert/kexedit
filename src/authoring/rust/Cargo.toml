@@ -36,6 +36,10 @@ name = "pullout"
 required-features = ["motion"]
 
 [[example]]
+name = "structural"
+required-features = ["motion"]
+
+[[example]]
 name = "saved_ride_release"
 required-features = ["motion"]
 
