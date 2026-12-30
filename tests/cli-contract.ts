@@ -117,7 +117,7 @@ function inspect(location: string[]) {
 
 function checkHelp() {
     const top = run(["--help"]).output;
-    for (const verb of ["solve", "trace", "sample", "observe", "get", "apply", "undo", "host", "stop", "capture"]) {
+    for (const verb of ["solve", "trace", "sample", "observe", "get", "preview", "apply", "undo", "host", "stop", "capture"]) {
         assert.match(top, new RegExp(`\\b${verb} +`), `--help lists ${verb}`);
         assert(run([verb, "--help"]).output.startsWith(`Usage: kexedit ${verb} `), `${verb} --help shows usage`);
     }
@@ -145,6 +145,106 @@ function checkHelp() {
         assert.equal(parseSolve(run(solve(file)).output).endReason, "complete", `solve after applying ${id}`);
         text(["undo", ...file, inverse], original);
         bytes(file[0], original);
+    }
+}
+
+function previewEdit(ride: string, location: string[], live: boolean) {
+    const get = ["get", ...location];
+    const apply = ["apply", ...location];
+    const undo = (inverse: string) => run(["undo", ...location, ...(live ? [] : [inverse])]).output;
+    const setup = run([...apply, '[{"p":["style"],"oi":{"rail":[-0,0.3,0.7]}},{"p":["extensions"],"oi":{"custom":{"number":0.12345678901234568,"zero":-0}}}]']).output;
+    const snapshot = run(get).output;
+    const opsFile = "split.json";
+    const artifactPath = join(cwd, opsFile);
+    const edit = ["split", "pitch", "160", "--ops-out", opsFile];
+    const transcript = cliExample(["preview", ...file, ...edit]);
+    text(["preview", ...location, ...edit], transcript);
+    text(get, snapshot);
+    bytes(ride, snapshot);
+
+    const artifact = readFileSync(artifactPath, "utf8");
+    const [{ p, od, oi }] = JSON.parse(artifact);
+    const { kex, ...unmarked } = JSON.parse(snapshot);
+    assert.equal(kex, 1);
+    assert.deepEqual(p, []);
+    assert.deepEqual(od, unmarked);
+    assert.deepEqual(oi, { ...unmarked, transitions: oi.transitions });
+    assert.deepEqual(oi.transitions.map(({ start, end }: { start: number; end: number }) => [start, end]),
+        [[0, 160], [160, 325], [325, 650]]);
+    diagnostic(["preview", ...location, ...edit], 1, /cannot export operations/);
+    bytes(opsFile, artifact);
+
+    // A style change is unrelated to the selected pitch transition but must
+    // invalidate the full snapshot. Refusal must not add an undo entry.
+    const unrelated = run([...apply, '[{"p":["style","tie"],"oi":[0,0,0]}]']).output;
+    const changed = run(get).output;
+    const accept = [...apply, "--ops-file", opsFile];
+    diagnostic(accept, 1, /stale/i);
+    text(get, changed);
+    bytes(ride, changed);
+    assert.equal(undo(unrelated), snapshot);
+    const inverse = run(accept).output;
+    const applied = run(get).output;
+    assert.deepEqual(JSON.parse(applied), { kex, ...oi });
+    bytes(ride, applied);
+    if (live) text(["get", ride], applied);
+    if (!live) writeFileSync(join(cwd, "split-inverse.json"), inverse);
+    text(["undo", ...location, ...(live ? [] : ["--ops-file", "split-inverse.json"])], snapshot);
+    text(get, snapshot);
+    bytes(ride, snapshot);
+    assert.equal(undo(setup), original);
+    bytes(ride, original);
+    rmSync(artifactPath);
+}
+
+function previewRefusals() {
+    const ride = "preview-refusals.kex";
+    const doc = JSON.parse(original);
+    doc.length = 60;
+    doc.constants.heartToCom = 0.1;
+    doc.transitions = [[0, 10, 0.8], [10, 20, 1.1], [40, 50, 1.2]].map(([start, end, to]) =>
+        ({ lane: "pitch", quantity: "normalG", start, end, to, shape: { id: "linear", params: null } }));
+    doc.transitions.push(...[[4, 7, 0.2], [7, 11, 0]].map(([start, end, to]) =>
+        ({ lane: "yaw", quantity: "lateralG", start, end, to, shape: { id: "linear", params: null } })));
+    const input = JSON.stringify(doc);
+    writeFileSync(join(cwd, ride), input);
+    const smooth = run(["preview", ride, "smooth", "pitch", "10"]).output;
+    assert.match(smooth, /Affected steps: \[0, 20\)/);
+    assert.match(smooth, /Proposal transitions:\n  \[0, 10\) to 0\.8 bezier/);
+    const zero = run(["preview", ride, "zero-lateral", "4", "11"]).output;
+    assert.match(zero, /Affected lane: yaw \(lateralG\)\nAffected steps: \[4, 11\)/);
+    assert.match(zero, /Proposal transitions:\n  none \(hold\)/);
+    bytes(ride, input);
+    const merge = ["preview", ride, "merge-normal", "0"];
+    const opsFile = "refused.json";
+    const destination = ["--ops-out", opsFile];
+    diagnostic(["preview", ride, "split", "pitch", "10", ...destination], 1, /preview refused/);
+    assert(!existsSync(join(cwd, opsFile)), "invalid selection exported operations");
+    const complete = run([...merge, "25", "1.2"]).output;
+    assert.match(complete, /Affected steps: \[0, 50\)/);
+    const metrics = (label: string) => {
+        const line = complete.split("\n").find(line => line.startsWith(`${label}: `));
+        assert(line, `missing ${label}`);
+        const values = /: (\S+) m, (\S+) rad, (\S+) m\/s$/.exec(line);
+        assert(values, line);
+        return values.slice(1).map(Number);
+    };
+    const exit = metrics("Exit error at tick 50");
+    const suffix = metrics("Suffix max error at ticks 50..=60");
+    assert(exit.every(value => Number.isFinite(value) && value > 0), "merge changes the exit pose and speed");
+    assert(suffix.every((value, i) => Number.isFinite(value) && value >= exit[i]), "suffix maxima include the exit");
+    assert(suffix.some((value, i) => value > exit[i]), "suffix replay finds divergence after the exit");
+    for (const [end, peak, reason] of [
+        ["25", "10000", /Proposal replay:\nVerdict: unsatisfiable\nTicks: 0 of 60\nRefusal tick: 0\nRefusal lane: forces\nRefusal quantity: normal discriminant/],
+        ["1", "1e308", /Proposal replay:\nTicks: 0 of 60\nNative evaluation error: normal discriminant/],
+    ] as const) {
+        const report = run([...merge, end, peak, ...destination]).output;
+        assert.match(report, /Original replay:\nVerdict: complete\nTicks: 60 of 60/);
+        assert.match(report, reason);
+        assert.match(report, /Exit and suffix errors unavailable: tick 50 not retained by both replays/);
+        assert.match(report, /Proposal refused; no operations exported/);
+        assert(!existsSync(join(cwd, opsFile)), "incomplete proposal exported operations");
+        bytes(ride, input);
     }
 }
 
@@ -489,7 +589,7 @@ async function checkContract() {
     } else {
         discovery(["--help"]);
         discovery(["slove"], 1);
-        for (const verb of ["solve", "trace", "sample", "observe", "apply"]) discovery([verb, "--help"]);
+        for (const verb of ["solve", "trace", "sample", "observe", "preview", "apply"]) discovery([verb, "--help"]);
         checkHelp();
         rejectsJson(file);
         writeFileSync(join(cwd, editFile), `${edit}\n`);
@@ -498,6 +598,8 @@ async function checkContract() {
         const fileTraces = checkTraceEdit(file, false);
         editStyle(file[0], file, false);
         checkListInsertion(file[0], file, false);
+        previewEdit(file[0], file, false);
+        previewRefusals();
         assert(!existsSync(fileLock), "file writer lock remains after undo");
 
         writeFileSync(join(cwd, "bad.kex"), "{");
@@ -547,6 +649,7 @@ async function checkContract() {
                 assert.deepEqual(checkTraceEdit(location, true), fileTraces, "file and live trace bytes before and after edit");
                 editStyle("live.kex", location, true);
                 checkListInsertion("live.kex", location, true);
+                previewEdit("live.kex", location, true);
                 bytes("drop.kex", original);
             });
             await checkUnixSocket(partial, location => {

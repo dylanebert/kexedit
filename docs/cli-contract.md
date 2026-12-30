@@ -72,6 +72,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
+          preview  Replay a v5 structural edit without saving
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -203,6 +204,67 @@ Roll rate [rad/s]: 0
 Speed [m/s]: 23.770206451416016
 ```
 
+## Preview a structural edit
+
+Preview reads one v5 snapshot and replays both versions locally. The affected
+step window includes holds and downstream transitions whose incoming value
+changes. Exit errors compare the heartline position, shortest rotation angle
+and speed at the window's end tick. Suffix maxima use the shared solved ticks
+from that exit through the last tick retained by both replays. Check both
+verdicts: low errors on a shared prefix say nothing about an unsolved tail.
+
+```console
+$ kexedit preview --help
+Usage: kexedit preview <ride> <edit> [--ops-out <new-file>]
+       kexedit preview --target <socket> <edit> [--ops-out <new-file>]
+
+Edits (ticks are nonnegative integers at 100 Hz):
+  split <lane> <tick>                    Split inside a cubic transition.
+  smooth <lane> <tick>                   Match slopes at a touching cubic join.
+  zero-lateral <start> <end>             Remove a Lateral excursion between zeros.
+  merge-normal <start> <peak-tick> <g>    Replace two Normal rises with one.
+
+Lanes: pitch, yaw, roll, speed. Merge starts at the first rise's start tick.
+Preview replays one v5 snapshot and its proposal without changing the ride.
+Read the replay verdicts and the position, rotation and speed errors before applying.
+--ops-out creates a new ops file only for a complete proposal. Apply it with
+apply --ops-file; a change anywhere in the authored ride since preview refuses it.
+
+Example: kexedit preview drop.kex split pitch 160 --ops-out split.json
+```
+
+```console
+$ kexedit preview drop.kex split pitch 160 --ops-out split.json
+Affected lane: pitch (normalG)
+Affected steps: [0, 325)
+Original transitions:
+  [0, 325) to -0.2497659112738484 bezier [2.1056031633421624, -1.4692829768566478]
+Proposal transitions:
+  [0, 160) to 0.28444062940381504 bezier [1.2502189760566274, 0.8048972487170607]
+  [160, 325) to -0.2497659112738484 bezier [-0.2522802592629695, -0.8689053445697311]
+Original replay:
+Verdict: complete
+Ticks: 650 of 650
+Proposal replay:
+Verdict: complete
+Ticks: 650 of 650
+Exit error at tick 325: 0 m, 0 rad, 0 m/s
+Suffix max error at ticks 325..=650: 0 m, 0 rad, 0 m/s
+Operations written: split.json
+```
+
+A replay refusal or evaluation error appears in the preview report (exit 0).
+If the proposal did not complete, preview writes no ops. Invalid operands or
+selections and output errors go to stderr (exit 1). An existing output path
+is never replaced.
+
+To accept the proposal, run `kexedit apply drop.kex --ops-file split.json > split-inverse.json`.
+Undo with `kexedit undo drop.kex --ops-file split-inverse.json`.
+For a hosted ride, substitute `--target ride.sock` for the ride path in preview
+and apply; hosted undo takes only `--target ride.sock`.
+
+## Apply operations
+
 ```console
 $ kexedit apply --help
 Usage: kexedit apply <ride> <ops> | kexedit apply --target <socket> <ops>
@@ -215,6 +277,7 @@ Each op has a path "p" of member names and list indices, and one change:
   "od" + "oi" replace a member; "oi" adds an absent member; "od" removes one.
   "li" inserts a list item at an index; "ld" removes one.
 A mismatched "od" or "ld" refuses the whole edit.
+Preview exports one guarded root replacement (path []).
 For a v5 coast, set energy to {"kind":"free"} without a speed lane.
 Keep explicit drives where equipment sets the speed.
 A saved edit need not be feasible; check the verdict with solve or trace.

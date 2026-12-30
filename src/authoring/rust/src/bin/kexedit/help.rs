@@ -6,6 +6,7 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
+          preview  Replay a v5 structural edit without saving
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -61,6 +62,26 @@ Example: kexedit sample drop.kex 324
 ",
     ),
     (
+        "preview",
+        "Usage: kexedit preview <ride> <edit> [--ops-out <new-file>]
+       kexedit preview --target <socket> <edit> [--ops-out <new-file>]
+
+Edits (ticks are nonnegative integers at 100 Hz):
+  split <lane> <tick>                    Split inside a cubic transition.
+  smooth <lane> <tick>                   Match slopes at a touching cubic join.
+  zero-lateral <start> <end>             Remove a Lateral excursion between zeros.
+  merge-normal <start> <peak-tick> <g>    Replace two Normal rises with one.
+
+Lanes: pitch, yaw, roll, speed. Merge starts at the first rise's start tick.
+Preview replays one v5 snapshot and its proposal without changing the ride.
+Read the replay verdicts and the position, rotation and speed errors before applying.
+--ops-out creates a new ops file only for a complete proposal. Apply it with
+apply --ops-file; a change anywhere in the authored ride since preview refuses it.
+
+Example: kexedit preview drop.kex split pitch 160 --ops-out split.json
+",
+    ),
+    (
         "apply",
         "Usage: kexedit apply <ride> <ops> | kexedit apply --target <socket> <ops>
 
@@ -72,6 +93,7 @@ Each op has a path \"p\" of member names and list indices, and one change:
   \"od\" + \"oi\" replace a member; \"oi\" adds an absent member; \"od\" removes one.
   \"li\" inserts a list item at an index; \"ld\" removes one.
 A mismatched \"od\" or \"ld\" refuses the whole edit.
+Preview exports one guarded root replacement (path []).
 For a v5 coast, set energy to {\"kind\":\"free\"} without a speed lane.
 Keep explicit drives where equipment sets the speed.
 A saved edit need not be feasible; check the verdict with solve or trace.

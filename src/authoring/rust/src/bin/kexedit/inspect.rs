@@ -90,12 +90,17 @@ fn outcome(verdict: &Verdict) -> Result<(&'static str, Option<Value>), Failure> 
     Ok((reason, refusal))
 }
 
-fn trace(prefix: &Prefix) -> Result<String, Failure> {
+pub(super) fn prefix_verdict(prefix: &Prefix) -> Result<String, Failure> {
     let t = &prefix.trajectory;
     let (reason, refusal) = outcome(&t.verdict)?;
-    let mut out = verdict(&json!({"length": prefix.length, "endReason": reason,
+    verdict(&json!({"length": prefix.length, "endReason": reason,
         "endTick": t.end_tick(), "refusal": refusal}))
-    .ok_or_else(|| input_error("invalid inspection result"))?;
+    .ok_or_else(|| input_error("invalid inspection result"))
+}
+
+fn trace(prefix: &Prefix) -> Result<String, Failure> {
+    let t = &prefix.trajectory;
+    let mut out = prefix_verdict(prefix)?;
     out.push_str(
         "tick,time_s,x_m,y_m,z_m,qx,qy,qz,qw,speed_mps,normal_g,lateral_g,longitudinal_g\n",
     );

@@ -10,6 +10,7 @@ mod live;
 mod offset;
 #[cfg(unix)]
 mod presentation;
+mod preview;
 #[cfg(unix)]
 mod viewer;
 
@@ -49,6 +50,10 @@ enum Command<'a> {
     Capture {
         path: &'a str,
         capture: capture::Capture<'a>,
+    },
+    Preview {
+        source: preview::Source<'a>,
+        request: preview::Request<'a>,
     },
     Edit {
         path: &'a str,
@@ -98,6 +103,12 @@ fn parse<'a>(args: &[&'a str]) -> Result<Command<'a>, String> {
     }
     let invalid = || usage.trim_end().to_owned();
     let valid_path = |path: &str| !path.is_empty() && !path.starts_with("--");
+    if verb == "preview" {
+        return preview::parse(args).map_or_else(
+            || Err(invalid()),
+            |(source, request)| Ok(Command::Preview { source, request }),
+        );
+    }
     if verb == "host" {
         return match args {
             [path, "--target", target, options @ ..] if valid_path(path) && valid_path(target) => {
@@ -241,6 +252,7 @@ fn dispatch(args: &[&str]) -> Result<String, Failure> {
     }
     match parse(args).map_err(input_error)? {
         Command::Help(text) => Ok(text.into()),
+        Command::Preview { source, request } => preview::run(source, request),
         Command::Edit { path, edit, ops } => {
             file_edit::commit(path, edit, ops).map_err(input_error)
         }
