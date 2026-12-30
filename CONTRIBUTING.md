@@ -4,12 +4,10 @@ This guide covers changing and testing KexEdit. To try it first, [solve a ride](
 
 ## Authoring a ride
 
-Check the saved inputs before judging the replay. This applies to imports and reconstructions as well as rides made by hand.
+For new, imported and reconstructed rides, check the saved controls before judging the replay.
 
-- **What can you edit independently?** Use one transition per change of target in its own lane. Keep holds and independently timed controls distinct. Moving one target should change its adjoining transitions without moving the next target. Neither one custom curve for a whole sequence nor a key per tick preserves that edit
-- **What drives the train?** Start with free motion. Prescribe speed only where a drive, brake or explicit source override controls it. Check the entire coast in `kexedit get`, including the release and brake boundaries. Compare measured or simulated speed with `trace`; never use it as a target to repair a replay mismatch
-
-`kexedit sample` shows the prescription; `observe` shows the result. See [editing](#edit-a-ride) and [sampled interchange](#save-manual-samples).
+- **Edit one target.** Give each transition its own span in its lane. Moving a target changes the adjoining transitions without moving neighboring targets. Preserve both ends of a hold. A single curve for a sequence and a key per tick both lose this edit
+- **Check every coast.** In `kexedit get`, verify that speed is `free` from release to brake entry. On import, only an active speed override authorizes a target, not a stored velocity key. In a reconstruction, prescribe speed only where hardware controls it. Compare measured speed with `trace` rather than prescribing it to fix a mismatch
 
 ## Where to look
 
@@ -63,7 +61,11 @@ kexedit solve src/authoring/first-drop.kex # scene-free motion
 
 ### Edit a ride
 
-With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To convert a legacy `.kex` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
+With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. In modern `.kex` files, the optional `"kex": 1` marks the file revision. `version` selects the motion schema (1–6). Only v5 supports `apply` and `undo`.
+
+To keep a converted copy of a legacy ride, run `kexedit get legacy.kex > copy.kex`. Check stderr for omitted sections. The result uses [v6 samples](#save-manual-samples).
+
+To try a v5 edit, copy a fixture first:
 
 ```bash
 dir=$(mktemp -d)
