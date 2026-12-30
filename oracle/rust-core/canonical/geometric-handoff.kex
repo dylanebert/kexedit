@@ -28,8 +28,8 @@
       "start": 0,
       "end": 20,
       "parameters": {
-        "normalG": 0.21904,
-        "lateralG": -1.08928,
+        "normalG": 0.16,
+        "lateralG": -1.12,
         "rollRadPerSecond": 0.6
       }
     },
@@ -48,8 +48,8 @@
       "start": 50,
       "end": 75,
       "parameters": {
-        "normalG": 0.21904,
-        "lateralG": -1.08928,
+        "normalG": 0.16,
+        "lateralG": -1.12,
         "rollRadPerSecond": 0.6
       }
     }

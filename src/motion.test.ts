@@ -8,7 +8,7 @@ import { MotionPlugin } from "./playback";
 import { createTransport, TransportObservationPlugin } from "./transport";
 import { readRide, RideExecutions } from "./ride";
 import { createRideEntity, projectRideDocument } from "./testing/saved-scene";
-import { straight, withHeldKey } from "./testing/legacy-ride";
+import { refuseAt, straight } from "./testing/legacy-ride";
 import { EditorScene } from "./world";
 import { sampledFixture, straightRates } from "./testing/sampled-ride";
 import { RIDE_INTENTS_STALLED } from "./trajectory/ride.fixture";
@@ -155,7 +155,6 @@ test("a refused ride keeps its authored tail and holds the last good train pose"
 
 test("saved projection keeps the authored transport and propagates evaluation errors without replacing motion", async () => {
     const document = straight;
-    const edit = (property: "normal" | "lateral", tick: number, value: number) => withHeldKey(document, property, tick, value);
     const app = await straightEditor();
     const { world, ride, train, transport } = app;
     try {
@@ -178,14 +177,16 @@ test("saved projection keeps the authored transport and propagates evaluation er
         };
         projectRideDocument(world, document);
         const full = check(100, -6);
-        projectRideDocument(world, edit("normal", 25, -1));
-        const prefix = check(25, -1.5);
+        projectRideDocument(world, refuseAt(25));
+        const prefix = check(25, -1.49);
         expect(prefix.placeCar).not.toBe(full.placeCar);
         expect(() => full.placeCar!(0, 0, 0, [0, 0, 0])).toThrow("disposed");
         expect(prefix.header.generation).toBe(full.header.generation);
-        expect(() => projectRideDocument(world, edit("lateral", 25, 1e308))).toThrow("trajectory position");
-        expect(check(25, -1.5)).toEqual(prefix);
-        projectRideDocument(world, edit("normal", 0, -1));
+        const overflow = structuredClone(document);
+        overflow.spans[0].lateral.push({ tick: 25, value: 1e308, ease: "hold" });
+        expect(() => projectRideDocument(world, overflow)).toThrow("nonfinite angular rate");
+        expect(check(25, -1.49)).toEqual(prefix);
+        projectRideDocument(world, refuseAt(0));
         const zero = check(0, 0);
         expect(zero.pathSource).toBeUndefined();
         expect(zero.placeCar!(0, 0, 0, [0, 0, 0])).toBeUndefined();

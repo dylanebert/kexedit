@@ -411,8 +411,8 @@ function previewRefusals() {
     assert(suffix.every((value, i) => Number.isFinite(value) && value >= exit[i]), "suffix maxima include the exit");
     assert(suffix.some((value, i) => value > exit[i]), "suffix replay finds divergence after the exit");
     for (const [end, peak, reason] of [
-        ["25", "10000", /Proposal replay:\nVerdict: unsatisfiable\nTicks: 0 of 60\nRefusal tick: 0\nRefusal lane: forces\nRefusal quantity: normal discriminant/],
-        ["1", "1e308", /Proposal replay:\nTicks: 0 of 60\nNative evaluation error: normal discriminant/],
+        ["25", "5", /Proposal replay:\nVerdict: unsatisfiable\nTicks: 43 of 60\nRefusal tick: 43\nRefusal lane: forces\nRefusal quantity: speed magnitude/],
+        ["1", "1e308", /Proposal replay:\nNative evaluation error: forces: nonfinite angular rate/],
     ] as const) {
         const report = run([...merge, end, peak, ...destination]).output;
         assert.match(report, /Original replay:\nVerdict: complete\nTicks: 60 of 60/);
@@ -423,7 +423,7 @@ function previewRefusals() {
         bytes(ride, input);
     }
     writeFileSync(join(cwd, "native-refusal.json"), JSON.stringify([
-        { p: ["transitions", 0, "to"], od: 0.8, oi: 10000 },
+        { p: ["transitions", 0, "to"], od: 0.8, oi: 5 },
     ]));
     const refit = run(["preview", ride, "refit", "native-refusal.json", "--exit", "20",
         "--limits", "1", "1", "1", "--free", "pitch", "0", "0", "10000", ...destination]).output;
@@ -798,8 +798,8 @@ async function checkContract() {
         const broken = JSON.parse(readFileSync(join(root, "oracle/rust-core/canonical/straight.kex"), "utf8"));
         broken.spans[0].normal.push({ tick: 25, value: -1e308, ease: "hold" });
         writeFileSync(join(cwd, "evaluation-error.kex"), JSON.stringify(broken));
-        diagnostic(["solve", "evaluation-error.kex"], 2, /normal discriminant/i);
-        diagnostic(trace(["evaluation-error.kex"]), 2, /normal discriminant/i);
+        diagnostic(["solve", "evaluation-error.kex"], 2, /forces: nonfinite angular rate/i);
+        diagnostic(trace(["evaluation-error.kex"]), 2, /forces: nonfinite angular rate/i);
 
         const bodyRates = {
             kex: 1, version: 5, length: 18,

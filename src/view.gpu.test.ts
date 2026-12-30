@@ -8,7 +8,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { EditorScene, toggleRiderView } from "./world";
 import { editorWorld, projectRideDocument } from "./testing/saved-scene";
 import { RIDE_INTENTS, SEGMENTS } from "./trajectory/ride.fixture";
-import { straight, withHeldKey } from "./testing/legacy-ride";
+import { refuseAt, straight } from "./testing/legacy-ride";
 import { PathGeometry } from "./path/view";
 import { settleBlitz } from "./track/view";
 import { CAR_EDGE_WIDTH } from "./presentation";
@@ -122,7 +122,7 @@ test("Dawn draws integrated path chords and both orientation axes into the camer
 
 test("Dawn draws visible warm edges from each car, and dims them when the playhead enters a refusal", async () => {
     const { world } = app, scene = world.resource(EditorScene);
-    projectRideDocument(world, withHeldKey(straight, "normal", 75, -1));
+    projectRideDocument(world, refuseAt(75));
     const transport = createTransport();
     transport.bind(world);
     transport.scrub(75);
@@ -205,10 +205,11 @@ test("Dawn redraws equal-generation saved projections and clears the retained pa
     world.remove(scene.grid, Grid);
     const gizmos = world.storage(Gizmo);
     const handle = gizmos.handle.get(scene.path);
+    // The previous ride can leave visible track meshes even without its path gizmo.
+    projectRideDocument(world, refuseAt(0));
     world.remove(scene.path, Gizmo);
     const clear = await frame();
     world.add(scene.path, Gizmo, { handle, width: 2 });
-    const refuseAt = (tick: number) => withHeldKey(straight, "normal", tick, -1);
 
     projectRideDocument(world, straight);
     showCars(true);
@@ -224,7 +225,7 @@ test("Dawn redraws equal-generation saved projections and clears the retained pa
     showCars(true);
     expect(view.ride).not.toBe(fullRide);
     expect(view.generation).toBe(fullRide.generation());
-    expect(view.ride!.path().path.header.length).toBeCloseTo(1.5, 5);
+    expect(view.ride!.path().path.header.length).toBeCloseTo(1.49, 5);
     expect(asset.segments.count).toBeLessThan(fullCount);
     expect(different(full, prefix)).toBeGreaterThan(10);
 

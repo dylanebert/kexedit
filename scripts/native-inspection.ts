@@ -51,9 +51,7 @@ function verdict(f: Fields) {
     if (lane !== "energy" && lane !== "forces") throw new Error(`Invalid refusal lane: ${lane}`);
     const quantity = lane === "forces" ? f.take("Refusal quantity") : undefined;
     const threshold = quantity === undefined ? ["m/s", ""] :
-        quantity === "speed magnitude" ? ["m/s", ">= "] :
-        quantity === "normal discriminant" ? ["m²/s²", ">= "] :
-        quantity === "lateral denominator × speed" ? ["m²/s²", "> "] : undefined;
+        quantity === "speed magnitude" ? ["m/s", ">= "] : undefined;
     if (!threshold) throw new Error(`Invalid refusal quantity: ${quantity}`);
     const [unit, comparison] = threshold;
     const need = f.unit("Need", unit);

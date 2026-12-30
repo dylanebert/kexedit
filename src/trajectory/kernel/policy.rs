@@ -42,12 +42,14 @@ pub struct Intent {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Error {
     GeometryCruise,
+    NonfiniteForceRate,
 }
 
 impl Error {
     pub fn diagnostic(&self) -> &'static str {
         match self {
             Self::GeometryCruise => "geometry: only driven forward cruise is supported",
+            Self::NonfiniteForceRate => "forces: nonfinite angular rate",
         }
     }
 }
@@ -55,16 +57,12 @@ impl Error {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ForceQuantity {
     SpeedMagnitude,
-    NormalDiscriminant,
-    LateralDenominator,
 }
 
 impl ForceQuantity {
     pub fn label(&self) -> &'static str {
         match self {
             Self::SpeedMagnitude => "speed magnitude",
-            Self::NormalDiscriminant => "normal discriminant",
-            Self::LateralDenominator => "lateral denominator × speed",
         }
     }
 }
@@ -125,46 +123,29 @@ pub enum Stop {
 
 fn forces(
     state: &State,
-    Constants {
-        g, heart_to_com: h, ..
-    }: Constants,
+    g: f64,
     tick: usize,
     normal: f64,
     lateral: f64,
     roll: f64,
 ) -> Result<Vec3, Stop> {
     let v = state.speed;
-    let reject = |quantity, need, have| {
-        Stop::Refused(Refusal {
-            tick,
-            lane: Lane::Forces(quantity),
-            need,
-            have,
-        })
-    };
     if !(v.abs() >= FORCE_FLOOR) {
-        return Err(reject(ForceQuantity::SpeedMagnitude, FORCE_FLOOR, v.abs()));
+        return Err(Stop::Refused(Refusal {
+            tick,
+            lane: Lane::Forces(ForceQuantity::SpeedMagnitude),
+            need: FORCE_FLOOR,
+            have: v.abs(),
+        }));
     }
+    // Invert transverse_load at the tick-start heart. Roll is about that point.
     let lift = gravity_lift(state.rotation, g);
-    let wz = -roll;
-    // Keep the reference's operation order. Reassociation changes both the
-    // threshold rounding and the reachable overflow branches.
-    let c = g * normal - lift[1] + h * wz * wz;
-    let disc = v * v - 4.0 * h * c;
-    if !(disc >= 0.0) {
-        return Err(reject(ForceQuantity::NormalDiscriminant, 0.0, disc));
+    let pitch = (g * normal - lift[1]) / v;
+    let yaw = (lift[0] - g * lateral) / v;
+    if !pitch.is_finite() || !yaw.is_finite() {
+        return Err(Stop::Evaluation(Error::NonfiniteForceRate));
     }
-    let pitch = (2.0 * c) / (v + v.signum() * sqrt(disc));
-    let across = v - h * pitch;
-    let lateral_product = across * v;
-    if !(lateral_product > 0.0) {
-        return Err(reject(
-            ForceQuantity::LateralDenominator,
-            0.0,
-            lateral_product,
-        ));
-    }
-    Ok([pitch, (lift[0] - g * lateral) / across, roll])
+    Ok([pitch, yaw, roll])
 }
 
 fn sign(value: f64) -> f64 {
@@ -363,7 +344,7 @@ pub fn advance(
                     normal,
                     lateral,
                     roll,
-                } => forces(state, constants, tick, normal, lateral, roll)?,
+                } => forces(state, constants.g, tick, normal, lateral, roll)?,
                 Shape::Geometry(_) => unreachable!(),
             };
             let a = match energy {

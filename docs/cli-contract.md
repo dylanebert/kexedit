@@ -43,6 +43,11 @@ Omega gives pitch, yaw and roll rates about local +X, +Y and −Z. Acceleration
 is signed along local forward (−Z). For a force refusal, `Need` states the
 required comparison and `Have` reports the rejected value. An energy refusal
 reports the speed check without a direction-independent inequality.
+
+`normalG` and `lateralG` prescribe specific force at the reference heart along
+local +Y and +X at step entry. Roll is about the heart. `heartToCom` affects
+free motion through center-of-mass height, not the point of force application.
+
 `observe` reports the requested boundary and offset even without a reading.
 At zero offset, tick N reads the reference heart's state at the end of the
 incoming step N−1, not step N's prescription. Tick 0 uses the initial state

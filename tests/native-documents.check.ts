@@ -108,7 +108,7 @@ test("sample matrix probes before, at and after the seam and both out-of-range e
     // V3 has one constant span, so its only seams are the range edges.
     probe("v3-constant", canonical("body-rates"), 100, 0,
         [sample("pitchRadPerSecond", 0, "yawRadPerSecond", 0, 1, driven(7.125, 2))]);
-    const force = sample("normalG", 0.21904, "lateralG", -1.08928, 0.6, driven(10, 1));
+    const force = sample("normalG", 0.16, "lateralG", -1.12, 0.6, driven(10, 1));
     const geometry = sample("pitchRadPerMeter", -0.048, "yawRadPerMeter", 0.064, 0.06, driven(10, 1), "rollRadPerMeter");
     probe("v4-handoff", canonical("geometric-handoff"), 75, 19, [force, geometry, geometry]);
     writeFileSync(file, JSON.stringify(v5));
@@ -154,42 +154,38 @@ End acceleration [m/s²]: 0
     const bad = JSON.parse(text(canonical("straight")));
     bad.spans[0].normal.push({ tick: 25, value: -1e308, ease: "hold" });
     writeFileSync(file, JSON.stringify(bad));
-    check("nonfinite-refusal", "solve", run("solve", file), { code: 2, stdout: "",
-        stderr: "evaluation error: normal discriminant: nonfinite refusal values (need 0, have -Infinity)\n" });
+    check("normal-overflow", "solve", run("solve", file), { code: 2, stdout: "",
+        stderr: "evaluation error: forces: nonfinite angular rate\n" });
 }), 2_000);
 
 test("saved force rides serialize finite refusal but reject a nonfinite lateral payload", () => temporary(file => {
     const doc = JSON.parse(text(canonical("straight")));
     doc.constants = { g: 8, heartToCom: 1, mass: 1, friction: 0, drag: 0 };
-    doc.initial.speed = 8;
-    doc.spans[0].target[0].value = 8;
-    // D = 64 - 32(n-1). At n=4, refusal is finite and no row is accepted.
-    doc.spans[0].normal[0].value = 4;
+    doc.initial.speed = 4;
     writeFileSync(file, JSON.stringify(doc));
     check("finite-refusal", "solve", run("solve", file), reply(`Verdict: unsatisfiable
 Ticks: 0 of 100
 Refusal tick: 0
 Refusal lane: forces
-Refusal quantity: normal discriminant
-Need [m²/s²]: >= 0
-Have [m²/s²]: -32
+Refusal quantity: speed magnitude
+Need [m/s]: >= 5
+Have [m/s]: 4
 Signed distance [m]: 0
 Height [m]: min 0 @0 max 0 @0
-Speed [m/s]: min 8 @0 max 8 @0
+Speed [m/s]: min 4 @0 max 4 @0
 Normal [g]: min 1 @0 max 1 @0
 Lateral [g]: min 0 @0 max 0 @0
 Position [m]: 0 0 0
 Rotation [xyzw]: 0 0 0 1
 Omega [rad/s]: 0 0 0
-End speed [m/s]: 8
+End speed [m/s]: 4
 End acceleration [m/s²]: 0
 `));
-    // Infinite discriminant and numerator yield NaN pitch, not a normal verdict.
-    doc.constants.heartToCom = 1e308;
-    doc.spans[0].normal[0].value = -2e307;
+    doc.initial.speed = 8;
+    doc.spans[0].lateral[0].value = -1e308;
     writeFileSync(file, JSON.stringify(doc));
     check("lateral-overflow", "solve", run("solve", file), { code: 2, stdout: "",
-        stderr: "evaluation error: lateral denominator × speed: nonfinite refusal values (need 0, have NaN)\n" });
+        stderr: "evaluation error: forces: nonfinite angular rate\n" });
 }), 2_000);
 
 test("observe distinguishes a query refusal, an evaluation failure and uncovered data", () => temporary(file => {
@@ -210,5 +206,5 @@ Offset [m]: 100
     straight.spans[0].normal[0].value = -1e308;
     writeFileSync(file, JSON.stringify(straight));
     check(id, "evaluation failure", run("observe", file, "0"), { code: 2, stdout: "",
-        stderr: "evaluation error: normal discriminant: nonfinite refusal values (need 0, have -Infinity)\n" });
+        stderr: "evaluation error: forces: nonfinite angular rate\n" });
 }), 2_000);

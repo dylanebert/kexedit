@@ -3,7 +3,6 @@
 use kexedit_authoring::{SavedRide, open_saved_ride};
 use kexedit_trajectory_kernel::{
     execution::EndReason,
-    policy::{ForceQuantity, Lane},
     prescriptions::{Lanes, Speed},
     publication::Verdict,
 };
@@ -34,19 +33,18 @@ pub fn geometry_return() {
     for (stream, rows) in [("policy", &t.rows[..]), ("execution", execution.ticks())] {
         let [x, _, z, _] = rows[50].rotation.map(f64::from);
         let [pitch, yaw, roll] = rows[51].omega.map(f64::from);
-        // Recover the authored COM loads from the new lift and the first
-        // return step's packed rates, without solving the policy quadratic.
+        // The seam pose supplies gravity; the next row carries the return rates.
         for (field, actual, expected) in [
             ("seam lift", 1.0 - 2.0 * (x * x + z * z), lift),
             (
                 "return normal load",
-                lift + (10.0 * pitch + pitch * pitch + roll * roll) / 10.0,
-                0.64 - 0.42096,
+                lift + pitch,
+                0.16,
             ),
             (
                 "return lateral load",
-                -0.48 - yaw * (10.0 + pitch) / 10.0,
-                -0.48 - 0.60928,
+                -0.48 - yaw,
+                -1.12,
             ),
             ("return roll", roll, 0.6),
         ] {
@@ -60,68 +58,24 @@ pub fn geometry_return() {
     ride["spans"][1]["parameters"]["pitchRadPerMeter"] = json!(0);
     for speed in [10.0_f64, 15.0] {
         let w = speed / 10.0;
-        let force = json!({ "normalG": 0.64 - 0.42096*w*w,
-            "lateralG": -0.48 - 0.60928*w*w, "rollRadPerSecond": 0.6*w });
+        let force = json!({ "normalG": 0.64 - 0.48*w*w,
+            "lateralG": -0.48 - 0.64*w*w, "rollRadPerSecond": 0.6*w });
         ride["initial"]["speed"] = json!(speed);
         ride["energy"]["target"] = json!(speed);
         ride["spans"][0]["parameters"] = force.clone();
         ride["spans"][2]["parameters"] = force;
         let complete = solve(&ride);
         ride["spans"][2]["parameters"]["normalG"] = json!(-10);
-        let refused = solve(&ride);
-        let a = &complete.prefix.trajectory;
-        let b = &refused.prefix.trajectory;
-        assert!(matches!(a.verdict, Verdict::Complete));
-        assert_eq!(
-            (b.rate, refused.prefix.length, b.end_tick()),
-            (100.0, 75, 50),
-            "v4 {speed} m/s impossible return bounds"
-        );
-        let Verdict::Unsatisfiable(refusal) = &b.verdict else {
-            panic!("v4 {speed} m/s return must be unsatisfiable");
-        };
-        assert_eq!((refusal.tick, refusal.need), (50, 0.0));
-        assert!(matches!(
-            refusal.lane,
-            Lane::Forces(ForceQuantity::NormalDiscriminant)
-        ));
-        // The zero-geometry span holds the entry lift (0.64). With -10 g
-        // demanded and the authored roll still in effect, this root is impossible.
-        let discriminant = speed * speed - 4.0 * (100.0 + 6.4 + (0.6 * w).powi(2));
-        assert!(
-            (refusal.have - discriminant).abs() < 1e-10,
-            "v4 {speed} m/s return discriminant: expected {discriminant}, got {}",
-            refusal.have
-        );
-        let full = complete.execution.as_ref().unwrap().execution();
-        let prefix = refused.execution.as_ref().unwrap().execution();
-        assert_eq!(
-            (prefix.end_reason(), prefix.end_tick()),
-            (EndReason::Unsatisfiable, 50)
-        );
-        for (stream, good, stopped) in [
-            ("policy", &a.rows[..], &b.rows[..]),
-            ("execution", full.ticks(), prefix.ticks()),
-        ] {
-            assert_eq!(
-                (good.len(), stopped.len()),
-                (76, 51),
-                "v4 {speed} m/s {stream} row counts"
-            );
-            for (tick, (good, actual)) in good.iter().zip(stopped).enumerate() {
-                for (lane, (expected, actual)) in motion::row_lanes(good)
-                    .into_iter()
-                    .zip(motion::row_lanes(actual))
-                    .enumerate()
-                {
-                    assert_eq!(
-                        actual.to_bits(),
-                        expected.to_bits(),
-                        "v4 {speed} m/s {stream} prefix row {tick} lane {lane}"
-                    );
-                }
-            }
+        let changed = solve(&ride);
+        // The helix and straight leave the vertical projection of up at 0.64.
+        // A normal edit must not change yaw or invalidate the return for an offset COM.
+        for result in [&complete, &changed] {
+            let t = &result.prefix.trajectory;
+            assert!(matches!(t.verdict, Verdict::Complete));
+            assert!((f64::from(t.rows[51].omega[1]) - 0.64 * w).abs() < 1e-6);
         }
+        let pitch = f64::from(changed.prefix.trajectory.rows[51].omega[0]);
+        assert!((0.64 + w * pitch + 10.0).abs() < 1e-6);
     }
 }
 

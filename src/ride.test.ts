@@ -25,13 +25,6 @@ const { g, heartToCom: h, friction, drag, mass } = RIDE_CONSTANTS;
 // ticks either side of a segment boundary where the stored input and the tick-start lift straddle two intents
 const ENTRY = 10;
 
-/** The felt specific force at the COM in g: the heart's read plus ω × (ω × r) for r = h along local +Y. */
-function comForces(tick: TickState) {
-    const felt = feltForces(tick, RIDE_CONSTANTS);
-    const [wx, wy, wz] = tick.omega;
-    return { normal: felt.normal - (h * (wx * wx + wz * wz)) / g, lateral: felt.lateral + (h * wx * wy) / g };
-}
-
 const authored = (name: string) => {
     const segment = SEGMENTS.find((s) => s.name === name);
     if (!segment || segment.intent.shape.kind !== "forces") throw new Error(`ride segment ${name}: expected forces shape`);
@@ -121,13 +114,13 @@ test(
 );
 
 test(
-    "the loop's felt normal at the COM departs from its authored g by more than 2% away from the entries",
+    "the heart experiences the authored normal load through a full loop",
     () => {
         const want = authored("loop").normal;
         let turned = 0;
         for (const t of interior("loop")) {
             const tick = tickAt(ride, t);
-            const { normal } = comForces(tick);
+            const { normal } = feltForces(tick, RIDE_CONSTANTS);
             if (!(Math.abs(normal - want) <= 0.02 * want)) throw new Error(`loop tick ${t}: normal ${normal} g, authored ${want}`);
         }
         const [start, end] = SPANS.loop;
@@ -138,13 +131,13 @@ test(
 );
 
 test(
-    "the banked turn's felt lateral at the COM leaves zero by more than 0.02 g",
+    "the heart stays within 0.02 g of zero lateral load through the banked turn",
     () => {
         if (authored("turn").lateral !== 0) throw new Error("turn: authored lateral is not zero");
         let bank = 0;
         for (const t of interior("turn")) {
             const tick = tickAt(ride, t);
-            const { lateral } = comForces(tick);
+            const { lateral } = feltForces(tick, RIDE_CONSTANTS);
             if (!(Math.abs(lateral) <= 0.02)) throw new Error(`turn tick ${t}: lateral ${lateral} g`);
             bank = Math.max(bank, Math.abs(rotate(tick.rotation, [1, 0, 0])[1]));
         }

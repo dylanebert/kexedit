@@ -646,4 +646,4 @@ Build with `bash scripts/build-native-cli.sh`, then run `bun test ./tests/native
 ### Reference discrepancies
 
 - Direct `editInputs` at the pin appends to an exact fit without advancing `endTick`. The pinned reader rejects `count: 8, endTick: 6`. `execution-targets` instead requires `count: 8, endTick: 7` and a readable trajectory on each release target.
-- The lateral denominator cannot vanish in finite exact arithmetic after a nonzero speed passes the force floor and the discriminant is nonnegative: `v * across = |v| * (|v| + sqrt(D)) / 2`. The isolated reachable case uses finite inputs that overflow intermediates, producing a NaN `have` at the motion boundary. That is not a finite refusal payload and must not be serialized as a normal CLI verdict.
+- The historical pin resolved loads at the offset COM. The heart-referenced v5 and v6 motion cases use gravity projected onto the rider axes and heart speed to derive rates, retaining COM height in energy. Check against the independent roll and banked arc in `tests/driven-policy/forces.ts`. Force refusals use the speed floor; nonfinite angular rates are evaluation errors.

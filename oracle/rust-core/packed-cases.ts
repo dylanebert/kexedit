@@ -15,7 +15,7 @@ export const cases = [
         intents: [driven(9, 0.25), driven(8, -0.5), driven(8, 0.125)] },
     { id: "stalled-prefix", initial: { ...initial, speed: 1 }, rate: 2,
         constants: { ...constants, heartToRail: -1.25 }, intents: [driven(0), free, driven(8)] },
-    { id: "unsatisfiable-prefix", initial, rate: 4, constants, intents: [driven(7), forces, driven(8), free] },
+    { id: "unsatisfiable-prefix", initial: { ...initial, speed: 5 }, rate: 4, constants, intents: [driven(4), forces, driven(8), free] },
     { id: "initial-stall", initial: stopped, rate: 100, constants, intents: [free, driven(8)] },
     { id: "initial-force-refusal", initial: stopped, rate: 100, constants, intents: [forces, driven(8)] },
     { id: "stationary-complete", initial: stopped, rate: 100, constants, intents: [driven(0)] },

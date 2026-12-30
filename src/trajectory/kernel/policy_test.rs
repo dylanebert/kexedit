@@ -109,8 +109,6 @@ fn refusal_words(refusal: &Refusal) -> [f64; 4] {
     let tag = match refusal.lane {
         Lane::Energy => 1.0,
         Lane::Forces(ForceQuantity::SpeedMagnitude) => 2.0,
-        Lane::Forces(ForceQuantity::NormalDiscriminant) => 3.0,
-        Lane::Forces(ForceQuantity::LateralDenominator) => 4.0,
     };
     [tag, refusal.tick as f64, refusal.need, refusal.have]
 }

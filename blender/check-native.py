@@ -124,7 +124,7 @@ def wide(reader):
     analytic(reader)
     paths = sorted(CANONICAL.glob('*.kex'))
     assert {json.loads(path.read_bytes())['version'] for path in paths} == set(range(1, 7))
-    # Original TypeScript exports, in world axes; identical exports share one payload.
+    # World axes. The driven retime reference uses the old solver with coincident heart and COM.
     with gzip.open(Path(__file__).with_name('native-expectations.json.gz'), 'rt') as file:
         fixture = json.load(file)
     stalled_path = SAVED / 'stalled.kex'

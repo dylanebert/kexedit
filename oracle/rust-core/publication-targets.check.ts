@@ -72,10 +72,10 @@ for (const target of targets) {
         assert.equal(stride, TICK_BYTES, `${id}: row stride`);
         assert.deepEqual(layout, schemaLayout, `${id}: row offsets and widths (${lanes.join(", ")})`);
         const payload = { tick, need: word(need), have: word(have) };
-        const quantity = ["speed magnitude", "normal discriminant", "lateral denominator × speed"][refusalTag - 2];
+        assert([0, 1, 2].includes(refusalTag), `${id}: invalid refusal tag ${refusalTag}`);
         assert.deepEqual(refusalTag === 0 ? undefined : refusalTag === 1
             ? { reason: "stalled", lane: "energy", ...payload }
-            : { reason: "unsatisfiable", lane: "forces", quantity, ...payload }, ref.refusal, `${id}: refusal`);
+            : { reason: "unsatisfiable", lane: "forces", quantity: "speed magnitude", ...payload }, ref.refusal, `${id}: refusal`);
         const prefix = rows.subarray(0, count * TICK_FLOATS);
         assert(rows.subarray(prefix.length).every(x => x === 0xffffffff), `${id}: wrote beyond the emitted prefix`);
         verifyAnalytic(id, fixture.id, prefix);

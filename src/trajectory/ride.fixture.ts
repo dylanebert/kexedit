@@ -4,7 +4,7 @@
 //
 // Station and lift are driven at 2 m/s, rates-shaped up a 30° climb and over its crest. The drop starts
 // under rates free roll, because the force closure is unsatisfiable below FORCE_FLOOR, then a forces-shaped
-// dive and a 3.5 g pullout to level. The loop holds 3.5 g at the COM with roll 0, the turn rolls into a
+// dive and a 3.5 g pullout to level. The loop holds 3.5 g at the heart with roll 0, the turn rolls into a
 // bank and holds 1.5 g at zero lateral through 180° of yaw, the hill is rates pitch under free roll, and a
 // rates-shaped driven brake stops the train at 1 g. Segment lengths are tuned so each shape ends where the
 // next begins; the policies are untouched.
@@ -45,11 +45,11 @@ export const SEGMENTS: readonly Segment[] = [
     { name: "dive", seconds: 1, intent: { shape: forces(0.3), energy: FREE } },
     { name: "drop", seconds: 1, intent: { shape: forces(0.48), energy: FREE } },
     // tuned: the pullout ends as pitch crosses level, the loop as its pitch rate turns 2π
-    { name: "pullout", seconds: 1.07, intent: { shape: forces(3.5), energy: FREE } },
-    { name: "loop", seconds: 3.75, intent: { shape: forces(3.5), energy: FREE } },
+    { name: "pullout", seconds: 1.01, intent: { shape: forces(3.5), energy: FREE } },
+    { name: "loop", seconds: 3.45, intent: { shape: forces(3.5), energy: FREE } },
     // tuned: roll-in reaches the 1.5 g level bank acos(1 / 1.5), the turn completes 180° of yaw with the rolls
     { name: "roll-in", seconds: 1.05, intent: { shape: forces(1.2, BANK_RATE), energy: FREE } },
-    { name: "turn", seconds: 5, intent: { shape: forces(1.5), energy: FREE } },
+    { name: "turn", seconds: 4.53, intent: { shape: forces(1.5), energy: FREE } },
     { name: "roll-out", seconds: 1.05, intent: { shape: forces(1.2, -BANK_RATE), energy: FREE } },
     { name: "hill-up", seconds: 0.8, intent: { shape: rates(0.3), energy: FREE } },
     { name: "hill-over", seconds: 1.6, intent: { shape: rates(-0.3), energy: FREE } },

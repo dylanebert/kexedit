@@ -5,7 +5,7 @@ import { CameraBackground } from "@dylanebert/shallot/standard/rendering";
 import { expect, test } from "bun:test";
 import { DEFAULT_TRAIN_DISPLAY, openingTrainCorners, PresentationPlugin, TrainCar, TrainDisplaySystem } from "./presentation";
 import { createTransport, TransportObservationPlugin } from "./transport";
-import { straight, type StraightRide, withHeldKey } from "./testing/legacy-ride";
+import { refuseAt, straight, type StraightRide } from "./testing/legacy-ride";
 import { readRide } from "./ride";
 import { createRideEntity, editorWorld, projectRideDocument } from "./testing/saved-scene";
 import { EditorScene, liveRideStartup, toggleRiderView } from "./world";
@@ -237,7 +237,7 @@ test("a snapshot arriving during warmup is projected before simulation and the f
         world.addSystem({ name: group, group, update: () => observed.push(readRide(world, scene.ride).header.endTick) });
     }
     try {
-        latest = withHeldKey(initial, "normal", 25, -1);
+        latest = refuseAt(25);
         expect(readRide(world, scene.ride).header.endReason).toBe("complete");
         world.step(0);
         expect(observed).toEqual([25, 25]);

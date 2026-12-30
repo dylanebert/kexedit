@@ -106,12 +106,12 @@ pub(crate) fn refused() {
     let ride = SavedRide::Sampled(doc);
     let solved = ride.solve().unwrap();
     let t = &solved.prefix.trajectory;
-    // From station zero at 6 m/s, the drive is limited to 1.25 m/s² for
+    // From station zero at 4.9 m/s, the drive is limited to 1.25 m/s² for
     // three ticks and 2 m/s² for one. Integrate each constant-acceleration
     // interval in closed form, then apply the trajectory's f32 packing.
-    let v3 = 6.0 + 1.25 * 0.03;
+    let v3 = 4.9 + 1.25 * 0.03;
     let distance =
-        6.0 * 0.03 + 0.5 * 1.25 * 0.03_f64.powi(2) + v3 * 0.01 + 0.5 * 2.0 * 0.01_f64.powi(2);
+        4.9 * 0.03 + 0.5 * 1.25 * 0.03_f64.powi(2) + v3 * 0.01 + 0.5 * 2.0 * 0.01_f64.powi(2);
     let knot = f64::from(distance as f32);
     let knot_speed = f64::from((v3 + 2.0 * 0.01) as f32);
     let observe = |offset| {
@@ -123,10 +123,10 @@ pub(crate) fn refused() {
         .expect("v6 refused: tick 0 displaced to last good knot (tick 4) must be covered");
     // The ending interval owns the knot. Rebase its packed roll to tick 0's
     // speed, not the refused command's roll.
-    assert_eq!(at_knot.speed_mps, 6.0, "v6 refused displaced speed");
+    assert_eq!(at_knot.speed_mps, f64::from(4.9_f32), "v6 refused displaced speed");
     assert_eq!(
         at_knot.roll_rad_per_second,
-        f64::from(0.4_f32) * (6.0 / knot_speed),
+        f64::from(0.4_f32) * (f64::from(4.9_f32) / knot_speed),
         "v6 refused displaced roll at the last good knot"
     );
     assert!(

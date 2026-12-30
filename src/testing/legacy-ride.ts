@@ -2,13 +2,18 @@ import type { BodyRateDocument } from "../authoring/saved-input";
 
 type Key = { tick: number; value: number; ease: string };
 export type StraightRide = Pick<BodyRateDocument, "initial" | "constants"> & {
-    spans: ({ end: number } & Record<"normal" | "lateral" | "roll" | "accel", Key[]>)[];
+    spans: ({ end: number } & Record<"normal" | "lateral" | "roll" | "accel" | "target", Key[]>)[];
 };
 export const straight: StraightRide = await Bun.file(new URL("../../oracle/rust-core/canonical/straight.kex", import.meta.url)).json();
 
-/** Build a legacy test fixture with a held force key on its first span. */
-export function withHeldKey(source: StraightRide, property: "normal" | "lateral", tick: number, value: number): StraightRide {
-    const [first, ...rest] = source.spans;
-    const keys = [...first[property].filter(key => key.tick !== tick), { tick, value, ease: "hold" }];
-    return { ...source, spans: [{ ...first, [property]: keys.sort((a, b) => a.tick - b.tick) }, ...rest] };
+/** Brake from 6 to 4 m/s in the last accepted step, below the force floor. */
+export function refuseAt(tick: number): StraightRide {
+    const ride = structuredClone(straight);
+    if (!tick) ride.initial.speed = 4;
+    else {
+        const span = ride.spans[0];
+        span.accel[0].value = 200;
+        span.target.push({ tick: tick - 1, value: 4, ease: "hold" });
+    }
+    return ride;
 }

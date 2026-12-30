@@ -65,8 +65,7 @@ function compareRows(id: string, actual: string[], expected: string[]) {
     }
 }
 
-// Fixed absolute parity budgets: the cases cover at most 26 steps, speeds up to
-// 16 m/s, and no ill-conditioned lateral or discriminant branch in the prefix.
+// Fixed absolute parity budgets: at most 26 steps and speeds up to 16 m/s.
 // Allow accumulated binary64 rounding and different implementations of trig.
 // The initial state and structured verdict/diagnostics do not use these bounds.
 function compareMotion(id: string, actual: PolicyTrace, pin: PolicyTrace) {

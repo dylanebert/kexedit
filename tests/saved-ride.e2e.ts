@@ -9,6 +9,14 @@ import { cli } from "./native-cli";
 const fixture = "src/authoring/geometric-handoff.kex";
 const drop = "src/authoring/first-drop.kex";
 
+// Geometry can cruise below the force floor. Only the return to forces refuses.
+function slowHandoff() {
+    const ride = JSON.parse(readFileSync(fixture, "utf8"));
+    ride.initial.speed = ride.energy.target = 4.9;
+    ride.spans.splice(0, 2, { ...ride.spans[1], start: 0 });
+    return ride;
+}
+
 async function capture(page: Page, name: string) {
     if (process.env.KEXEDIT_CAPTURE_DIR) {
         await page.screenshot({ path: join(process.env.KEXEDIT_CAPTURE_DIR, `${name}.png`), animations: "disabled" });
@@ -219,12 +227,11 @@ test("observed motion keeps timeline interaction and replaces traces with the so
     await page.getByRole("button", { name: "Play", exact: true }).click();
     await expect(ruler).not.toHaveAttribute("aria-valuenow", scrubbing!);
 
-    document.spans[2].parameters.normalG = -10;
-    expect(await open(document)).toMatchObject({ endReason: "unsatisfiable", endTick: 50 });
+    expect(await open(slowHandoff())).toMatchObject({ endReason: "unsatisfiable", endTick: 50 });
     await expect(toggle).toHaveAttribute("aria-pressed", "true");
     await expect(page.locator('[data-region="dead-tail"]')).toBeVisible();
     for (const path of await paths.all()) await expect(path).toHaveAttribute("d", /^M0,.*L50,[^ML]+$/);
-    document.spans[0].parameters.normalG = -10;
+    document.initial.speed = 4;
     expect(await open(document)).toMatchObject({ endReason: "unsatisfiable", endTick: 0 });
     await expect(paths).toHaveCount(0);
     await expect(spans).toHaveCount(0);
@@ -328,8 +335,7 @@ test("open saved v4 on the ordinary page and reopen a replacement at the same fi
         await expect(ruler).toHaveAttribute("aria-valuenow", "75");
 
         const replacement = JSON.parse(readFileSync(saved, "utf8"));
-        replacement.spans[2].parameters.normalG = -10;
-        writeFileSync(saved, JSON.stringify(replacement));
+        writeFileSync(saved, JSON.stringify(slowHandoff()));
         const reopened = await page.evaluate(({ text, name }) => window.kexedit!.openRide(new File([text], name)),
             { text: readFileSync(saved, "utf8"), name: "handoff.kex" });
         expect(reopened).toEqual({ version: 4, length: 75, endReason: "unsatisfiable", endTick: 50 });

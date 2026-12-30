@@ -222,8 +222,6 @@ fn verdict(result: &Value) -> Option<String> {
                 writeln!(out, "Refusal quantity: {quantity}").unwrap();
                 match quantity {
                     "speed magnitude" => ("m/s", ">= "),
-                    "normal discriminant" => ("m²/s²", ">= "),
-                    "lateral denominator × speed" => ("m²/s²", "> "),
                     _ => return None,
                 }
             }
@@ -344,23 +342,6 @@ fn observation_text(result: &Value) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn force_thresholds_distinguish_inclusive_and_strict_zero() {
-        for (quantity, comparator) in [
-            ("normal discriminant", ">="),
-            ("lateral denominator × speed", ">"),
-        ] {
-            let result = json!({"endReason": "unsatisfiable", "endTick": 2, "length": 4,
-                "refusal": {"lane": "forces", "quantity": quantity, "tick": 2, "need": 0.0, "have": -0.0}});
-            assert_eq!(
-                verdict(&result).unwrap(),
-                format!(
-                    "Verdict: unsatisfiable\nTicks: 2 of 4\nRefusal tick: 2\nRefusal lane: forces\nRefusal quantity: {quantity}\nNeed [m²/s²]: {comparator} 0\nHave [m²/s²]: -0\n"
-                )
-            );
-        }
-    }
 
     #[test]
     fn finite_wire_numbers_round_trip_in_text() {

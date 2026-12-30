@@ -161,9 +161,8 @@ function decodeTrace(id: string, length: number, output: Float64Array, diagnosti
     if (stop === 0) return { ...base, verdict: "complete" };
     if (stop === 5) return { ...base, verdict: "evaluation-error" };
     if (stop === 1) return { ...base, verdict: "stalled", refusal: { lane: "energy", reason: "stalled", tick, need, have } };
-    const quantity = (["speed magnitude", "normal discriminant", "lateral denominator × speed"] as const)[stop - 2];
-    if (!quantity) throw new Error(`${id} unknown stop tag ${stop}`);
-    const refusal: Refusal = { lane: "forces", quantity, reason: "unsatisfiable", tick, need, have };
+    if (stop !== 2) throw new Error(`${id} unknown stop tag ${stop}`);
+    const refusal: Refusal = { lane: "forces", quantity: "speed magnitude", reason: "unsatisfiable", tick, need, have };
     return { ...base, refusal, verdict: "unsatisfiable" };
 }
 
