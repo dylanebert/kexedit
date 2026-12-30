@@ -143,9 +143,8 @@ mod binding {
 
     fn publish(input: &[u8]) -> Result<Published, Vec<u16>> {
         let diagnostic = |message: &str| message.encode_utf16().collect::<Vec<_>>();
-        let text =
-            std::str::from_utf8(input).map_err(|_| diagnostic("ride text: expected UTF-8"))?;
-        let saved = open_saved_ride(text)?;
+        let (text, warning) = kexedit_authoring::ride_text(input).map_err(diagnostic)?;
+        let saved = open_saved_ride(&text)?;
         let version = saved.version() as u8;
         let (solved, lanes) = saved
             .solve_with_lanes(|lanes| encode_lanes(lanes, version))
@@ -187,7 +186,8 @@ mod binding {
         if let Some(rail) = c.heart_to_rail {
             constants["heartToRail"] = json!(rail);
         }
-        let header = json!({"version": version, "length": solved.prefix.length,
+        let header = json!({"converted": matches!(text, std::borrow::Cow::Owned(_)),
+            "warning": warning, "version": version, "length": solved.prefix.length,
             "trajectory": {"version": VERSION, "count": t.rows.len(), "rate": t.rate,
                 "endTick": t.end_tick(), "endReason": reason, "constants": constants},
             "path": path, "refusal": refusal,

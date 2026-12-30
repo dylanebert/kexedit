@@ -11,8 +11,8 @@ struct Response {
 }
 
 fn publish(input: &[u8]) -> Result<Response, String> {
-    let text = std::str::from_utf8(input).map_err(|_| "ride text: expected UTF-8")?;
-    let saved = open_saved_ride(text).map_err(|error| String::from_utf16_lossy(&error))?;
+    let (text, warning) = crate::ride_text(input)?;
+    let saved = open_saved_ride(&text).map_err(|error| String::from_utf16_lossy(&error))?;
     let solved = saved.solve()?;
     let trajectory = &solved.prefix.trajectory;
     let (reason, refusal) = match &trajectory.verdict {
@@ -86,7 +86,7 @@ fn publish(input: &[u8]) -> Result<Response, String> {
         _ => None,
     };
     Ok(Response {
-        metadata: json!({"endReason": reason, "endTick": trajectory.end_tick(),
+        metadata: json!({"warning": warning, "endReason": reason, "endTick": trajectory.end_tick(),
             "refusal": refusal, "path": path, "transitions": transitions})
         .to_string()
         .into_bytes(),

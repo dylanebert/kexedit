@@ -101,13 +101,14 @@ impl Writer {
     fn load(&self) -> Result<(SavedRide, String), String> {
         let error = |err| format!("{}: {err}", self.file.display());
         #[cfg(not(unix))]
-        let text = fs::read_to_string(&self.file).map_err(error)?;
+        let bytes = fs::read(&self.file).map_err(error)?;
         #[cfg(unix)]
-        let text = {
-            let mut text = String::new();
-            (&self.ride).read_to_string(&mut text).map_err(error)?;
-            text
+        let bytes = {
+            let mut bytes = Vec::new();
+            (&self.ride).read_to_end(&mut bytes).map_err(error)?;
+            bytes
         };
+        let text = super::decode(&bytes)?.into_owned();
         let ride = kexedit_authoring::open_saved_ride(&text)
             .map_err(|err| String::from_utf16_lossy(&err))?;
         Ok((ride, text))

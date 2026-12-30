@@ -5,11 +5,18 @@ use kexedit_trajectory_kernel::publication::Verdict;
 use std::io::{self, BufWriter, Read, Write};
 
 fn run(preview: bool) -> Result<(), Box<dyn std::error::Error>> {
-    let mut text = String::new();
-    io::stdin().read_to_string(&mut text)?;
-    let result = open_saved_ride(&text)
-        .map_err(|message| String::from_utf16_lossy(&message))?
-        .solve()?;
+    let mut bytes = Vec::new();
+    io::stdin().read_to_end(&mut bytes)?;
+    let (text, warning) = kexedit_authoring::ride_text(&bytes)?;
+    let ride = open_saved_ride(&text).map_err(|message| String::from_utf16_lossy(&message))?;
+    if let Some(message) = warning {
+        eprintln!("{message}");
+    }
+    if std::env::args().nth(1).as_deref() == Some("--import") {
+        io::stdout().write_all(text.as_bytes())?;
+        return Ok(());
+    }
+    let result = ride.solve()?;
     let trajectory = &result.prefix.trajectory;
     let (end, refusal) = match &trajectory.verdict {
         Verdict::Complete => ("complete", None),

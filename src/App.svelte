@@ -5,7 +5,7 @@
         interface Window {
             kexedit?: {
                 openRide(source: string | File): Promise<
-                    Pick<TransportSnapshot, "length" | "endReason" | "endTick"> & { version: number }
+                    Pick<TransportSnapshot, "length" | "endReason" | "endTick"> & { version: number; warning?: string }
                 >;
             };
         }
@@ -71,20 +71,28 @@
     async function openRide(source: string | File, rewind = true, offset = 0, onProjectAttempt?: () => void) {
         if (!shellReady || !project) throw new Error("KexEdit view is not ready");
         return selection.open(async check => {
-            const text = typeof source === "string" ? source : await source.text();
+            const text = typeof source === "string" ? source : new Uint8Array(await source.arrayBuffer());
             check();
             reader ??= loadSavedRideReader().catch(error => { reader = undefined; throw error; });
             return { text, read: await reader };
         }, ({ read, text }) => {
             if (!project) throw new Error("Ride open was superseded");
             onProjectAttempt?.();
-            const version = project(read, text, hosted);
+            let version: number;
+            let warning: string | undefined;
+            if (typeof text === "string") version = project(read, text, hosted);
+            else {
+                const file = read(text);
+                warning = file.warning;
+                // Converted files carry no viewer overrides.
+                version = project(() => file, file.converted ? "{}" : new TextDecoder().decode(text));
+            }
             transport.setObservationOffset(offset);
             // Opening starts paused at zero; a followed host edit keeps the person's playback.
             if (rewind) transport.setPlaying(false);
             transport.scrub(rewind ? 0 : transport.snapshot()!.playhead);
             const { length, endReason, endTick } = transport.snapshot()!;
-            const verdict = { version, length, endReason, endTick };
+            const verdict = { version, length, endReason, endTick, ...(warning && { warning }) };
             savedVerdict = verdict;
             return verdict;
         });
@@ -234,6 +242,9 @@
     </Panel>
 </main>
 
+{#if savedVerdict?.warning}
+    <output style="position: fixed; top: 1rem; left: 1rem">{savedVerdict.warning}</output>
+{/if}
 {#if savedError}
     <div class="startup-capability" role="alert">
         <div class="startup-capability-card">

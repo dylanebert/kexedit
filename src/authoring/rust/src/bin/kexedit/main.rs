@@ -226,9 +226,17 @@ fn input_error(message: impl Into<String>) -> Failure {
     (1, message.into())
 }
 
+fn decode(bytes: &[u8]) -> Result<std::borrow::Cow<'_, str>, String> {
+    let (text, warning) = kexedit_authoring::ride_text(bytes)?;
+    if let Some(message) = warning {
+        eprintln!("{message}");
+    }
+    Ok(text)
+}
+
 fn load(path: &Path) -> Result<kexedit_authoring::SavedRide, String> {
-    let text = fs::read_to_string(path).map_err(|err| format!("{}: {err}", path.display()))?;
-    open_saved_ride(&text).map_err(|err| String::from_utf16_lossy(&err))
+    let bytes = fs::read(path).map_err(|err| format!("{}: {err}", path.display()))?;
+    open_saved_ride(&decode(&bytes)?).map_err(|err| String::from_utf16_lossy(&err))
 }
 
 fn run(args: &[&str]) -> Result<String, Failure> {

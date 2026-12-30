@@ -4,6 +4,8 @@ import { type Trajectory, type TrajectoryHeader, readTrajectory } from "../traje
 import type { PrescriptionLanes } from "./prescriptions";
 
 export interface SolvedRide {
+    converted?: boolean;
+    warning?: string;
     version: number;
     /** Authored length, including any unsolved tail. */
     length: number;
@@ -27,6 +29,8 @@ export interface SolvedRide {
 type WireRefusal = Omit<Extract<Refusal, { lane: "forces" }>, "need" | "have">
     | Omit<Extract<Refusal, { lane: "energy" }>, "need" | "have">;
 interface Header {
+    converted: boolean;
+    warning: string | null;
     version: number;
     length: number;
     trajectory: TrajectoryHeader;
@@ -68,7 +72,7 @@ function readObservations(samples: Float64Array): ReadObservation {
  * Each reader has its own unshared memory. Returned headers and streams belong
  * to the caller, never to the instance, even after a later solve or failure.
  */
-export function createSavedRideReader(module: WebAssembly.Module): (text: string) => SolvedRide {
+export function createSavedRideReader(module: WebAssembly.Module): (text: string | Uint8Array) => SolvedRide {
     const wasm = new WebAssembly.Instance(module).exports as ViewExports;
     function spanBytes(span: bigint, alignment = 1): Uint8Array<ArrayBuffer> {
         const start = Number(span & 0xffffffffn), length = Number(BigInt.asUintN(64, span) >> 32n);
@@ -85,8 +89,8 @@ export function createSavedRideReader(module: WebAssembly.Module): (text: string
     return text => {
         // Do not let TextEncoder silently replace lone UTF-16 surrogates with U+FFFD.
         // JSON escape sequences are ASCII and go through unchanged.
-        if (/[\uD800-\uDFFF]/u.test(text)) throw new Error("ride text: expected Unicode scalar values");
-        const input = encoder.encode(text);
+        if (typeof text === "string" && /[\uD800-\uDFFF]/u.test(text)) throw new Error("ride text: expected Unicode scalar values");
+        const input = typeof text === "string" ? encoder.encode(text) : text;
         const ptr = wasm.view_input_alloc(input.length);
         let result: number;
         try {
@@ -110,6 +114,7 @@ export function createSavedRideReader(module: WebAssembly.Module): (text: string
             const owner = { handle: result };
             const published: SolvedRide = {
                 version: h.version, length: h.length,
+                ...(h.converted && { converted: true }), ...(h.warning && { warning: h.warning }),
                 lanes: JSON.parse(decoder.decode(bytes(result, 4))),
                 trajectory: readTrajectory({ header: h.trajectory, ticks: floats(result, 1) }),
                 path: h.path ? { generation: h.path.generation, path: readPath({

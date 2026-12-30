@@ -70,8 +70,9 @@ pub fn file(requested: &str, capture: Capture<'_>) -> Result<String, Failure> {
     if !source.is_file() {
         return Err(input_error("capture: expected a regular ride file"));
     }
-    let mut snapshot = String::new();
-    ride.read_to_string(&mut snapshot).map_err(failure)?;
+    let mut bytes = Vec::new();
+    ride.read_to_end(&mut bytes).map_err(failure)?;
+    let snapshot = super::decode(&bytes).map_err(input_error)?;
     kexedit_authoring::open_saved_ride(&snapshot)
         .map_err(|err| input_error(String::from_utf16_lossy(&err)))?;
     render(&snapshot, &source, &output, capture.replace, || {
