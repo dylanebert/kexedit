@@ -1,11 +1,17 @@
+#[cfg(feature = "motion")]
+pub mod candidate;
 mod edit;
 mod envelope;
 #[cfg(feature = "ffi")]
 mod ffi;
+#[cfg(feature = "motion")]
+pub mod fit;
 mod json;
 mod lane_document;
 mod legacy_document;
 mod legacy_save;
+#[cfg(feature = "motion")]
+pub mod pullout;
 mod sampled_document;
 mod save;
 mod state;

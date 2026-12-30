@@ -32,6 +32,10 @@ name = "kexedit_view"
 required-features = ["view"]
 
 [[example]]
+name = "pullout"
+required-features = ["motion"]
+
+[[example]]
 name = "saved_ride_release"
 required-features = ["motion"]
 

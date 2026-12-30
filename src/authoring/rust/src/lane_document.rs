@@ -1,7 +1,7 @@
 use crate::state::{fields, finite, invalid, member, named, object, tick, tuple};
 use crate::{Json, Node, RideState, StateError, Value, read_state};
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LaneDocument {
     pub state: RideState,
     /// Authored ticks are safe integers; keep binary64 to preserve signed zero.
@@ -59,13 +59,13 @@ impl Lane {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct LaneSeed {
     pub quantity: &'static str,
     pub value: f64,
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Transition {
     pub lane: Lane,
     pub quantity: &'static str,
@@ -85,13 +85,13 @@ impl Transition {
     }
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Shape {
     Preset(&'static str),
     Bezier([f64; 2]),
 }
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub enum Energy {
     Free,
     Driven { target: f64, accel: f64 },

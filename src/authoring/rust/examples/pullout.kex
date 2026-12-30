@@ -1,0 +1,21 @@
+{
+  "kex": 1,
+  "version": 5,
+  "initial": {"position":[0,0,0],"rotation":[-0.25881904510252074,0,0,0.9659258262890683],"speed":20},
+  "constants": {"g":9.81,"heartToCom":0,"mass":500,"friction":0,"drag":0},
+  "length": 220,
+  "initialLanes": {
+    "pitch":{"quantity":"normalG","value":0.5},
+    "yaw":{"quantity":"lateralG","value":0},
+    "roll":{"quantity":"rollRadPerSecond","value":0}
+  },
+  "transitions": [
+    {"lane":"pitch","quantity":"normalG","start":15,"end":50,"to":1.775,"shape":{"id":"linear","params":null}},
+    {"lane":"yaw","quantity":"lateralG","start":25,"end":60,"to":0,"shape":{"id":"linear","params":null}},
+    {"lane":"pitch","quantity":"normalG","start":50,"end":85,"to":3,"shape":{"id":"linear","params":null}},
+    {"lane":"pitch","quantity":"normalG","start":105,"end":125,"to":2.5,"shape":{"id":"smoothstep","params":null}},
+    {"lane":"pitch","quantity":"normalG","start":125,"end":170,"to":1,"shape":{"id":"smoothstep","params":null}},
+    {"lane":"yaw","quantity":"lateralG","start":135,"end":185,"to":0.25,"shape":{"id":"smoothstep","params":null}}
+  ],
+  "energy":{"kind":"free"}
+}
