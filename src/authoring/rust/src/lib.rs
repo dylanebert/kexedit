@@ -21,14 +21,14 @@ mod save;
 mod state;
 #[cfg(feature = "motion")]
 pub mod structural;
-mod unity;
+mod legacy;
 
-/// Normalize binary Unity graphs at the file boundary. JSON stays borrowed.
+/// Convert legacy rides at the file boundary. JSON stays borrowed.
 pub fn ride_text(
     bytes: &[u8],
 ) -> Result<(std::borrow::Cow<'_, str>, Option<&'static str>), &'static str> {
     if matches!(bytes, [2..=7, 0, 0, 0, ..]) {
-        let (doc, warning) = unity::convert(bytes)?;
+        let (doc, warning) = legacy::convert(bytes)?;
         return Ok((
             save_sampled_document(&doc, FileRevision::Stamped).into(),
             Some(warning),

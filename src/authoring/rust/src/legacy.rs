@@ -7,9 +7,9 @@ use crate::{
 use std::collections::HashMap;
 
 type Result<T> = std::result::Result<T, &'static str>;
-const INVALID: &str = "Invalid Unity ride";
-const BRIDGE: &str = "Motion approximated. Closing bridge omitted.";
-const PARTIAL: &str = "Only part of the Unity ride was imported.";
+const INVALID: &str = "Invalid legacy ride";
+const BRIDGE: &str = "The path may differ substantially. Closing bridge omitted.";
+const PARTIAL: &str = "Only part of the legacy ride was imported.";
 
 struct Reader<'a>(&'a [u8]);
 impl<'a> Reader<'a> {
@@ -132,9 +132,9 @@ fn sample(keys: &[u8], time: f64, default: f64) -> f64 {
     }
 }
 
-// Unity bends at rail speed but resolves normal force at heart speed. The
-// vertical components alone suffice to recover its coast energy; never build
-// a second path. See BuildForceSectionSystem.UpdateForcePoint at v0.11.1.
+// Distance-keyed forces need the old rail travel to locate controls in time.
+// Only the clock uses this estimate, never the saved prescriptions.
+// See BuildForceSectionSystem.UpdateForcePoint at v0.11.1.
 const G: f64 = 9.80665;
 struct Coast {
     vertical: [f64; 3], // right, up, back
@@ -144,7 +144,7 @@ struct Coast {
     resistance: f64,
 }
 impl Coast {
-    fn step(&mut self, v: f64, normal: f64, lateral: f64, roll: f64) -> (f64, f64, f64) {
+    fn step(&mut self, v: f64, normal: f64, lateral: f64, roll: f64) -> (f64, f64) {
         let [x, u, z] = self.vertical;
         let pitch = G * (normal - u) / self.heart_speed;
         let yaw = G * (x - lateral) / v;
@@ -165,7 +165,7 @@ impl Coast {
             (chord - v * h * ((1. - cr) * sp * cy * cy - sr * sy) + 2. * h * h * (1. - cr)).sqrt();
         let rise = -v * (z + back) * 0.5 + h * ((up - u) - 0.9 * (rolled - u));
         let loss = G * (rise + self.friction * rail) + self.resistance * v * v * v;
-        (u + pitch * v / G, (v * v - 0.02 * loss).sqrt(), rail / 100.)
+        ((v * v - 0.02 * loss).sqrt(), rail / 100.)
     }
 }
 
@@ -173,7 +173,8 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
     let duration = node.duration.ok_or(INVALID)?;
     let distance = word(duration, 0) == 1;
     let length = number(duration, 4);
-    let driven = node.overrides & 1 != 0;
+    const FIXED_VELOCITY: u8 = 1;
+    let driven = node.overrides & FIXED_VELOCITY != 0;
     if !(length.is_finite() && length > 0.) || word(duration, 0) > 1 {
         return Err(INVALID);
     }
@@ -199,7 +200,7 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
         midpoints.len() + 1 < (length as f32 * 100.) as usize
     } {
         if doc.length >= 1_000_000. {
-            return Err("Unity ride exceeds one million ticks");
+            return Err("Legacy ride exceeds one million ticks");
         }
         let tick = midpoints.len() as f64;
         let t = if distance {
@@ -209,7 +210,8 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
         };
         let previous = d;
         if driven {
-            speed = sample(node.keys[5], t, number(node.point, 52));
+            speed = sample(node.keys[5], t, number(p, 52));
+            lanes[3].push(speed);
         }
         if !speed.is_finite() || speed <= 0. {
             return Err(INVALID);
@@ -218,13 +220,15 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
         let roll = -sample(node.keys[0], t, 0.) * rate;
         if force {
             let lateral = -sample(node.keys[2], t, 0.);
-            let (normal, next, travel) =
-                coast.step(speed, sample(node.keys[1], t, 1.), lateral, roll);
+            let normal = sample(node.keys[1], t, 1.);
             lanes[0].push(normal);
             lanes[1].push(lateral);
-            d += travel;
-            if !driven {
-                speed = next;
+            if distance {
+                let (next, travel) = coast.step(speed, normal, lateral, roll);
+                d += travel;
+                if !driven {
+                    speed = next;
+                }
             }
         } else {
             lanes[0].push(sample(node.keys[3], t, 0.) * rate);
@@ -232,9 +236,6 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
             d += speed / 100.;
         }
         lanes[2].push(roll);
-        if driven || force {
-            lanes[3].push(speed);
-        }
         midpoints.push(if distance {
             (previous + d) * 0.5
         } else {
@@ -292,18 +293,9 @@ fn append(doc: &mut SampledDocument, node: &Node) -> Result<()> {
             });
             from = to;
         };
-        if i == 3 && !driven {
-            // A baked coast has no speed keys. Separate acceleration from braking.
-            for (j, v) in values.windows(3).enumerate() {
-                if (v[1] - v[0]) * (v[2] - v[1]) < 0. {
-                    split(j + 2);
-                }
-            }
-        } else {
-            for key in node.keys[source[i]].chunks_exact(48) {
-                let at = number(key, 4);
-                split(midpoints.partition_point(|&t| t < at));
-            }
+        for key in node.keys[source[i]].chunks_exact(48) {
+            let at = number(key, 4);
+            split(midpoints.partition_point(|&t| t < at));
         }
         split(values.len());
     }
@@ -377,7 +369,7 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
         .filter(|n| n.kind == 4)
         .filter_map(next)
         .find(|&i| nodes[i].kind <= 1)
-        .ok_or("No supported Unity route starts at an anchor")?;
+        .ok_or("No supported route starts at a legacy anchor")?;
     let p = nodes[index].point;
     if [0, 4, 8, 52, 104, 108, 112]
         .iter()
@@ -393,7 +385,8 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
         },
         constants: RideConstants {
             g: G,
-            heart_to_com: 0.,
+            // The legacy GetCenter offset is 90% of the way to the rail.
+            heart_to_com: -0.9 * number(p, 104),
             mass: 500.,
             friction: number(p, 108),
             drag: number(p, 112) * 500.,
@@ -407,7 +400,7 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
         extensions: None,
     };
     let mut seen = vec![false; nodes.len()];
-    let mut warning = "Motion approximated from Unity samples.";
+    let mut warning = "The path may differ substantially from the legacy ride.";
     loop {
         let node = &nodes[index];
         if seen[index] || node.kind > 1 {
@@ -431,9 +424,9 @@ pub(super) fn convert(bytes: &[u8]) -> Result<(SampledDocument, &'static str)> {
 
 #[cfg(all(test, feature = "motion"))]
 #[test]
-fn shuttle_follows_the_forward_branch_and_reaches_the_saved_coast_exit() {
-    // v0.11.1:Assets/Tracks/shuttle.kex. The next node's saved anchor is an
-    // independent measurement, not an output of the modern solver.
+fn shuttle_preserves_independent_controls_and_only_explicit_speed_overrides() {
+    // v0.11.1:Assets/Tracks/shuttle.kex. The force section has a saved
+    // velocity key but its FixedVelocity override is off.
     let bytes = include_bytes!("../tests/shuttle.kex");
     let (text, warning) = crate::ride_text(bytes).unwrap();
     assert_eq!(warning, Some(PARTIAL));
@@ -449,13 +442,16 @@ fn shuttle_follows_the_forward_branch_and_reaches_the_saved_coast_exit() {
             "lane {lane} lost its first control at {boundary}"
         );
     }
-    let coast = doc.lanes[3]
-        .iter()
-        .find(|r| r.end == 908.)
-        .expect("forward coast after the launch");
-    let RegionSamples::Driven { values, .. } = &coast.samples else {
-        panic!()
-    };
-    assert!((values.last().unwrap() - 26.13647).abs() < 0.01);
+    for region in &doc.lanes[3] {
+        let driven = matches!(region.samples, RegionSamples::Driven { .. });
+        for tick in region.start as usize..region.end as usize {
+            assert_eq!(
+                driven,
+                !(249..1102).contains(&tick),
+                "speed override at tick {tick}"
+            );
+        }
+    }
+    assert_eq!(doc.length, 1201.);
     assert!(crate::ride_text(&bytes[..bytes.len() - 1]).is_err());
 }

@@ -2,6 +2,15 @@
 
 This guide covers changing and testing KexEdit. To try it first, [solve a ride](README.md#quick-start).
 
+## Authoring a ride
+
+Check the saved inputs before judging the replay. This applies to imports and reconstructions as well as rides made by hand.
+
+- **What can you edit independently?** Use one transition per change of target in its own lane. Keep holds and independently timed controls distinct. Moving one target should change its adjoining transitions without moving the next target. Neither one custom curve for a whole sequence nor a key per tick preserves that edit
+- **What drives the train?** Start with free motion. Prescribe speed only where a drive, brake or explicit source override controls it. Check the entire coast in `kexedit get`, including the release and brake boundaries. Compare measured or simulated speed with `trace`; never use it as a target to repair a replay mismatch
+
+`kexedit sample` shows the prescription; `observe` shows the result. See [editing](#edit-a-ride) and [sampled interchange](#save-manual-samples).
+
 ## Where to look
 
 | Change | Start here |
@@ -54,7 +63,7 @@ kexedit solve src/authoring/straight.ride.json # scene-free motion
 
 ### Edit a ride
 
-With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To import a legacy `.ride.json` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
+With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To convert a legacy `.kex` or an older `.ride.json` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
 
 ```bash
 dir=$(mktemp -d)
@@ -74,9 +83,7 @@ Stop with `kexedit stop --target "$dir/ride.sock"`. The host creates an owner-on
 
 ### Save manual samples
 
-Author unpowered coasts as free motion. Set the entry speed in `initial.speed`;
-let the solve determine the speed after entry. Compare measured speeds with
-`trace` or `observe` instead of copying them into target samples. The v5
+Set the entry speed in `initial.speed`. The v5
 [first-drop](src/authoring/first-drop.kex) uses `"energy":{"kind":"free"}`
 with no speed lane. In v6, mark each coast explicitly:
 
@@ -99,8 +106,8 @@ with no speed lane. In v6, mark each coast explicitly:
 Each v6 lane must cover `[0, length)` without gaps or overlaps. Numeric regions
 have one value per tick at 100 Hz; `free` has no `values` and does not mean zero
 speed. Rates use local +X, +Y, and −Z for pitch, yaw, and roll, respectively.
-Use `speedMps` targets only where the ride is driven or braked, with an explicit
-`accelerationLimit` in m/s² (one number or one per tick). A v6 speed lane can
+Each `speedMps` region needs an explicit `accelerationLimit` in m/s² (one
+number or one per tick). A v6 speed lane can
 mix those regions with free coasts; a missing region does not become a coast.
 Edit v6 samples in the saved JSON and check with `sample` and `solve`. Stop a
 read-only v6 host before editing its file.
@@ -156,8 +163,9 @@ On Unix, follow the [capture setup](#commands) and run `bun run build:view`. Run
 
 ## Headless runtime
 
-Use the runtime for integrations that need the solved path or track geometry without the browser. Both commands read one JSON document from stdin and write one to stdout. The [packaged example](scripts/smoke-runtime.py) runs them together.
+Use the runtime for integrations that need the solved path or track geometry without the browser. The helpers read one file from stdin and write JSON to stdout. The [packaged example](scripts/smoke-runtime.py) runs them together.
 
+- `kexedit-solve --import` converts a legacy ride to sampled v6 JSON. Check stderr for omitted sections and approximations
 - `kexedit-solve --preview` reads a saved ride and returns the verdict and solved path. Check `end` before using a partial result. Omit `--preview` to include ticks and car poses
 - `kexedit-blitz` reads `ticks` and `end` from the full solve. Pass the ride’s `constants.heartToRail` when set. The response contains frames, wall profiles, meshes and part placements
 
