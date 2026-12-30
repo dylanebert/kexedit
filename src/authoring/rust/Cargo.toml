@@ -40,6 +40,10 @@ name = "structural"
 required-features = ["motion"]
 
 [[example]]
+name = "path_fit"
+required-features = ["motion"]
+
+[[example]]
 name = "saved_ride_release"
 required-features = ["motion"]
 

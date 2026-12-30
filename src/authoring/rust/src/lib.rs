@@ -6,6 +6,8 @@ mod envelope;
 mod ffi;
 #[cfg(feature = "motion")]
 pub mod fit;
+#[cfg(feature = "motion")]
+pub mod path;
 mod json;
 mod lane_document;
 mod legacy_document;
