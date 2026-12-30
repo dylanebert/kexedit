@@ -152,10 +152,10 @@ test("Dawn draws visible warm edges from each car, and dims them when the playhe
     transport.scrub(0);
 }, TIMEOUT.gpu);
 
-test("Dawn composes the package grid with the path and train wireframes across orbit and zoom", async () => {
-    const { world } = app, scene = world.resource(EditorScene);
-    const orbit = world.storage(Orbit);
-    for (const [distance, yaw, pitch] of [[6, 0.6, 0.35], [18, 1.2, 0.6], [60, -0.5, 0.4]]) {
+for (const [distance, yaw, pitch] of [[6, 0.6, 0.35], [18, 1.2, 0.6], [60, -0.5, 0.4]]) {
+    test(`Dawn composes the grid, path and train wireframes at ${distance} m`, async () => {
+        const { world } = app, scene = world.resource(EditorScene);
+        const orbit = world.storage(Orbit);
         orbit.distance.set(scene.camera, distance);
         orbit.yaw.set(scene.camera, yaw);
         orbit.pitch.set(scene.camera, pitch);
@@ -174,12 +174,12 @@ test("Dawn composes the package grid with the path and train wireframes across o
         expect(different(composed, path)).toBeGreaterThan(5);
         // Most grid/path pixels remain visible through the open bodies.
         expect(different(composed, path)).toBeLessThan(different(path, clear));
-    }
-    orbit.distance.set(scene.camera, 6);
-    orbit.yaw.set(scene.camera, 0.6);
-    orbit.pitch.set(scene.camera, 0.35);
-    world.remove(scene.grid, Grid);
-}, TIMEOUT.gpu);
+        orbit.distance.set(scene.camera, 6);
+        orbit.yaw.set(scene.camera, 0.6);
+        orbit.pitch.set(scene.camera, 0.35);
+        world.remove(scene.grid, Grid);
+    }, TIMEOUT.gpu);
+}
 
 test("a translated publication updates the retained path without registering another asset", async () => {
     const { world } = app, scene = world.resource(EditorScene);
