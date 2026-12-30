@@ -6,7 +6,6 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          distance-preview  Plan a distance-constrained motion edit
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -62,47 +61,11 @@ Example: kexedit sample drop.kex 324
 ",
     ),
     (
-        "distance-preview",
-        "Usage: kexedit distance-preview <ride> <start> <end> <meters> <profile>
-       kexedit distance-preview --target <socket> <start> <end> <meters> <profile>
-
-Distance is heartline travel. Select whole transitions of the edited lane
-within [start, end) in 100 Hz ticks. Requires a driven v5 ride and zero roll
-rate in the scope. Duration and unselected prescriptions stay fixed.
-
-<rad/m> previews a yaw smoothstep from zero curvature. Requires a level,
-unbanked start, zero incoming lateralG, and normalG 1 throughout the scope.
-The result holds lateral force, not curvature, after the ramp.
-
---level-pitch turns the incoming grade to level at constant curvature.
-Start upright and unbanked with normalG equal to the cosine of the pitch
-angle. Keep lateralG zero throughout the scope. After the arc, normalG holds
-at 1. If the arc ends within a tick, one rate spreads the remaining turn
-over that tick, preserving the exit angle but approximating position and load.
-
---rate <pitch|yaw> <offset-m> <rad/m> [--taper <meters>] starts an arc at a
-nonnegative offset from the scope start. Both offset and arc length measure
-heartline travel. Use three body-rate lanes. Start the edited lane at zero
-and keep the other rates zero throughout the scope. Within the scope, only
-steps that overlap the arc turn. Each preserves the angle covered on the
-arc, not the exact within-step position or load. Curvature is constant
-unless tapered. A taper eases curvature to zero at both ends, taking up to
-half the arc length at each end. The total angle is curvature times
-(length minus one taper length). A speedMps lane
-replaces energy.target; energy.accel still limits acceleration.
-
-Example: kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
-         kexedit apply turn.kex --plan-file plan.json > inverse.json
-",
-    ),
-    (
         "apply",
         "Usage: kexedit apply <ride> <ops> | kexedit apply --target <socket> <ops>
 
 Edit a v5 ride in place and print inverse operations as JSON.
-Use --ops-file <file> instead of inline JSON, or --plan-file <file> to apply
-ops from distance-preview. If any ride input changes, preview again before
-applying the plan. A live host keeps its own history.
+Use --ops-file <file> instead of inline JSON. A live host keeps its own undo history.
 
 Pass a nonempty JSON list of ops on the ride, not the file revision.
 Each op has a path \"p\" of member names and list indices, and one change:

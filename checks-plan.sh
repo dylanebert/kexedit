@@ -122,7 +122,7 @@ select_checks() {
         esac
         # Archive inputs overlap the editor and Path; keep those consumers' routes too.
         case "$path" in
-            src/authoring/rust/src/bin/*|src/authoring/rust/src/ffi.rs|src/authoring/rust/src/distance_edit.rs) ;;
+            src/authoring/rust/src/bin/*|src/authoring/rust/src/ffi.rs) ;;
             src/authoring/rust/src/*|src/authoring/rust/Cargo.*|src/authoring/legacy_keys.rs|\
             src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
             src/track/blitz.ts|src/track/paint-arc.kex|src/track/assets/*.json|\

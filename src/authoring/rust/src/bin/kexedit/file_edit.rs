@@ -30,7 +30,6 @@ pub enum Edit {
 pub enum Ops<'a> {
     Inline(&'a str),
     File(&'a str),
-    Plan(&'a str),
 }
 
 pub struct Writer {
@@ -185,15 +184,6 @@ impl<'a> Ops<'a> {
             Self::File(path) => fs::read_to_string(path)
                 .map(Into::into)
                 .map_err(|err| format!("{path}: {err}")),
-            Self::Plan(path) => {
-                let text = fs::read_to_string(path).map_err(|err| format!("{path}: {err}"))?;
-                let ops = super::distance::plan_ops(&text).ok_or_else(|| {
-                    format!(
-                        "{path}: expected distance-preview JSON with one guarded ride replacement"
-                    )
-                })?;
-                Ok(ops.to_owned().into())
-            }
         }
     }
 }

@@ -72,7 +72,6 @@ Inspect   solve    Evaluate motion and summarize the ride
           observe  Read speed, forces and roll rate at a solved tick
 
 Document  get      Print the ride as .kex JSON
-          distance-preview  Plan a distance-constrained motion edit
           apply    Apply edits and print inverse operations
           undo     Reverse edits and print the restored ride
 
@@ -209,9 +208,7 @@ $ kexedit apply --help
 Usage: kexedit apply <ride> <ops> | kexedit apply --target <socket> <ops>
 
 Edit a v5 ride in place and print inverse operations as JSON.
-Use --ops-file <file> instead of inline JSON, or --plan-file <file> to apply
-ops from distance-preview. If any ride input changes, preview again before
-applying the plan. A live host keeps its own history.
+Use --ops-file <file> instead of inline JSON. A live host keeps its own undo history.
 
 Pass a nonempty JSON list of ops on the ride, not the file revision.
 Each op has a path "p" of member names and list indices, and one change:
@@ -332,83 +329,3 @@ $ kexedit apply --target ride.sock '[{"p":["style"],"oi":{"rail":[0.12,0.62,0.95
 To reset the rail alone, delete the saved value with
 `[{"p":["style","rail"],"od":[0.12,0.62,0.95]}]`. Use the printed inverse
 for file undo or `kexedit undo --target ride.sock` for hosted undo.
-
-## Distance preview
-
-These distance-preview examples use explicit drives because the command
-requires them; do not add a drive just to fit measured speeds on a coast.
-
-For a v5 driven force ride, select a tick scope with a level, unbanked
-incoming frame and zero incoming lateral force. Keep normal force at 1 g
-and roll rate at zero throughout the scope. For example, if `turn.kex` ends
-at tick 62, preview a smoothstep from zero to 0.05 rad/m of yaw curvature
-over 5 m of heartline travel within steps 5 through 61:
-
-```bash
-kexedit distance-preview turn.kex 5 62 5 0.05 > plan.json
-kexedit apply turn.kex --plan-file plan.json > inverse.json
-kexedit undo turn.kex --ops-file inverse.json
-```
-
-The preview does not write the ride. Its JSON reports the half-open `scope`
-and `bake` tick ranges, `lengthM`, `endCurvatureRadPerM`, and
-`durationChangeTicks` (zero). `ops` is the guarded timed edit. Apply uses
-`ops`, not the preview summary. Use `--target SOCKET` in place of `turn.kex`
-for host preview and apply; host undo needs no inverse file.
-
-The bake replaces whole yaw transitions in the scope. It writes timed
-`lateralG` transitions through the crossing tick, then holds the destination
-force, not curvature. If that hold would change a yaw prescription outside
-the scope, the edit is refused. Other lanes and ride duration stay fixed.
-The saved ride contains no distance constraint. To preserve the profile
-after changing speed, preview and apply the same request again. Applying
-a stale preview fails without changing the ride.
-
-For a pitch edit, replace the curvature argument with `--level-pitch`:
-
-```bash
-kexedit distance-preview grade.kex 0 40 2 --level-pitch > plan.json
-```
-
-This uses constant pitch curvature from the incoming grade to level over
-2 m of **heartline** travel. Convert any rail distance before previewing.
-Select whole pitch transitions in a driven v5 ride with an upright,
-unbanked start. Set incoming `normalG` to the cosine of the pitch angle
-for a straight approach. Keep lateral force and roll rate zero throughout
-the scope. The preview reports `endPitchRad` (zero)
-instead of `endCurvatureRadPerM`. Apply writes ordinary `normalG` transitions,
-then holds 1 g. It refuses an incompatible unselected pitch prescription.
-
-When the arc ends inside a tick, the bake turns by only the angle covered on
-the arc. That tick uses one held rate, so its translation and load differ
-from an exact arc followed by a straight within the same tick. The 1 g hold lasts until the next pitch transition.
-
-For transport below the force policy's speed floor, use a driven v5 ride
-with the three body-rate lanes (`pitchRadPerSecond`, `yawRadPerSecond`,
-`rollRadPerSecond`). Do not mix force and rate lanes. For example, preview a
-2 m yaw arc starting 1.25 m after tick 0, within steps 0 through 199:
-
-```bash
-kexedit distance-preview transport.kex 0 200 2 --rate yaw 1.25 -0.15 > plan.json
-```
-
-Use `pitch` or `yaw`, a nonnegative heartline offset from the scope start,
-and signed body curvature in rad/m. The selected lane starts at zero, and
-the other two rates must stay zero within the scope. The bake writes timed
-rate transitions and holds. Within the scope, only steps overlapping the
-arc turn. A step that crosses either boundary spreads the covered angle
-over the whole step, approximating position and load. The preview reports
-`axis`, `offsetM`, and `curvatureRadPerM`. After changing speed, preview
-and apply again to preserve the arc.
-
-Add `--taper <meters>` to ease from zero curvature at entry and back to
-zero at exit. Each smoothstep takes that many heartline meters within the
-arc (at most half its length). The requested curvature is the peak.
-The total angle is `curvatureRadPerM * (lengthM - taperM)`. An omitted
-`taperM` in the preview means zero.
-
-In a driven v5 ride with all three body-rate lanes, an optional `speedMps`
-speed seed and speed transitions supply timed target speeds. `energy.accel`
-limits acceleration toward each target. Without the lane, `energy.target`
-supplies the target at every tick. A distance bake uses realized heartline
-travel under this drive, not the target speed.

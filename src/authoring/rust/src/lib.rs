@@ -36,16 +36,6 @@ pub use sampled_document::{
 pub use save::{save_lane_document, save_sampled_document};
 pub use state::{InitialState, RideConstants, RideState, StateError, read_state};
 
-#[cfg(feature = "cli")]
-mod distance_edit;
-#[cfg(feature = "cli")]
-pub use distance_edit::{bake_scoped_level_pitch, bake_scoped_rate_arc, bake_scoped_yaw};
-#[cfg(feature = "motion")]
-mod driven_arc;
-#[cfg(feature = "motion")]
-pub use driven_arc::{DrivenArcError, bake_driven_yaw_smoothstep, resolve_driven_arc};
-#[cfg(feature = "motion")]
-pub mod geometry_to_force;
 #[cfg(feature = "motion")]
 mod legacy_ride;
 #[cfg(feature = "motion")]
