@@ -93,7 +93,7 @@ neither runs WASM nor changes which decoder production consumers use.
 ## Native file envelope
 
 `file-envelope-reference.jsonl` captures the pin at the entrance to each motion
-schema: six legacy and six stamped files, plus successful and rejected edge
+schema: six `.kex` files, plus successful and rejected edge
 cases. The capture executes the pin's envelope and version switch with schema
 readers replaced by field recorders. It compares the exact diagnostic or the
 revision, selected motion version and all remaining decoded fields (using the
@@ -126,7 +126,7 @@ timeout 60s bun test ./oracle/rust-core/envelope-targets.check.ts
 The first check feeds `-0` and then `0` to each release decoder. The comparison
 against the pinned `-0` must reject the second reply and name the target and
 `fields.sample`. The corpus adds malformed documents, escaped duplicates,
-legacy and stamped files, and million-digit numbers in both preserved fields
+one `.kex` per motion version, and million-digit numbers in both preserved fields
 and the motion version.
 
 The driver reads fixture descriptions and decoder replies as JSON. It sends
@@ -357,7 +357,7 @@ timeout 60s bun test ./oracle/rust-core/legacy-document-targets.check.ts
 
 The focused check changes the legal end key's signed-zero field and one byte
 in each of the target's two outputs. It requires the target and field path or
-zero-based byte offset (497 for `.kex`, 485 for `.ride.json`). To check for a
+zero-based byte offset (497 with the `.kex` stamp, 485 without it). To check for a
 WASM-only regression, normalize zero key values in the legacy span writer
 only on WASM, in a separate source tree and `CARGO_TARGET_DIR`. The native
 check should pass and WASM should fail at `.kex` offset 497.
@@ -641,7 +641,7 @@ timeout 60s bun test ./oracle/rust-core/observation-native.check.ts ./oracle/rus
 
 ## Native CLI documents
 
-Build with `bash scripts/build-native-cli.sh`, then run `bun test ./tests/native-documents.check.ts`. `canonical/` contains the pinned `get` bytes for six legacy inputs and their canonical reopens. The same suite checks exact edit and undo bytes (including `-0`), both sample range ends, seams and signed zero, first ties, finite refusal, and exit status, stdout and stderr for malformed documents, nonfinite evaluations and refused queries. `checks.sh run native-cli` also runs the public file and session contract.
+Build with `bash scripts/build-native-cli.sh`, then run `bun test ./tests/native-documents.check.ts`. `canonical/` contains the pinned `get` bytes for all six motion versions. The same suite checks exact edit and undo bytes (including `-0`), both sample range ends, seams and signed zero, first ties, finite refusal, and exit status, stdout and stderr for malformed documents, nonfinite evaluations and refused queries. `checks.sh run native-cli` also runs the public file and session contract.
 
 ### Reference discrepancies
 

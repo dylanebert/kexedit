@@ -6,8 +6,6 @@ import { cli } from "./native-cli";
 import { check } from "../oracle/rust-core/compare";
 
 const root = join(import.meta.dir, "..");
-const authoring = join(root, "src/authoring");
-const legacy = (name: string) => join(authoring, `${name}.ride.json`);
 const canonical = (name: string) => join(root, "oracle/rust-core/canonical", `${name}.kex`);
 const text = (file: string) => readFileSync(file, "utf8");
 function run(...args: string[]) {
@@ -22,13 +20,10 @@ function temporary(block: (file: string) => void) {
 }
 
 for (const name of ["straight", "retime", "body-rates", "geometric-handoff", "first-drop", "manual"]) {
-    test(`canonical bytes: ${name} legacy and native reopen`, () => {
-        const expected = text(canonical(name));
-        for (const file of [legacy(name), canonical(name)]) {
-            check(name, file, run("get", file), reply(expected));
-        }
+    test(`canonical bytes: ${name} reopens unchanged`, () => {
+        const original = text(canonical(name));
+        check(name, "get", run("get", canonical(name)), reply(original));
         if (name !== "first-drop") temporary(file => {
-            const original = text(legacy(name));
             writeFileSync(file, original);
             const ops = '[{"p":["initial","speed"],"od":6,"oi":7}]';
             check(name, "edit version guard", run("apply", file, ops), refusal("apply requires a version 5 ride"));
@@ -54,18 +49,15 @@ test("safe tick limit and malformed documents are distinguished from evaluation 
     }
 }));
 
-test("atomic legacy upgrade, signed-zero inverse and canonical undo", () => temporary(path => {
+test("atomic edit, signed-zero inverse and canonical undo", () => temporary(file => {
     const id = "atomic-edit";
-    const file = join(dirname(path), "ride.ride.json");
-    const original = text(legacy("first-drop"));
     const base = text(canonical("first-drop"));
-    writeFileSync(file, original);
-    check(id, "read-only canonical get", run("get", file), reply(base));
+    writeFileSync(file, base);
     const speed = '{"p":["initial","speed"],"od":6.7,"oi":-0}';
     const stale = run("apply", file, `[${speed},{"p":["length"],"od":651,"oi":652}]`);
     const unchanged = "No changes written. Read the ride again and review the edit before retrying.";
     check(id, "failed result", stale, refusal(`Edit refused at length (op 1): expected 651, found 650.\n${unchanged}`));
-    check(id, "failed file retains legacy bytes", text(file), original);
+    check(id, "failed file retains original bytes", text(file), base);
     const edit = run("apply", file, `[${speed}]`);
     check(id, "apply status", [edit.code, edit.stderr], [0, ""]);
     // Compare the inverse as bytes, including the sign on the old value.
@@ -75,7 +67,7 @@ test("atomic legacy upgrade, signed-zero inverse and canonical undo", () => temp
     const wrongUndo = run("undo", file, edit.stdout.replace("-0", "0"));
     check(id, "unsigned inverse refusal", wrongUndo, refusal(`Edit refused at initial.speed (op 0): expected 0, found -0.\n${unchanged}`));
     check(id, "refused undo file", text(file), base.replace('"speed": 6.7', '"speed": -0'));
-    const inverse = join(dirname(path), "inverse.json");
+    const inverse = join(dirname(file), "inverse.json");
     writeFileSync(inverse, edit.stdout);
     const undone = run("undo", file, "--ops-file", inverse);
     check(id, "undo status", [undone.code, undone.stderr], [0, ""]);
@@ -92,7 +84,7 @@ const at = (tick: number, lanes: string) => reply(`Input step: ${tick} (starts a
 const legacyForce = (p: number, r: number, speed: string) => sample("normalG", p, "lateralG", 0, r, speed);
 
 test("sample matrix probes before, at and after the seam and both out-of-range ends", () => temporary(file => {
-    const v1 = JSON.parse(text(legacy("straight")));
+    const v1 = JSON.parse(text(canonical("straight")));
     v1.spans[0].normal.push({ tick: 50, value: 1.5, ease: "hold" });
     const v5 = JSON.parse(text(canonical("first-drop")));
     v5.initialLanes.pitch.value = 1;
@@ -100,7 +92,7 @@ test("sample matrix probes before, at and after the seam and both out-of-range e
     v5.transitions = [[0, 2, 2], [2, 4, 4]].map(([start, end, to]) =>
         ({ lane: "pitch", quantity: "normalG", start, end, to, shape: { id: "linear", params: null } }));
     writeFileSync(file, JSON.stringify(v1));
-    const manual = JSON.parse(text(legacy("manual")));
+    const manual = JSON.parse(text(canonical("manual")));
     const probe = (id: string, path: string, length: number, start: number, expected: string[]) => {
         for (const tick of [-1, length]) check(id, `sample.${tick}.error`, run("sample", path, String(tick)),
             refusal(tick < 0 ? "sample step: expected a nonnegative integer" : `sample step: expected an integer in [0, ${length})`));
@@ -111,14 +103,14 @@ test("sample matrix probes before, at and after the seam and both out-of-range e
     };
     const speed6 = driven(6, 1), free = "free";
     probe("v1-hold", file, 100, 49, [1, 1.5, 1.5].map(p => legacyForce(p, 0, speed6)));
-    probe("v2-span", legacy("retime"), 140, 99, [legacyForce(0.8, 0, driven(8.5, 1.5)),
+    probe("v2-span", canonical("retime"), 140, 99, [legacyForce(0.8, 0, driven(8.5, 1.5)),
         legacyForce(1, 0, driven(8, 1)), legacyForce(1, 0, driven(8, 1))]);
     // V3 has one constant span, so its only seams are the range edges.
-    probe("v3-constant", legacy("body-rates"), 100, 0,
+    probe("v3-constant", canonical("body-rates"), 100, 0,
         [sample("pitchRadPerSecond", 0, "yawRadPerSecond", 0, 1, driven(7.125, 2))]);
     const force = sample("normalG", 0.21904, "lateralG", -1.08928, 0.6, driven(10, 1));
     const geometry = sample("pitchRadPerMeter", -0.048, "yawRadPerMeter", 0.064, 0.06, driven(10, 1), "rollRadPerMeter");
-    probe("v4-handoff", legacy("geometric-handoff"), 75, 19, [force, geometry, geometry]);
+    probe("v4-handoff", canonical("geometric-handoff"), 75, 19, [force, geometry, geometry]);
     writeFileSync(file, JSON.stringify(v5));
     probe("v5-centers", file, 4, 1, [1.75, 2.5, 3.5].map(p => legacyForce(p, 0, free)));
     // Extend the last free region so there is a tick after the transition.
@@ -138,7 +130,7 @@ test("sample matrix probes before, at and after the seam and both out-of-range e
 
 test("solve reports the first tied noninitial extremum and exact evaluation diagnostic", () => temporary(file => {
     const id = "solve-extrema";
-    const doc = JSON.parse(text(legacy("manual")));
+    const doc = JSON.parse(text(canonical("manual")));
     doc.initial = { position: [0, 0, 0], rotation: [0, 0, 0, 1], speed: 1 };
     for (const lane of ["pitch", "yaw", "roll"]) doc.lanes[lane][0].values = [0, 0, 0];
     doc.lanes.speed = [{ start: 0, end: 3, quantity: "speedMps", values: [1, 2, 2], accelerationLimit: 100 }];
@@ -159,7 +151,7 @@ End acceleration [m/s²]: 0
 `));
     check(id, "scalar-limit.sample", run("sample", file, "2"),
         at(2, sample("pitchRadPerSecond", 0, "yawRadPerSecond", 0, 0, driven(2, 100))));
-    const bad = JSON.parse(text(legacy("straight")));
+    const bad = JSON.parse(text(canonical("straight")));
     bad.spans[0].normal.push({ tick: 25, value: -1e308, ease: "hold" });
     writeFileSync(file, JSON.stringify(bad));
     check("nonfinite-refusal", "solve", run("solve", file), { code: 2, stdout: "",
@@ -167,7 +159,7 @@ End acceleration [m/s²]: 0
 }), 2_000);
 
 test("saved force rides serialize finite refusal but reject a nonfinite lateral payload", () => temporary(file => {
-    const doc = JSON.parse(text(legacy("straight")));
+    const doc = JSON.parse(text(canonical("straight")));
     doc.constants = { g: 8, heartToCom: 1, mass: 1, friction: 0, drag: 0 };
     doc.initial.speed = 8;
     doc.spans[0].target[0].value = 8;
@@ -202,7 +194,7 @@ End acceleration [m/s²]: 0
 
 test("observe distinguishes a query refusal, an evaluation failure and uncovered data", () => temporary(file => {
     const id = "observe-streams";
-    const straight = JSON.parse(text(legacy("straight")));
+    const straight = JSON.parse(text(canonical("straight")));
     writeFileSync(file, JSON.stringify(straight));
     check(id, "uncovered", run("observe", file, "0", "--offset", "100"), reply(`Verdict: complete
 Ticks: 100 of 100

@@ -283,7 +283,7 @@ fn queries() {
 }
 
 fn geometric_handoff() {
-    let original = include_str!("../../geometric-handoff.ride.json");
+    let original = include_str!("../../geometric-handoff.kex");
     let edited = original.replace("\"rollRadPerMeter\": 0.06", "\"rollRadPerMeter\": -0.06");
     let solve = |text| open_saved_ride(text).unwrap().solve().unwrap();
     for (text, local_roll) in [(original, 0.6), (&edited, -0.6)] {

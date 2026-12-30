@@ -1,6 +1,10 @@
-import straight from "../authoring/straight.ride.json";
+import type { BodyRateDocument } from "../authoring/saved-input";
 
-export type StraightRide = typeof straight;
+type Key = { tick: number; value: number; ease: string };
+export type StraightRide = Pick<BodyRateDocument, "initial" | "constants"> & {
+    spans: ({ end: number } & Record<"normal" | "lateral" | "roll" | "accel", Key[]>)[];
+};
+export const straight: StraightRide = await Bun.file(new URL("../../oracle/rust-core/canonical/straight.kex", import.meta.url)).json();
 
 /** Build a legacy test fixture with a held force key on its first span. */
 export function withHeldKey(source: StraightRide, property: "normal" | "lateral", tick: number, value: number): StraightRide {

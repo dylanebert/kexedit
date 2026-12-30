@@ -3,8 +3,7 @@ use crate::{
     SampledDocument, Shape,
 };
 
-/// Emit canonical v5 JSON from a validated lane document. `Stamped` writes the
-/// native `.kex` revision; `Unmarked` writes legacy `.ride.json` bytes.
+/// Emit v5 JSON with the file revision or just the motion fields.
 pub fn save_lane_document(doc: &LaneDocument, revision: FileRevision) -> String {
     save_document(revision, 5.0, &doc.state, |w| {
         w.number_field("length", doc.length);
@@ -62,8 +61,7 @@ pub fn save_lane_document(doc: &LaneDocument, revision: FileRevision) -> String 
     })
 }
 
-/// Emit canonical v6 JSON from a validated sampled document. `Stamped` writes
-/// the native `.kex` revision; `Unmarked` writes legacy `.ride.json` bytes.
+/// Emit v6 JSON with the file revision or just the motion fields.
 pub fn save_sampled_document(doc: &SampledDocument, revision: FileRevision) -> String {
     save_document(revision, 6.0, &doc.state, |w| {
         w.number_field("length", doc.length);

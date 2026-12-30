@@ -21,7 +21,7 @@ if not __debug__:
 
 fixtures = Path(__file__).resolve().parents[1] / 'src/authoring'
 ride = fixtures / 'first-drop.kex'
-straight = fixtures / 'straight.ride.json'
+straight = fixtures.parents[1] / 'oracle/rust-core/canonical/straight.kex'
 before = ride.read_bytes()
 straight_bytes = straight.read_bytes()
 CHORD, RIGHT, UP = 0xebdbb2, 0xcc241d, 0x6b9d65

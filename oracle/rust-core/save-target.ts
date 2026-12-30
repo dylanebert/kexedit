@@ -39,14 +39,14 @@ export function compareSave(id: string, reply: ReturnType<typeof unpack>, [, , k
     if (reply.verdict !== "ok") return;
     check(id, "fields", reply.fields, fields);
     checkBytes(id, ".kex", reply.kex, bytes.encode(kex));
-    checkBytes(id, ".ride.json", reply.ride, bytes.encode(ride));
+    checkBytes(id, "unstamped", reply.ride, bytes.encode(ride));
 }
 
 export function checkRoundtrip(run: Run, id: string, pin: Save) {
     const reply = unpack(id, run(id, bytes.encode(pin[1])));
     compareSave(id, reply, pin);
     if (reply.verdict !== "ok") return;
-    for (const [format, output] of [[".kex", reply.kex], [".ride.json", reply.ride]] as const) {
+    for (const [format, output] of [[".kex", reply.kex], ["unstamped", reply.ride]] as const) {
         const reopened = `${id} reopened ${format}`;
         compareSave(reopened, unpack(reopened, run(reopened, output)), pin);
     }

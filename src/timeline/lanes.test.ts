@@ -1,11 +1,12 @@
 import { expect, test } from "bun:test";
-import firstDrop from "../authoring/first-drop.ride.json";
-import straight from "../authoring/straight.ride.json";
+import type { LaneDocument } from "../authoring/saved-input";
+import { straight } from "../testing/legacy-ride";
 import { loadHeadlessRideReader } from "../authoring/view-module-headless";
 import { bendDocument } from "../trajectory/observation.fixture";
 import { accelerationTitle, curvePreview, projectLanes } from "./lanes";
 import { defaultLaneSelectors, observationSeries, projectTimeline } from "./observations";
 
+const firstDrop: LaneDocument = await Bun.file(new URL("../authoring/first-drop.kex", import.meta.url)).json();
 const read = await loadHeadlessRideReader();
 function project(document: object) {
     const publication = read(JSON.stringify(document));

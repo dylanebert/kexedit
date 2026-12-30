@@ -795,11 +795,11 @@ async function checkContract() {
 
         writeFileSync(join(cwd, "bad.kex"), "{");
         diagnostic(["solve", "bad.kex"], 1, /malformed JSON/i);
-        const broken = JSON.parse(readFileSync(join(root, "src/authoring/straight.ride.json"), "utf8"));
+        const broken = JSON.parse(readFileSync(join(root, "oracle/rust-core/canonical/straight.kex"), "utf8"));
         broken.spans[0].normal.push({ tick: 25, value: -1e308, ease: "hold" });
-        writeFileSync(join(cwd, "evaluation-error.ride.json"), JSON.stringify(broken));
-        diagnostic(["solve", "evaluation-error.ride.json"], 2, /normal discriminant/i);
-        diagnostic(trace(["evaluation-error.ride.json"]), 2, /normal discriminant/i);
+        writeFileSync(join(cwd, "evaluation-error.kex"), JSON.stringify(broken));
+        diagnostic(["solve", "evaluation-error.kex"], 2, /normal discriminant/i);
+        diagnostic(trace(["evaluation-error.kex"]), 2, /normal discriminant/i);
 
         const bodyRates = {
             kex: 1, version: 5, length: 18,

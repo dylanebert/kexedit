@@ -48,7 +48,7 @@ async function publishedPath(bytes: string) {
 test("opening capture fits all four cars on a 1.86 m solved straight", async () => {
     const dir = await mkdtemp("/tmp/kex-short-capture-");
     try {
-        const ride = join(dir, "short.ride.json"), output = join(dir, "short.png");
+        const ride = join(dir, "short.kex"), output = join(dir, "short.png");
         const bytes = JSON.stringify(straightRates(93));
         await writeFile(ride, bytes);
         expect((await publishedPath(bytes)).header.length).toBeCloseTo(1.86, 5);

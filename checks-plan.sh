@@ -59,9 +59,9 @@ select_checks() {
             case "$path" in
                 docs/driven-preview.kex|src/authoring/rust/examples/pullout.kex|\
                 docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|tests/native-documents.check.ts|\
-                oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|src/authoring/*.ride.json|\
+                oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|\
                 tests/native-cli.ts|scripts/native-inspection.ts|\
-                src/authoring/first-drop.kex|\
+                src/authoring/first-drop.kex|src/authoring/geometric-handoff.kex|\
                 src/authoring/rust/Cargo.*|src/trajectory/kernel/Cargo.*|scripts/test-named.sh|\
                 src/authoring/rust/src/edit.rs|src/authoring/rust/src/save.rs|\
                 src/authoring/rust/src/lane_document.rs|src/authoring/rust/src/state.rs|\
@@ -109,7 +109,7 @@ select_checks() {
             src/authoring/rust/src/*|src/authoring/rust/Cargo.*|src/authoring/legacy_keys.rs|\
             src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
             src/authoring/first-drop.kex|\
-            oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|src/authoring/*.ride.json|\
+            oracle/rust-core/compare.ts|oracle/rust-core/canonical/*.kex|\
             tests/native-cli.ts) native_cli=native-cli ;;
         esac
         case "$path" in
@@ -117,7 +117,7 @@ select_checks() {
             src/authoring/rust/src/bin/*) ;;
             src/authoring/rust/src/*|src/authoring/rust/Cargo.*|src/authoring/legacy_keys.rs|\
             src/authoring/legacy_regions.rs|src/trajectory/kernel/*.rs|src/trajectory/kernel/Cargo.*|\
-            src/authoring/first-drop.kex|src/authoring/stalled.kex|src/authoring/*.ride.json|oracle/rust-core/canonical/*.kex|\
+            src/authoring/first-drop.kex|src/authoring/stalled.kex|oracle/rust-core/canonical/*.kex|\
             blender/extension/*|blender/build.sh|blender/native.py|blender/check.py|blender/check-native.py|\
             blender/native-expectations.json.gz) blender_package=blender-package ;;
         esac
@@ -169,6 +169,8 @@ select_checks() {
             src/authoring/*.rs|\
             tests/driven-policy/*|tests/resolved-march/*|oracle/rust-core/execution*|\
             oracle/rust-core/check-execution-*|oracle/rust-core/*spatial-*) kernel=kernel; focus=focus ;;
+            oracle/rust-core/canonical/straight.kex)
+                kernel=kernel; authoring=authoring-rust; application=application; gpu=gpu ;;
             oracle/rust-core/*)
                 kernel=kernel; authoring=authoring-rust; focus=focus ;;
             src/*.gpu.test.ts) application=application; gpu=gpu ;;
@@ -183,8 +185,8 @@ select_checks() {
             tests/capture-device-companion.ts) gpu=gpu ;;
             tests/check-host-browser.ts) ;; # Hosted browser entry point only
             tests/*.e2e.ts|tests/ride-fixture.ts|playwright.config.ts) browser=browser ;;
-            src/authoring/first-drop.kex)
-                application=application; gpu=gpu; browser=browser ;;
+            src/authoring/geometric-handoff.kex)
+                authoring=authoring-rust; native_cli=native-cli; application=application; gpu=gpu; browser=browser ;;
             src/authoring/*.ts)
                 kernel=kernel; application=application; gpu=gpu; browser=browser ;;
             src/*.svelte|src/*.css|src/path/*.ts|src/timeline/*.ts|src/authoring/*.kex|\

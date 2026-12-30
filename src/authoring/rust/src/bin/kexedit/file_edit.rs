@@ -742,10 +742,10 @@ mod tests {
     #[test]
     fn file_edit_refuses_non_v5_without_rewriting() {
         let dir = Scratch::new("version");
-        let ride = dir.path().join("legacy.ride.json");
+        let ride = dir.path().join("ride.kex");
         for contents in [
-            include_str!("../../../../straight.ride.json"),
-            include_str!("../../../../manual.ride.json"),
+            include_str!("../../../../geometric-handoff.kex"),
+            include_str!("../../../../../../oracle/rust-core/canonical/manual.kex"),
         ] {
             fs::write(&ride, contents).unwrap();
             for verb in ["apply", "undo"] {
@@ -754,7 +754,7 @@ mod tests {
                     (1, format!("{verb} requires a version 5 ride"))
                 );
                 assert_eq!(fs::read_to_string(&ride).unwrap(), contents);
-                assert_eq!(dir.entries(), ["legacy.ride.json"]);
+                assert_eq!(dir.entries(), ["ride.kex"]);
             }
         }
     }

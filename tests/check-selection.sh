@@ -323,12 +323,6 @@ for module in edit save lane_document state json envelope saved_ride lib; do
 done
 [[ $(bash "$runner" plan --hosted "$previous^" "$previous" | bash "$runner" ci-outputs) == \
     $'plan=|authoring-rust|native-cli|view-wasm|blender-package|runtime-package|native-windows|\nneeds-bun=true' ]]
-for input in src/authoring/straight.ride.json src/authoring/manual.ride.json; do
-    put "$input"
-    next=$(commit)
-    expect "$full" "$previous" "$next"
-    previous=$next
-done
 
 view_base=$previous
 put src/authoring/rust/src/bin/kexedit_view.rs
@@ -348,7 +342,7 @@ view_input() {
     expect "$2" "$previous" "$next"
     previous=$next
 }
-view_input src/authoring/geometric-handoff.kex 'view-wasm application gpu browser'
+view_input src/authoring/geometric-handoff.kex 'authoring-rust native-cli view-wasm application gpu browser'
 view_scene_input=$previous
 view_input src/trajectory/observation.fixture.ts 'kernel view-wasm application gpu browser'
 view_input src/transport.ts 'view-wasm application gpu browser'
@@ -417,6 +411,7 @@ expect "$hosted_full" --hosted "$previous" "$unknown_runtime"
 expect_local 'selection static' "$previous" "$unknown_runtime"
 previous=$unknown_runtime
 view_input oracle/rust-core/canonical/first-drop.kex 'kernel authoring-rust native-cli focus blender-package'
+view_input oracle/rust-core/canonical/straight.kex 'kernel authoring-rust native-cli application gpu blender-package'
 view_input src/authoring/stalled.kex 'application gpu browser blender-package'
 view_input blender/export.ts "$full"
 for input in scripts/build-native-cli.sh bin/kexedit; do

@@ -153,7 +153,7 @@ Example: kexedit observe drop.kex 325
         "get",
         "Usage: kexedit get <ride> | kexedit get --target <socket>
 
-Print canonical .kex JSON without changing the file. Accepts legacy .ride.json.
+Print modern .kex JSON without changing the file. Converts legacy .kex rides.
 
 Example: kexedit get drop.kex > copy.kex
 ",

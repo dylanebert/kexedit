@@ -40,7 +40,7 @@ for (const target of targets) {
         key.value = "0000000000000000";
         expect(() => compareSave(id, reply, pin)).toThrow(`${id} fields.spans.0.normal.1.value:`);
         key.value = "8000000000000000";
-        for (const [format, offset, output] of [[".kex", 497, reply.kex], [".ride.json", 485, reply.ride]] as const) {
+        for (const [format, offset, output] of [[".kex", 497, reply.kex], ["unstamped", 485, reply.ride]] as const) {
             check(id, `${format} signed-zero opening byte`, output[offset], 45);
             output[offset] = 48;
             expect(() => compareSave(id, reply, pin)).toThrow(`${id} ${format} byte offset ${offset}: expected 45, got 48`);

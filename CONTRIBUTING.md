@@ -58,12 +58,12 @@ bun run build           # vite build
 bun run test            # cheap and headless GPU tiers
 bun check               # TypeScript
 bun run typecheck       # Svelte diagnostics
-kexedit solve src/authoring/straight.ride.json # scene-free motion
+kexedit solve src/authoring/first-drop.kex # scene-free motion
 ```
 
 ### Edit a ride
 
-With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To convert a legacy `.kex` or an older `.ride.json` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
+With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. `"kex": 1` identifies the file revision; `version` identifies the motion schema. Versions 1–6 open and solve. To convert a legacy `.kex` without changing it, redirect `get` to a new `.kex` file. Only v5 rides are editable. Copy a fixture before editing it:
 
 ```bash
 dir=$(mktemp -d)

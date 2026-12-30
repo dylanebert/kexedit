@@ -122,7 +122,7 @@ def compare_export(reader, path, reference):
 
 def wide(reader):
     analytic(reader)
-    paths = sorted(CANONICAL.glob('*.kex')) + sorted(SAVED.glob('*.ride.json'))
+    paths = sorted(CANONICAL.glob('*.kex'))
     assert {json.loads(path.read_bytes())['version'] for path in paths} == set(range(1, 7))
     # Original TypeScript exports, in world axes; identical exports share one payload.
     with gzip.open(Path(__file__).with_name('native-expectations.json.gz'), 'rt') as file:

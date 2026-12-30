@@ -309,7 +309,7 @@ class KEXEDIT_OT_open(bpy.types.Operator, ImportHelper):
     bl_idname = 'kexedit.open_path'
     bl_label = 'Open KexEdit Ride'
     filename_ext = '.kex'
-    filter_glob: bpy.props.StringProperty(default='*.kex;*.ride.json', options={'HIDDEN'})
+    filter_glob: bpy.props.StringProperty(default='*.kex', options={'HIDDEN'})
 
     def invoke(self, context, event):
         # Capture before ImportHelper switches context to the file browser.

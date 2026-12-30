@@ -15,8 +15,7 @@ mod motion;
 const PIN: &str = include_str!("../../../../oracle/rust-core/v1-v4-motion-reference.jsonl");
 
 pub fn geometry_return() {
-    let mut ride: Json =
-        serde_json::from_str(include_str!("../../geometric-handoff.ride.json")).unwrap();
+    let mut ride: Json = serde_json::from_str(include_str!("../../geometric-handoff.kex")).unwrap();
     let solve = |ride: &Json| open_saved_ride(&ride.to_string()).unwrap().solve().unwrap();
     ride["spans"][1]["parameters"] = json!({
         "pitchRadPerMeter": 0.1, "yawRadPerMeter": 0, "rollRadPerMeter": 0

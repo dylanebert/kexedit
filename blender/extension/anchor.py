@@ -109,7 +109,7 @@ class Anchor:
             return
         created = obj is None
         if created:
-            title = self.path.name.removesuffix('.ride.json').removesuffix('.kex').replace('-', ' ').title()
+            title = self.path.stem.replace('-', ' ').title()
             obj = bpy.data.objects.new(f'{title} — Anchor', None)
             obj[TAG] = self.token
             obj.empty_display_type = 'PLAIN_AXES'
