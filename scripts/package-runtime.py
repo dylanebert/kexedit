@@ -63,8 +63,26 @@ def package(output, work, package_id, target, label, node, license_file, target_
         # Do not depend on a Visual C++ Redistributable installed on the runner.
         cargo[1] = 'rustc'
         cargo += ['--', '-C', 'target-feature=+crt-static']
-    run(*cargo)
-    shutil.copyfile(target_dir / target / 'release' / solve, staging / solve)
+    if os.environ.get('KEXEDIT_CORE') == 'blood':
+        if package_id != 'linux-x64':
+            raise SystemExit('Blood runtime packaging requires Linux x64')
+        # Reuse the release target's musl, not its LLVM crtbegin/end or unwind library.
+        rustc = os.environ.get('RUSTC', 'rustc')
+        lib = Path(subprocess.check_output([rustc, '--print', 'target-libdir', '--target', target],
+                                           text=True).strip()) / 'self-contained'
+        sysroot = work / 'musl'
+        dest = sysroot / 'usr/lib/x86_64-linux-musl'
+        dest.mkdir(parents=True)
+        for name in ('crt1.o', 'crti.o', 'crtn.o', 'libc.a'):
+            shutil.copyfile(lib / name, dest / name)
+        # musl implements libm in libc; its compatibility archive is empty.
+        run('ar', 'rcs', dest / 'libm.a')
+        run('blood', 'build', 'solver.main', '--release', '--offline', '--target', target,
+            '-o', staging / solve, cwd=ROOT / 'src',
+            env=dict(os.environ, BLOOD_CPU='generic', BLOOD_MUSL_SYSROOT=str(sysroot)))
+    else:
+        run(*cargo)
+        shutil.copyfile(target_dir / target / 'release' / solve, staging / solve)
     (staging / solve).chmod(0o755)
     metafile = work / 'blitz.json'
     run('bun', 'build', '--target=node', '--format=cjs', f'--metafile={metafile}',
@@ -120,6 +138,10 @@ def package(output, work, package_id, target, label, node, license_file, target_
             bundle.extractall(extracted)
     if (extracted / notices).read_bytes() != (staging / notices).read_bytes():
         raise SystemExit('Extracted notices differ from the generated notices')
+    if package_id == 'linux-x64':
+        elf = subprocess.check_output(['readelf', '-lW', '-d', extracted / solve])
+        if b'INTERP' in elf or b'NEEDED' in elf:
+            raise SystemExit('Extracted Linux solver must be statically linked')
     run(sys.executable, '-I', '-B', ROOT / 'scripts/smoke-runtime.py', ROOT / 'src/track/paint-arc.kex',
         cwd=extracted)
     sums = work / 'SHA256SUMS'

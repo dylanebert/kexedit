@@ -1,6 +1,8 @@
 """Collect third-party notices for the runtime archive or the Blender Path ZIP."""
 import html
 import json
+import os
+import shutil
 from pathlib import Path
 import re
 import subprocess
@@ -44,6 +46,19 @@ Upstream binary and source: https://nodejs.org/dist/v{node_version}/
         if json.loads((path / 'package.json').read_bytes())['version'] != version:
             raise SystemExit(f'Blitz dependency {name} changed: review its runtime notices')
         include(f'{name} {version}', path / 'LICENSE')
+
+
+def write_native_notices(target, rustc, features):
+    if os.environ.get('KEXEDIT_CORE') == 'blood':
+        root = Path(shutil.which('blood')).resolve().parent
+        version = command('blood', '--version')
+        sys.stdout.buffer.write(f'\nNative build toolchain: {version}; target {target}\n'.encode())
+        for name in ('LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt'):
+            include(f'Blood runtime, standard library and math | {name}', root / name)
+    else:
+        write_rust_notices(target, rustc, features)
+    if target.endswith('-musl'):
+        include('musl 1.2.5 | COPYRIGHT', Path('scripts/runtime-notices/musl-1.2.5-COPYRIGHT'))
 
 
 def write_rust_notices(target, rustc, features):
@@ -91,14 +106,13 @@ def write_rust_notices(target, rustc, features):
     include('Rust compiler-builtins bundled libm | LICENSE.txt', builtins / 'libm/LICENSE.txt')
     if target.endswith('-musl'):
         include('Rust toolchain LLVM libunwind | LICENSE.TXT', src / 'src/llvm-project/libunwind/LICENSE.TXT')
-        include('musl 1.2.5 | COPYRIGHT', Path('scripts/runtime-notices/musl-1.2.5-COPYRIGHT'))
 
 
 if len(sys.argv) == 8 and sys.argv[1] == 'runtime':
     _, _, target, rustc, metafile, license_file, platform, node_version = sys.argv
     sys.stdout.buffer.write(f'KexEdit {platform} runtime: third-party notices\n\n'.encode())
     write_blitz_notices(Path(metafile), Path(license_file), platform, node_version)
-    write_rust_notices(target, rustc, ('motion',))
+    write_native_notices(target, rustc, ('motion',))
 elif len(sys.argv) == 4 and sys.argv[1] == 'path':
     _, _, target, rustc = sys.argv
     sys.stdout.buffer.write(b'''KexEdit Path: third-party notices
@@ -106,6 +120,6 @@ elif len(sys.argv) == 4 and sys.argv[1] == 'path':
 Native inputs: kexedit CLI and libkexedit_authoring.so.
 Host shared libraries are not included in this ZIP.
 ''')
-    write_rust_notices(target, rustc, ('cli', 'ffi'))
+    write_native_notices(target, rustc, ('cli', 'ffi'))
 else:
     raise SystemExit('Usage: generate-runtime-notices.py {path TARGET RUSTC | runtime TARGET RUSTC BLITZ_METAFILE NODE_LICENSE PLATFORM NODE_VERSION}')

@@ -76,6 +76,8 @@ unset KEXEDIT_CORE
 
 `bin/kexedit` runs the last selected build without rebuilding. The candidate uses `.artifacts/blood/` for native products and the built editor, and `src/authoring/viewer/target/` for WASM. Rebuild after Blood edits. Use a Clang without the 23.1.5 loop-vectorization bug for qualification.
 
+To rehearse both Linux archives without publishing, run `KEXEDIT_CORE=blood bash scripts/package-release.sh .artifacts/blood-packages --runtime` with a new output directory. Use the [runtime prerequisites](#headless-runtime), `zip`, `unzip`, GNU binutils and the Blood distribution with its notices. Build the local candidate first to cache Blood dependencies. The static solver uses only the musl startup files and libc from the Rust target. For Path alone, omit `--runtime`; it needs neither Node nor Rust.
+
 A failed scratch allocation leaves existing rides usable. A WASM trap invalidates every live publication on that reader. Reopen the saved text before querying it again; already copied streams and prepared observations survive.
 
 `kex_ride_v1_solve` borrows input only during the call. Each non-null handle owns its JSON and pose bytes, including error responses. Threads may read concurrently. After the last read, call `kex_ride_v1_free` once on any thread.
