@@ -64,9 +64,10 @@ pub fn envelope(text: str) -> Envelope fails { Invalid } {
     fail invalid("version","unsupported version; expected 1, 2, 3, 4, 5 or 6")
 }
 
-fn finite(j: codec.Json, n: u64, at: str) -> f64 fails { Invalid } {
+fn finite(j: codec.Json, n: u64, at: str, index: Option<u64> = .None) -> f64 fails { Invalid } {
     if j.nodes[n] is .Number(x) && x.is_finite() { return x }
-    fail invalid(at,"expected a finite number")
+    let path = match index { .Some(i) => "$at[$i]", .None => at }
+    fail invalid(path,"expected a finite number")
 }
 
 fn tick(j: codec.Json, n: u64, at: str) -> f64 fails { Invalid } {
@@ -78,7 +79,7 @@ fn tick(j: codec.Json, n: u64, at: str) -> f64 fails { Invalid } {
 fn tuple(j: codec.Json, n: u64, at: str, count: u64) -> Vec<f64> fails { Invalid } {
     if j.nodes[n] is .Array(items) && items.len() == count {
         let values = Vec.new<f64>()
-        for i in 0..count { values.push(finite(j,items[i],"$at[$i]")?) }
+        for i in 0..count { values.push(finite(j,items[i],at,.Some(i))?) }
         return values
     }
     fail invalid(at,"expected $count components")
