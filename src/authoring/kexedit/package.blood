@@ -1,0 +1,6 @@
+Package {
+    name: "kexedit"
+    entry: "kexedit.main"
+    deps: [Dep { name: "decimal" }, Dep { name: "saved" }, Dep { name: "kinematics" }]
+    caps: [.Env, .Fs, .Stdio]
+}

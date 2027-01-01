@@ -1,0 +1,134 @@
+namespace kexedit
+
+fn number(x: f64) -> str fails { Failure } {
+    if !x.is_finite() { fail input("invalid inspection result") }
+    let text = ""
+    std.text.push_f64_shortest_compact(mut text,x)
+    // Inspection uses the JSON wire spelling, less the integral .0.
+    if text.ends_with("e-5") { return decimal.number(x) }
+    if x.abs() >= 1e16 { return text.replace("e","e+") }
+    text
+}
+
+fn angle(label: str, seed: kinematics.Seed) -> str fails { Failure } {
+    let q = seed.quantity
+    let unit = if q.ends_with("G") { "g" } else if q.ends_with("Meter") { "rad/m" } else { "rad/s" }
+    "$label: $q ${number(seed.value)?} $unit\n"
+}
+
+fn sample(ride: saved.Ride, tick: i64) -> str fails { Failure } {
+    let s = try { saved.sample(ride,tick)? } catch {
+        kinematics.PrescriptionError { diagnostic } => fail input(diagnostic)
+    }
+    let out = "Input step: $tick (starts at tick $tick)\n"
+    out.push(angle("Pitch",s.pitch)?)
+    out.push(angle("Yaw",s.yaw)?)
+    out.push(angle("Roll",s.roll)?)
+    match s.speed {
+        .Free => out.push("Speed: free\n"),
+        .Driven { target,accel } => out.push("Speed: speedMps ${number(target)?} m/s; accel limit ${number(accel)?} m/s²\n")
+    }
+    out
+}
+
+fn verdict(p: kinematics.Prefix) -> str fails { Failure } {
+    let ticks = "Ticks: ${p.accepted.len()} of ${p.length}\n"
+    match p.verdict {
+        .Complete => "Verdict: complete\n$ticks",
+        .Stalled { tick,need,have } => "Verdict: stalled\n${ticks}Refusal tick: $tick\nRefusal lane: energy\nNeed [m/s]: ${number(need)?}\nHave [m/s]: ${number(have)?}\n",
+        .UnsatisfiableSpeedMagnitude { tick,need,have } => "Verdict: unsatisfiable\n${ticks}Refusal tick: $tick\nRefusal lane: forces\nRefusal quantity: speed magnitude\nNeed [m/s]: >= ${number(need)?}\nHave [m/s]: ${number(have)?}\n"
+    }
+}
+
+fn bounds(label: str, r: kinematics.Range) -> str fails { Failure } {
+    "$label: min ${number(r.min.value)?} @${r.min.tick} max ${number(r.max.value)?} @${r.max.tick}\n"
+}
+
+fn components(mut out: str, label: str, values: [f32]) fails { Failure } {
+    out.push(label)
+    for x in values { out.push(" ${number(x.to_f64())?}") }
+    out.push("\n")
+}
+
+fn summary(mut out: str, rows: [f32], g: f64) fails { Failure } {
+    let .Some(e) = kinematics.extrema(rows,g) else { fail input("invalid inspection result") }
+    let row = rows[rows.len()-16..]
+    out.push("Signed distance [m]: ${number(row[9].to_f64())?}\n")
+    out.push(bounds("Height [m]",e.height)?)
+    out.push(bounds("Speed [m/s]",e.speed)?)
+    out.push(bounds("Normal [g]",e.normal)?)
+    out.push(bounds("Lateral [g]",e.lateral)?)
+    components(mut out,"Position [m]:",row[0..3])?
+    components(mut out,"Rotation [xyzw]:",row[4..8])?
+    components(mut out,"Omega [rad/s]:",row[10..13])?
+    out.push("End speed [m/s]: ${number(row[8].to_f64())?}\nEnd acceleration [m/s²]: ${number(row[13].to_f64())?}\n")
+}
+
+fn observation(mut out: str, value: Option<kinematics.Observation>, tick: i64, offset: f64) fails { Failure } {
+    let status = if value is .Some(_) { "realized" } else { "unavailable" }
+    out.push("Observation: $status\nObservation tick: $tick\nOffset [m]: ${number(offset)?}\n")
+    if value is .Some(o) {
+        out.push("Normal [g]: ${number(o.normal)?}\nLateral [g]: ${number(o.lateral)?}\nLongitudinal [g]: ${number(o.longitudinal)?}\n")
+        out.push("Roll rate [rad/s]: ${number(o.roll_rad_per_second)?}\nSpeed [m/s]: ${number(o.speed_mps)?}\n")
+    }
+}
+
+fn trace(mut out: str, rows: [f32], h: kinematics.Header, result: kinematics.Verdict) fails { Failure } {
+    out.push("tick,time_s,x_m,y_m,z_m,qx,qy,qz,qw,speed_mps,normal_g,lateral_g,longitudinal_g\n")
+    for tick in 0..h.count {
+        std.text.push_u64(mut out,tick)
+        out.push(",")
+        std.text.push_f64_shortest(mut out,tick.to_f64()/h.rate)
+        for k in 0..9 {
+            if k == 3 { continue }
+            out.push(",")
+            std.text.push_f64_shortest(mut out,rows[16*tick+k].to_f64())
+        }
+        if kinematics.at_tick(rows,result,h.constants.g,tick.to_f64()) is .Some(o) {
+            let loads = [o.normal,o.lateral,o.longitudinal]
+            let names = ["normal","lateral","longitudinal"]
+            for i in 0..3 {
+                if !loads[i].is_finite() { fail input("trace: nonfinite ${names[i]} load at tick $tick") }
+                out.push(",")
+                std.text.push_f64_shortest_compact(mut out,loads[i])
+            }
+        } else { out.push(",,,") }
+        out.push("\n")
+    }
+}
+
+fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
+    try {
+        let p = saved.solve_ride(ride)?
+        let rows = Vec.filled<f32>((p.accepted.len()+1)*16,0.0)
+        let h = kinematics.publish(p,.Bits64,mut rows)?
+        let out = verdict(p)?
+        if request is .Trace { trace(mut out,rows,h,p.verdict)?; return out }
+        // Unlike trace, solve and observe require a feasible path allocation.
+        let _ = kinematics.execution_capacity(p.length,rows,0.5)?
+        if request is .Observe { tick,offset } {
+            let x = offset ?? 0.0
+            let reader = kinematics.stations(rows,p.verdict,h.constants.g,h.rate,x)?
+            observation(mut out,kinematics.read_station(reader,tick.to_f64()),tick,x)?
+        } else { summary(mut out,rows,h.constants.g)? }
+        out
+    } catch {
+        kinematics.PrescriptionError { diagnostic } => fail evaluation(diagnostic),
+        kinematics.PublicationError { diagnostic } => fail evaluation(diagnostic),
+        kinematics.CapacityError { diagnostic } => fail evaluation(diagnostic),
+        kinematics.EvaluationError.Length => fail evaluation("ride source: expected one intent per authored tick and a positive integer length"),
+        kinematics.EvaluationError.Rate => fail evaluation("ride source: expected finite positive rate"),
+        kinematics.EvaluationError.GeometryCruise => fail evaluation("geometry: only driven forward cruise is supported"),
+        kinematics.EvaluationError.NonfiniteForceRate => fail evaluation("forces: nonfinite angular rate"),
+        kinematics.QueryError.NonFiniteOffset => fail bad_offset(),
+        kinematics.QueryError.NonForwardTraversal => fail input(kinematics.query_message(.NonForwardTraversal)),
+        Failure { code,message } => fail Failure { code,message }
+    }
+}
+
+fn inspect(file: saved.Envelope, request: Read) -> str fails { Failure, saved.Invalid } {
+    if request is .Get { return saved.stamped(file)? }
+    let ride = saved.open_envelope(file)?
+    if request is .Sample(tick) { return sample(ride,tick)? }
+    motion(ride,request)?
+}

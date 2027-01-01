@@ -1,0 +1,69 @@
+namespace saved
+
+// Validated documents have bounded schema depth. Extensions are opaque and
+// may nest arbitrarily, so leave them to the iterative artifact renderer.
+fn newline(mut out: str, depth: u64) {
+    out.push("\n")
+    for _ in 0..depth { out.push("  ") }
+}
+
+// Preserve the authored v2 transition options and v6 scalar vs per-tick
+// limits: neither can be inferred from the resolved motion.
+fn field_order(name: str) -> str {
+    if name == "" { return "version initial constants length span spans targetTransitions rollTransitions energy lanes extensions" }
+    if name == "initial" { return "position rotation speed" }
+    if name == "constants" { return "g heartToCom mass friction drag heartToRail" }
+    if name == "lanes" { return "pitch yaw roll speed" }
+    if name == "energy" { return "kind target accel" }
+    if name == "parameters" { return "pitchRadPerSecond yawRadPerSecond normalG lateralG rollRadPerSecond pitchRadPerMeter yawRadPerMeter rollRadPerMeter" }
+    if name == "span" || name == "spans" { return "definition start end parameters normal lateral roll target accel" }
+    if name == "targetTransitions" || name == "rollTransitions" { return "start end destination shape bias seed keys" }
+    "tick offset value ease start end quantity values accelerationLimit"
+}
+
+fn pretty(mut out: str, j: codec.Json, n: u64, name: str, depth: u64, ordered: bool) {
+    match j.nodes[n] {
+        .Array(items) => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                newline(mut out,depth+1)
+                pretty(mut out,j,items[i],name,depth+1,ordered)
+            }
+            if items.len() > 0 { newline(mut out,depth) }
+            out.push("]")
+        },
+        .Object(entries) => {
+            out.push("{")
+            if depth == 0 { out.push("\n  \"kex\": 1") }
+            let names = Vec.new<str>()
+            for field in entries { names.push(std.utf16.utf16_to_utf8_lossy(field.key)) }
+            if !ordered {
+                let order = " ${field_order(name)} "
+                std.sort.sort_by_key(mut names,{ key => order.find(" $key ") ?? std.u64.MAX })
+            }
+            for i in 0..names.len() {
+                if i > 0 || depth == 0 { out.push(",") }
+                newline(mut out,depth+1)
+                let key = names[i]
+                out.push("\"$key\": ")
+                let child = get(j,n,key)
+                if key == "extensions" { out.push(codec.render(j,child,.Artifact)) }
+                else { pretty(mut out,j,child,key,depth+1,ordered) }
+            }
+            if entries.len() > 0 { newline(mut out,depth) }
+            out.push("}")
+        },
+        .Number(x) => out.push(if x.to_bits() == 0x8000000000000000u64 { "-0" } else { decimal.number(x) }),
+        _ => out.push(codec.render(j,n,.Artifact))
+    }
+}
+
+pub fn stamped(file: Envelope) -> str fails { Invalid } {
+    let ride = open_envelope(file)?
+    let out = ""
+    if ride is .Shaped(doc) { pretty(mut out,edit_fields(doc),0,"",0,true) }
+    else { pretty(mut out,file.fields,file.fields.root,"",0,false) }
+    out.push("\n")
+    out
+}

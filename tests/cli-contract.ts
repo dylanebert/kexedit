@@ -7,11 +7,12 @@ import { parseObserve, parseSample, parseSolve } from "../scripts/native-inspect
 
 const [mode, ...options] = Bun.argv.slice(2);
 const probe = options[0] === "--probe";
-const filesOnly = options[0] === "--files";
+const readOnly = options[0] === "--read-only";
+const filesOnly = readOnly || options[0] === "--files";
 if (probe || filesOnly) options.shift();
 const [separator, ...command] = options;
 assert(mode === "native" && separator === "--" && command.length,
-    "Usage: bun tests/cli-contract.ts native [--probe|--files] -- EXECUTABLE [ARG...]");
+    "Usage: bun tests/cli-contract.ts native [--probe|--read-only|--files] -- EXECUTABLE [ARG...]");
 assert(probe || filesOnly || process.platform !== "win32",
     "The full contract requires Unix sockets; use --files for the file contract only");
 const root = join(import.meta.dir, "..");
@@ -156,6 +157,7 @@ function checkHelp() {
     const ids = [cubic, ...presets.split(", ")];
     assert.deepEqual([...ids].sort(), ["bezier", "linear", "quadIn", "quadOut", "sineInOut", "smootherstep", "smoothstep"],
         "apply --help lists every supported shape");
+    if (readOnly) return;
     const { initialLanes, transitions: [first] } = JSON.parse(original);
     for (const id of ids) {
         const params = id === cubic ? [initialLanes.pitch.value, first.to] : null;
@@ -706,6 +708,42 @@ function checkListInsertion(ride: string, location: string[], live: boolean) {
     bytes(ride, before);
 }
 
+function checkFileReads() {
+    for (const name of ["straight", "retime", "body-rates", "geometric-handoff", "first-drop", "manual"]) {
+        const pin = readFileSync(join(root, `oracle/rust-core/canonical/${name}.kex`), "utf8");
+        const doc = JSON.parse(pin);
+        delete doc.kex;
+        const shuffled = JSON.stringify(doc, (_, v) => v && typeof v === "object" && !Array.isArray(v)
+            ? Object.fromEntries(Object.entries(v).reverse()) : v);
+        writeFileSync(join(cwd, "unordered.kex"), shuffled);
+        text(["get", "unordered.kex"], pin);
+        bytes("unordered.kex", shuffled);
+    }
+    const at = ["observe", sharp, String(Number.MAX_SAFE_INTEGER), "--offset"];
+    // Compare binary64, including signed zero, at an unavailable station.
+    // Round exact integers once: Bun's direct hex parser overflows early.
+    const overflow = (1n << 1024n) - (1n << 970n); // halfway from MAX_VALUE to 2^1024
+    const values = ["\ufeff\u00a0+1.e0\u2029", "-.125", "010", "-1e-999", "5e-324", "0O17", "0B01",
+        "0x" + "0".repeat(1100) + "1", `0x${(overflow - 1n).toString(16)}`];
+    for (const delta of [-1n, 0n, 1n]) {
+        // Halfway between adjacent doubles above 2^100, even and odd lower significands.
+        for (const half of [1n, 3n]) values.push(`0b${((1n << 100n) + (half << 47n) + delta).toString(2)}`);
+    }
+    for (const value of values) {
+        const { label, output } = run([...at, value]);
+        const result = parseObserve(output);
+        assert.equal(result.tick, Number.MAX_SAFE_INTEGER, label);
+        assert.equal(result.observation, null, label);
+        assert.equal(result.offsetMeters, /^0[box]/i.test(value) ? Number(BigInt(value)) : Number(value), label);
+    }
+    for (const value of ["", " \ufeff", "\u00851", "NaN", "Infinity", "1e999", "-0x1", "0b2", "0o8", "0x", "1_0",
+        `0x${overflow.toString(16)}`]) {
+        text(["observe", "missing", "0", "--offset", value], "offset: expected finite meters\n", 1);
+    }
+    text(["observe", "missing", "9007199254740992"], "observe tick: expected a nonnegative integer\n", 1);
+    text(["sample", "missing", "+1"], "sample step: expected a nonnegative integer\n", 1);
+}
+
 async function checkContract() {
     writeFileSync(join(cwd, file[0]), original);
     const discovery = (args: string[], status = 0) => text(args, cliExample(args), status);
@@ -779,19 +817,7 @@ async function checkContract() {
         rejectsJson(file);
         writeFileSync(join(cwd, editFile), `${edit}\n`);
         inspect(file);
-        editRide(file[0], file, false);
-        const fileTraces = checkTraceEdit(file, false);
-        editStyle(file[0], file, false);
-        checkListInsertion(file[0], file, false);
-        previewEdit(file[0], file, false);
-        previewRefusals();
-        const driven = readFileSync(join(root, "docs/driven-preview.kex"));
-        writeFileSync(join(cwd, "driven.kex"), driven);
-        drivenPreview("driven.kex", ["driven.kex"], false);
-        const pullout = "pullout.kex";
-        writeFileSync(join(cwd, pullout), readFileSync(join(root, "src/authoring/rust/examples/pullout.kex")));
-        refitPullout(pullout, [pullout], false);
-        assert(!existsSync(fileLock), "file writer lock remains after undo");
+        checkFileReads();
 
         writeFileSync(join(cwd, "bad.kex"), "{");
         diagnostic(["solve", "bad.kex"], 1, /malformed JSON/i);
@@ -809,6 +835,45 @@ async function checkContract() {
                 yaw: { quantity: "yawRadPerSecond", value: 0 }, roll: { quantity: "rollRadPerSecond", value: 0 } },
             transitions: [],
         };
+        writeFileSync(join(cwd, "free-body-rates.kex"), JSON.stringify({
+            ...bodyRates, energy: { kind: "free" },
+        }));
+        diagnostic(solve(["free-body-rates.kex"]), 2, /unsupported lane combination/);
+        writeFileSync(join(cwd, "driven-mixed-lanes.kex"), JSON.stringify({
+            ...bodyRates,
+            initialLanes: { ...bodyRates.initialLanes, pitch: { quantity: "normalG", value: 1 } },
+            energy: { kind: "driven", target: 2, accel: 2 },
+        }));
+        diagnostic(solve(["driven-mixed-lanes.kex"]), 2, /unsupported lane combination/);
+
+        const stalled = JSON.parse(sampleDocument);
+        stalled.initial.speed = 0;
+        stalled.length = 1;
+        for (const lane of ["pitch", "yaw", "roll"]) {
+            stalled.lanes[lane] = [{ start: 0, end: 1, quantity: `${lane}RadPerSecond`, values: [0] }];
+        }
+        stalled.lanes.speed = [{ start: 0, end: 1, quantity: "free" }];
+        writeFileSync(join(cwd, "stalled.kex"), JSON.stringify(stalled));
+        inspection(["solve", "stalled.kex"], {
+            ...expected.refused, length: 1, endReason: "stalled",
+            refusal: { reason: "stalled", tick: 0, lane: "energy", need: 0, have: 0 },
+        });
+        const initial = run(trace(["stalled.kex"])).output.split(`${traceHeader}\n`)[1];
+        assert.deepEqual(initial.trimEnd().split(",").slice(10), ["", "", ""], "no loads before the first accepted step");
+        if (readOnly) return;
+        editRide(file[0], file, false);
+        const fileTraces = checkTraceEdit(file, false);
+        editStyle(file[0], file, false);
+        checkListInsertion(file[0], file, false);
+        previewEdit(file[0], file, false);
+        previewRefusals();
+        const driven = readFileSync(join(root, "docs/driven-preview.kex"));
+        writeFileSync(join(cwd, "driven.kex"), driven);
+        drivenPreview("driven.kex", ["driven.kex"], false);
+        const pullout = "pullout.kex";
+        writeFileSync(join(cwd, pullout), readFileSync(join(root, "src/authoring/rust/examples/pullout.kex")));
+        refitPullout(pullout, [pullout], false);
+        assert(!existsSync(fileLock), "file writer lock remains after undo");
         const mixed = "mixed-refit.kex";
         const mixedOps = "mixed-refit.json";
         const mixedOut = "mixed-fitted.json";
@@ -852,29 +917,7 @@ async function checkContract() {
         const stationFit = run(["preview", stationarySuffix, "refit", "stationary-suffix-hand.json",
             "--exit", "5", "--limits", ".1", ".1", ".1", "--free", "yaw", "0", "0", ".2", "--match", "distance"]).output;
         assert.match(stationFit, /Fitted preference score: 0; within limits: true/, "station matching ignores stationary suffix");
-        writeFileSync(join(cwd, "free-body-rates.kex"), JSON.stringify({
-            ...bodyRates, energy: { kind: "free" },
-        }));
-        diagnostic(solve(["free-body-rates.kex"]), 2, /unsupported lane combination/);
-        writeFileSync(join(cwd, "driven-mixed-lanes.kex"), JSON.stringify({
-            ...bodyRates,
-            initialLanes: { ...bodyRates.initialLanes, pitch: { quantity: "normalG", value: 1 } },
-            energy: { kind: "driven", target: 2, accel: 2 },
-        }));
-        diagnostic(solve(["driven-mixed-lanes.kex"]), 2, /unsupported lane combination/);
 
-        const stalled = JSON.parse(sampleDocument);
-        stalled.initial.speed = 0;
-        stalled.length = 1;
-        for (const lane of ["pitch", "yaw", "roll"]) {
-            stalled.lanes[lane] = [{ start: 0, end: 1, quantity: `${lane}RadPerSecond`, values: [0] }];
-        }
-        stalled.lanes.speed = [{ start: 0, end: 1, quantity: "free" }];
-        writeFileSync(join(cwd, "stalled.kex"), JSON.stringify(stalled));
-        inspection(["solve", "stalled.kex"], {
-            ...expected.refused, length: 1, endReason: "stalled",
-            refusal: { reason: "stalled", tick: 0, lane: "energy", need: 0, have: 0 },
-        });
         if (!filesOnly) {
             writeFileSync(join(cwd, "live.kex"), original);
             await checkUnixSocket("live.kex", location => {
@@ -917,6 +960,6 @@ try {
     rmSync(cwd, { recursive: true, force: true });
     assert(!existsSync(cwd), `temporary session remains: ${cwd}`);
 }
-const cases = probe ? "boundary, displaced observation and exact sample probe" : filesOnly ? "file cases only (Unix sockets not run)" :
+const cases = readOnly ? "read-only files and help" : probe ? "boundary, displaced observation and exact sample probe" : filesOnly ? "file cases only (Unix sockets not run)" :
     "file and Unix socket cases; host stopped, socket and locks removed";
 console.log(`${mode} (${process.platform}): ${cases}; temporary directory removed`);

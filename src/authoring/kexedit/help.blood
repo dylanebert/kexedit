@@ -1,0 +1,176 @@
+namespace kexedit
+
+fn top() -> str { r#"Usage: kexedit <command> [arguments]
+
+Inspect   solve    Evaluate motion and summarize the ride
+          trace    Print pose, speed and loads for every solved tick
+          sample   Read an authored input step
+          observe  Read speed, forces and roll rate at a solved tick
+
+Document  get      Print the ride as .kex JSON
+          preview  Propose, replay or refit a v5 edit without saving
+          apply    Apply edits and print inverse operations
+          undo     Reverse edits and print the restored ride
+
+Session   host     Serve a ride locally
+          stop     Stop a live host
+          capture  Save a framed view as a PNG
+
+Author unpowered coasts as free motion. Compare measured speeds with trace
+or observe. For mixed v6 rides, use free regions without values on coasts
+and speedMps only for drives, holds and braking.
+
+solve, trace, sample and observe print full-precision text.
+Run kexedit <command> --help for examples.
+"# }
+
+fn usage(verb: str) -> str {
+    if verb == "solve" { return r#"Usage: kexedit solve <ride>
+       kexedit solve --target <socket>
+
+Show the verdict, last solved pose and extrema. Physical refusals exit 0.
+
+Example: kexedit solve drop.kex
+"# }
+    if verb == "trace" { return r#"Usage: kexedit trace <ride>
+       kexedit trace --target <socket>
+
+Print the verdict and tick extent, then CSV from tick 0 through the last
+solved tick, including stationary ticks. Time is tick / 100 seconds.
+Pose is the reference heart position in meters and quaternion in xyzw order.
+Speed is signed in m/s; loads are in units of the ride's gravity.
+Loads use the incoming step at each arrival, or the first accepted step at
+tick 0. If no step was accepted, the initial row has empty load fields.
+Physical refusals exit 0; check the verdict before using the trace.
+
+Example: kexedit trace drop.kex > trace.txt
+"# }
+    if verb == "sample" { return r#"Usage: kexedit sample <ride> <step>
+       kexedit sample --target <socket> <step>
+
+Read all four authored lanes without solving, even in an unsolved tail.
+Step N runs from tick N to N+1 (10 ms); 0 <= N < length.
+V5 shapes are evaluated at the step midpoint.
+
+Example: kexedit sample drop.kex 324
+"# }
+    if verb == "preview" { return r#"Usage: kexedit preview <ride> <edit> [--ops-out <new-file>]
+       kexedit preview --target <socket> <edit> [--ops-out <new-file>]
+
+Preview never changes the ride. Ticks are nonnegative integers at 100 Hz.
+
+Transitions (lanes: pitch, yaw, roll, speed):
+  split <lane> <tick>                    Split inside a cubic without reshaping it.
+  smooth <lane> <tick>                   Match slopes at a shared cubic boundary.
+  zero-lateral <start> <end>             Remove a Lateral excursion between zeros.
+  merge-normal <start> <peak-tick> <g>   Merge two rises from the first start tick.
+
+Refit a transition proposal against the original, before applying it:
+  refit <proposal-ops-file> --exit <tick> --limits <m> <rad> <m/s>
+    [--free <lane> <start> <min> <max>]... [--end <lane> <start> <min> <max>]
+    [--match exit|time|distance]
+
+Identify transitions in the proposal by lane and start tick. Vary up to four
+values (--free, in lane units) or one end tick (--end, up to 16 choices), or
+both. Bounds must include the proposed values. Place the exit after all
+changes, including inherited values. Every fit must meet the exit limits.
+Prefer exit accuracy (default) or path agreement by time or distance.
+
+Driven body-rate edits:
+  yaw-ramp <start> <limit> <m> <rad>     Smoothstep to a yaw-rate hold.
+  level <start> <limit> <m>              Cancel entry pitch and end at zero pitch rate.
+  tapered-arc <pitch|yaw> <start> <limit> <m> <rad>
+                                        Turn and end at zero rate.
+
+The edit ends at the first tick reaching the requested distance from start,
+no later than <limit>. Angles are signed about local +X (pitch) or +Y (yaw).
+Other axes must be still. The final rate holds until the next transition on
+that lane or ride end. A constant rate need not give constant curvature.
+
+--ops-out creates a new file only for a complete proposal or a fit within
+limits. Apply with apply --ops-file against the unchanged original ride.
+
+Example: kexedit preview drop.kex split pitch 160 --ops-out split.json
+"# }
+    if verb == "apply" { return r#"Usage: kexedit apply <ride> <ops> | kexedit apply --target <socket> <ops>
+
+Edit a v5 ride in place and print inverse operations as JSON.
+Use --ops-file <file> instead of inline JSON. A live host keeps its own undo history.
+
+Pass a nonempty JSON list of ops on the ride, not the file revision.
+Each op has a path "p" of member names and list indices, and one change:
+  "od" + "oi" replace a member; "oi" adds an absent member; "od" removes one.
+  "li" inserts a list item at an index; "ld" removes one.
+A mismatched "od" or "ld" refuses the whole edit.
+Preview exports one guarded root replacement (path []).
+For a v5 coast, set energy to {"kind":"free"} without a speed lane.
+Keep explicit drives where equipment sets the speed.
+A saved edit need not be feasible; check the verdict with solve or trace.
+
+Appearance: optional "style" members "rail", "spine", "tie" take
+three sRGB numbers in [0, 1]. Add the object if absent; delete an override
+to restore its default. An invalid result refuses the whole edit.
+
+Shapes:
+bezier takes params [c1, c2], absolute cubic controls in the transition's units;
+linear, smoothstep, sineInOut, quadIn, quadOut, smootherstep take params null.
+
+Example: kexedit apply drop.kex --ops-file edit.json > inverse.json
+"# }
+    if verb == "observe" { return r#"Usage: kexedit observe <ride> <tick> [--offset <meters>]
+       kexedit observe --target <socket> <tick> [--offset <meters>]
+
+Read speed, forces and roll rate, including at the last solved tick.
+At zero offset, tick N uses the state and rates at the end of step N-1.
+Tick 0 uses the initial state and first step's rates, if available.
+
+--offset moves the reading along the path in meters (positive ahead).
+Speed and forward acceleration stay at the requested tick. Loads use the
+station's orientation. Angular rates, including the reported roll rate, are
+scaled by tick speed / station speed. Nonzero offsets require forward travel
+and a moving station on the solved path.
+The default is zero for a file or the host's configured offset.
+
+Example: kexedit observe drop.kex 325
+"# }
+    if verb == "get" { return r#"Usage: kexedit get <ride> | kexedit get --target <socket>
+
+Print modern .kex JSON without changing the file. Converts legacy .kex rides.
+
+Example: kexedit get drop.kex > copy.kex
+"# }
+    if verb == "undo" { return r#"Usage: kexedit undo <ride> <inverse> | kexedit undo --target <socket>
+
+Atomically restore a v5 ride and print the restored document as JSON.
+For a file, pass apply's inverse JSON inline or with --ops-file <file>.
+For a host, undo its latest edit without passing operations.
+
+Example: kexedit undo drop.kex --ops-file inverse.json
+"# }
+    if verb == "host" { return r#"Usage: kexedit host <ride> --target <socket>
+       kexedit host <ride> --target <socket> --view [--no-open] [--offset <m>]
+
+Own the ride's writes and keep undo history for local clients until stopped.
+
+--view     Print and open a private URL for a read-only browser view.
+--no-open  Print the URL without opening a browser.
+--offset   Set the view offset in meters. Live observe uses it by default.
+
+Example: kexedit host drop.kex --target ride.sock --view --no-open --offset -1
+"# }
+    if verb == "stop" { return r#"Usage: kexedit stop --target <socket>
+
+Stop the host and release its socket and writer lock.
+
+Example: kexedit stop --target ride.sock
+"# }
+    if verb == "capture" { return r#"Usage: kexedit capture <ride> --output <file> [--replace]
+       kexedit capture --target <socket> --output <file> [--replace]
+
+Frame the solved path, save a PNG and print its path, size and camera as JSON.
+Existing output is kept unless --replace is supplied. Requires the renderer.
+
+Example: kexedit capture drop.kex --output drop.png
+"# }
+    ""
+}

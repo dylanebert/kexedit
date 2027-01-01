@@ -8,7 +8,10 @@ pub enum Ride {
 }
 
 pub fn open_saved_ride(text: str) -> Ride fails { Invalid } {
-    let file = envelope(text)?
+    open_envelope(envelope(text)?)?
+}
+
+pub fn open_envelope(file: Envelope) -> Ride fails { Invalid } {
     let v = file.version
     if v == 5 { return .Shaped(shaped(file.fields)?) }
     if v == 6 { return sampled(file.fields)? }

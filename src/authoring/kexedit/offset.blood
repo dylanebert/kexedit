@@ -1,0 +1,56 @@
+namespace kexedit
+
+// ECMAScript WhiteSpace and LineTerminator, including BOM but not NEL.
+fn space(c: u32) -> bool {
+    (c >= 9 && c <= 13) || c == 32 || c == 160 || c == 0x1680 ||
+    (c >= 0x2000 && c <= 0x200a) || c == 0x2028 || c == 0x2029 ||
+    c == 0x202f || c == 0x205f || c == 0x3000 || c == 0xfeff
+}
+
+fn trimmed(s: str) -> str {
+    let start = 0u64
+    let end = 0u64
+    let i = 0u64
+    while i < s.len() {
+        let d = std.text.decode_char(s,i)
+        i += d.len
+        if !space(d.c) { end = i } else if end == 0 { start = i }
+    }
+    if end == 0 { return "" }
+    s[start..end]
+}
+
+fn radix(s: str, width: u64) -> f64 fails { Failure } {
+    if s.len() == 2 { fail bad_offset() }
+    let head = 0u64
+    let shift = 0u64
+    for i in 2..s.len() {
+        let b = s.byte(i).to_u64()
+        let digit = if b >= 48 && b <= 57 { b-48 }
+            else if b >= 65 && b <= 70 { b-55 }
+            else if b >= 97 && b <= 102 { b-87 }
+            else { fail bad_offset() }
+        if digit >= (1u64 << width) { fail bad_offset() }
+        // Retain at least 53 significand bits, guard and sticky. Folding all
+        // later digits into bit zero preserves the single rounding at to_f64.
+        if head < (1u64 << 54) { head = (head << width) | digit }
+        else {
+            if digit != 0 { head = head | 1 }
+            shift += width
+            if shift > 969 { fail bad_offset() }
+        }
+    }
+    head.to_f64() * std.f64.from_bits((1023+shift) << 52)
+}
+
+fn bad_offset() -> Failure { input(kinematics.query_message(.NonFiniteOffset)) }
+
+fn meters(arg: str) -> f64 fails { Failure } {
+    let s = trimmed(arg)
+    let x = if s.starts_with("0x") || s.starts_with("0X") { radix(s,4)? }
+        else if s.starts_with("0o") || s.starts_with("0O") { radix(s,3)? }
+        else if s.starts_with("0b") || s.starts_with("0B") { radix(s,1)? }
+        else { std.num.parse_f64(s) ?? fail bad_offset() }
+    if !x.is_finite() { fail bad_offset() }
+    x
+}
