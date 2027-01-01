@@ -22,7 +22,7 @@ async function view(offsetMeters: number, noOpen: boolean, control: number) {
             done(snapshot);
         } else text += chunk;
     });
-    const { serveHostView } = await import("./host-view");
+    const { serveHostView } = await import("../authoring/host-view");
     await serveHostView(() => {
         // Concurrent browser polls may share the one in-flight committed read.
         return pending ??= new Promise<string>(resolve => {
@@ -41,7 +41,7 @@ try {
     } else {
         // The native CLI owns the destination. This path is its private staging file.
         if (!mode || Bun.argv.length !== 3) throw new Error("expected one staging path");
-        await import("./preload");
+        await import("../authoring/preload");
         const { renderRide } = await import("./capture");
         const { png, ...receipt } = await renderRide(await Bun.stdin.text());
         await writeFile(mode, png, { flag: "wx" });

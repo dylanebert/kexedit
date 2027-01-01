@@ -392,7 +392,8 @@ host_input scripts/native-inspection.ts 'native-cli application native-presentat
 view_input tests/native-cli.ts 'native-cli application gpu browser'
 view_input oracle/rust-core/compare.ts 'blood-core native-cli focus'
 expect_local 'blood-core native-cli' "$previous^" "$previous"
-view_input src/authoring/presentation-companion.ts 'native-presentation'
+view_input src/capture/presentation-companion.ts 'native-presentation'
+host_input src/capture/capture.ts 'native-presentation' ''
 view_input tests/native-host-view.ts 'native-presentation'
 presentation_only=$previous
 
@@ -416,7 +417,7 @@ host_input src/trajectory/transport.ts 'blood-core view-wasm application gpu bro
 host_input src/authoring/prescriptions.ts 'blood-core view-wasm application gpu browser' "$presentation_hosts"
 host_input src/trajectory/motion-types.ts 'blood-core view-wasm application gpu browser' ''
 host_input tests/host-view.e2e.ts browser ''
-host_input src/authoring/capture.gpu.test.ts 'application gpu' ''
+host_input src/capture/capture.gpu.test.ts 'application gpu' ''
 host_input tests/capture-device-companion.ts gpu ''
 [[ $(printf '%s\n' presentation-windows | bash "$runner" ci-outputs) == \
     $'plan=|presentation-windows|\nneeds-bun=false' ]]
@@ -528,7 +529,7 @@ fi
 for route in "$(bash "$runner" plan "$file_edit_presentation^" "$file_edit_presentation")" \
     "$(bash "$runner" plan "$presentation_only^" "$presentation_only")" "$(bash "$runner" plan)"; do
     commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $route)
-    capture='bun test src/authoring/capture.gpu.test.ts'
+    capture='bun test src/capture/capture.gpu.test.ts'
     browser='bunx playwright test --workers=1 tests/host-view.e2e.ts'
     if [[ " $route " == *' gpu '* ]]; then capture='bun test .gpu.test.ts'; fi
     if [[ " $route " == *' browser '* ]]; then browser='bunx playwright test --workers=1'; fi

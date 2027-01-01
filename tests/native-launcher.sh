@@ -42,10 +42,10 @@ printf 'await Bun.write("reference-used", "");\n' > "$checkout/src/authoring/cli
 )
 cd "$work"
 # The caller can supply files, not executable code. No Bun is needed to solve.
-mkdir -p src/authoring
+mkdir -p src/capture
 printf '%s\n' '#!/bin/sh' 'touch ran-caller-bun' > bun
 chmod +x bun
-printf "throw Error('caller companion ran');\n" > src/authoring/presentation-companion.ts
+printf "throw Error('caller companion ran');\n" > src/capture/presentation-companion.ts
 mkdir commands
 ln -s "$launcher" commands/kexedit
 if ! PATH="$work/commands:." kexedit solve ride.kex > solve; then

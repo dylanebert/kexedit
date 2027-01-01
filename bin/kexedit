@@ -18,5 +18,5 @@ fi
 # entry is not a trusted location for executable code.
 bun=$(cd "$root" && type -P bun) || bun=
 export KEXEDIT_PRESENTATION_BUN=$bun
-export KEXEDIT_PRESENTATION_COMPANION=$root/src/authoring/presentation-companion.ts
+export KEXEDIT_PRESENTATION_COMPANION=$root/src/capture/presentation-companion.ts
 exec "$cli" "$@"

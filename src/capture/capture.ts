@@ -6,7 +6,7 @@ import { dirname, join } from "node:path";
 import { PNG } from "pngjs";
 import { EditorScene, editorWorld, openSceneRide } from "../world";
 import { settleBlitz } from "../track/view";
-import { loadHeadlessRideReader } from "./view-module-headless";
+import { loadHeadlessRideReader } from "../authoring/view-module-headless";
 
 /** Draw the editor's initial view and publish only a complete PNG. */
 export async function captureRide(text: string, ride: string, output: string, replace: boolean) {

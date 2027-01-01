@@ -3,7 +3,7 @@ import type { Mesh } from "@dylanebert/shallot/mesh";
 import { openGpuApp } from "@dylanebert/shallot/testing/gpu";
 import { expect, test } from "bun:test";
 import { editorWorld, projectRideFrame } from "../world";
-import { renderRide } from "../authoring/capture";
+import { renderRide } from "../capture/capture";
 import { straight } from "./fixture";
 
 const ride = (ticks: number) => ({ trajectory: straight(ticks), length: ticks,

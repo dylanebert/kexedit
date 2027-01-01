@@ -151,8 +151,8 @@ jobs:
         env:
           KEXEDIT_CAPTURE_ADAPTER: paravirtual
         run: |
-          time -p bun test src/authoring/capture.gpu.test.ts -t '^opening capture fits all four cars on a 1\.86 m solved straight$'
-          time -p bun test src/authoring/capture.gpu.test.ts -t '^capture shows the tick-zero train, crest and trough without editing or changing solve$'
+          time -p bun test src/capture/capture.gpu.test.ts -t '^opening capture fits all four cars on a 1\.86 m solved straight$'
+          time -p bun test src/capture/capture.gpu.test.ts -t '^capture shows the tick-zero train, crest and trough without editing or changing solve$'
       - name: Chromium built editor and Unix host follow
         if: ${{ !cancelled() && steps.mac-browser.outcome == 'success' }}
         env:

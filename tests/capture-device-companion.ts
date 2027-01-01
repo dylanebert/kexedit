@@ -24,4 +24,4 @@ GPUAdapter.prototype.requestDevice = async function (descriptor) {
         throw error;
     }
 };
-await import("../src/authoring/presentation-companion");
+await import("../src/capture/presentation-companion");

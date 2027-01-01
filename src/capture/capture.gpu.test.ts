@@ -3,7 +3,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { poseAt, type Quat, rotate, type Vec3 } from "../path/path";
-import { loadHeadlessRideReader } from "./view-module-headless";
+import { loadHeadlessRideReader } from "../authoring/view-module-headless";
 import { straightRates } from "../testing/sampled-ride";
 
 import { cli, nativeBinary } from "../../tests/native-cli";
@@ -100,7 +100,7 @@ test("capture shows the tick-zero train, crest and trough without editing or cha
     const dir = await mkdtemp("/tmp/kex-capture-");
     const client = join(dir, "client-alias"), hostDir = join(dir, "host");
     const ride = join(dir, "ride.kex"), target = join(dir, "sock"), output = join(client, "drop.png");
-    const bytes = await readFile(join(import.meta.dir, "first-drop.kex"), "utf8");
+    const bytes = await readFile(join(import.meta.dir, "../authoring/first-drop.kex"), "utf8");
     await writeFile(ride, bytes);
     // Exercise the same pathname distinction as macOS's /tmp alias on Linux too.
     await symlink(".", client);

@@ -12,12 +12,12 @@ const dir = await mkdtemp("/tmp/kex-native-view-");
 const trusted = join(dir, "trusted");
 const caller = join(dir, "caller");
 const ride = join(caller, "ride.kex"), target = join(caller, "sock");
-const entry = join(trusted, "src/authoring");
+const entry = join(trusted, "src");
 const dist = join(trusted, "dist");
 const opener = join(trusted, process.platform === "darwin" ? "open" : "xdg-open");
 const marker = join(trusted, "opened");
 const env = { ...process.env, PATH: trusted, KEXEDIT_PRESENTATION_BUN: process.execPath,
-    KEXEDIT_PRESENTATION_COMPANION: join(entry, "presentation-companion.ts") };
+    KEXEDIT_PRESENTATION_COMPANION: join(entry, "capture/presentation-companion.ts") };
 const start = (...options: string[]) => Bun.spawn([native, "host", ride, "--target", target, ...options],
     { cwd: caller, env, stdout: "pipe", stderr: "pipe" });
 const children: ReturnType<typeof start>[] = [];
@@ -61,12 +61,13 @@ const failedStart = async (diagnostic: RegExp) => {
 };
 
 try {
-    await mkdir(entry, { recursive: true });
+    await mkdir(join(entry, "capture"), { recursive: true });
+    await mkdir(join(entry, "authoring"), { recursive: true });
     await mkdir(join(caller, "dist"), { recursive: true });
     await Bun.write(join(caller, "dist/index.html"), "untrusted caller build");
     await symlink(join(import.meta.dir, "../node_modules"), join(trusted, "node_modules"));
-    for (const file of ["presentation-companion.ts", "host-view.ts", "host-view-route.ts"])
-        await copyFile(join(import.meta.dir, "../src/authoring", file), join(entry, file));
+    for (const file of ["capture/presentation-companion.ts", "authoring/host-view.ts", "authoring/host-view-route.ts"])
+        await copyFile(join(import.meta.dir, "../src", file), join(entry, file));
     await copyFile(join(import.meta.dir, "../src/authoring/first-drop.kex"), ride);
     await writeFile(opener, `#!/bin/sh\nprintf '%s' "$1" > '${marker}'\n`);
     await chmod(opener, 0o700);

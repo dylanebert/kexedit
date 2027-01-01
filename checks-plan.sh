@@ -103,7 +103,7 @@ select_checks() {
         # Capture shares edit state and staging; the viewer shares Get serialization.
         case "$path" in
             scripts/build-native-cli.sh|bin/kexedit|scripts/native-inspection.ts|tests/native-host-view.ts|\
-            src/authoring/presentation-companion.ts|src/authoring/capture.ts|src/authoring/host-view*.ts)
+            src/capture/presentation-companion.ts|src/capture/capture.ts|src/authoring/host-view*.ts)
                 native_presentation=native-presentation ;;
         esac
         case "$path" in
@@ -133,7 +133,7 @@ select_checks() {
             tests/native-documents.check.ts|tests/native-launcher.sh) native_cli=native-cli ;;
             scripts/build-native-cli.sh|bin/kexedit|scripts/native-inspection.ts)
                 native_cli=native-cli; application=application; browser=browser ;;
-            tests/native-host-view.ts|src/authoring/presentation-companion.ts|tests/native-windows.ps1|scripts/windows_blood.py) ;;
+            tests/native-host-view.ts|src/capture/presentation-companion.ts|src/capture/capture.ts|tests/native-windows.ps1|scripts/windows_blood.py) ;;
             checks-plan.sh|tests/check-selection.sh) ;; # contracts are scheduled by checks.sh
             README.md|docs/*.md|CONTRIBUTING.md|AGENTS.md|\
             oracle/rust-core/*.md|tests/driven-policy/README.md|tests/resolved-march/README.md) ;;
@@ -144,7 +144,6 @@ select_checks() {
             src/authoring/view-*.ts|scripts/build-view-wasm.sh) application=application; gpu=gpu; browser=browser ;;
             src/testing/legacy-ride.ts|src/testing/sampled-ride.ts|src/testing/*-scene.ts) application=application; gpu=gpu ;;
             src/authoring/saved-input.ts|src/timeline/*.test.ts) application=application ;;
-            src/authoring/*.gpu.test.ts) application=application; gpu=gpu ;;
             tests/preload.ts) core=blood-core; application=application; gpu=gpu ;;
             src/authoring/preload.ts) printf '%s\n' "$all"; return ;;
             tests/driven-policy/*|tests/resolved-march/*) core=blood-core; focus=focus ;;

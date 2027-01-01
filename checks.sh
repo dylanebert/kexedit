@@ -140,7 +140,7 @@ case "${1:-}" in
                 native-presentation)
                     build_native
                     bun tests/native-host-view.ts "$binary"
-                    if [[ $tiers != *' gpu '* ]]; then capture_checks src/authoring/capture.gpu.test.ts; fi
+                    if [[ $tiers != *' gpu '* ]]; then capture_checks src/capture/capture.gpu.test.ts; fi
                     if [[ $tiers != *' browser '* ]]; then
                         if [[ -n ${KEXEDIT_BROWSER_ADAPTER:-} ]]; then
                             browser_checks tests/editor.e2e.ts --grep 'built first drop renders on the granted device and accepts input @host-editor$'
