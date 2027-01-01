@@ -38,6 +38,11 @@ test "fitted turn reopens with fixed holds, load-dependent coast and free closur
         let angle = -lateral*g/a*(10.0/v).ln()
         assert heading <= angle+bound && angle-heading <= -lateral*g*(1.0/v-0.1)/100.0+bound
         let graph = decode_graph(bytes)?
+        // Translate every anchor together, including the bridge target.
+        for i in 0..graph.nodes.len() { graph.nodes[i].point[0] -= 2000000.0 }
+        graph.state.initial.position.x += 2000000.0
+        let moved = reconstruct(graph,direct_graph(graph)?)?
+        assert moved.length == replay.length && moved.state.constants.friction == replay.constants.friction
         for i in 0..graph.nodes.len() { if graph.nodes[i].kind == 4 { graph.nodes[i].point[0] += 1.0 } }
         let direct = direct_graph(graph)?
         let refused = try { let _ = reconstruct(graph,direct)?; false } catch { NoFit {} => true }

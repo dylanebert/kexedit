@@ -599,7 +599,7 @@ function writeAcceleratingRoll() {
     // zero, so only the roll angle changes the gravity projection.
     writeFileSync(join(cwd, acceleratingRoll), JSON.stringify({
         kex: 1, version: 6, length: 2,
-        initial: { position: [0, 0, 0], rotation: [0, 0, 0, 1], speed: 2.125 },
+        initial: { position: [1.25, 3.5, -2e6], rotation: [0, 0, 0, 1], speed: 2.125 },
         constants: { g: 8, heartToCom: 0, mass: 1, friction: 0, drag: 0 },
         lanes: {
             pitch: [{ start: 0, end: 2, quantity: "pitchRadPerSecond", values: [0, 0] }],
@@ -611,13 +611,16 @@ function writeAcceleratingRoll() {
 }
 function checkAnalyticTrace() {
     const rows = traceRows(run(trace([acceleratingRoll])).output, "Verdict: complete\nTicks: 2 of 2", 2);
+    const solved = parseSolve(run(solve([acceleratingRoll])).output);
+    assert.deepEqual(solved.endpoint.position, [1.25, 3.5, -2e6 - 0.09375]);
+    assert.equal(solved.extremes.height.min.value, 3.5);
     // Analytic straight translation under constant acceleration, with body
     // roll about forward (-Z): 0.08 radians after step 0, then held.
     for (const [tick, z, angle, speed, accel] of [
         [0, 0, 0, 2.125, 200], [1, -0.03125, 0.08, 4.125, 200], [2, -0.09375, 0.08, 8.375, 425],
     ]) {
         const row = rows[tick];
-        assert.deepEqual(row.slice(2, 10), [0, 0, z, 0, 0, angle ? Math.fround(-Math.sin(angle / 2)) : 0,
+        assert.deepEqual(row.slice(2, 10), [1.25, 3.5, -2e6 + z, 0, 0, angle ? Math.fround(-Math.sin(angle / 2)) : 0,
             Math.fround(Math.cos(angle / 2)), speed], `analytic trace pose and speed at ${tick}`);
         assert(Math.abs(row[10] - Math.cos(angle)) < 1e-9, `analytic normal load at ${tick}`);
         assert(Math.abs(row[11] + Math.sin(angle)) < 5e-9, `analytic lateral load at ${tick}`);

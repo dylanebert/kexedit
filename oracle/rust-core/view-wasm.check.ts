@@ -42,11 +42,20 @@ const release = pins<ReleasePin>("saved-ride-release");
 const pick = (fixtures: MotionPin[], name: string) => fixtures.find(p => p.name === name)!;
 
 function packed(actual: Float32Array, rows: number[], patches: Patch, label: string,
-    stride: number, field: (lane: number) => string) {
+    stride: number, field: (lane: number) => string, origin: readonly number[]) {
     const expected = Float32Array.from(rows);
     for (const [i, value] of patches) expected[i] = Number(value);
     expect(actual.length, `${label} lane count`).toBe(expected.length);
     for (let i = 0; i < actual.length; i++) {
+        const axis = i % stride;
+        if (axis < 3 && !Object.is(origin[axis], 0)) {
+            // The pins packed world coordinates. These fixtures stay below 8 m
+            // per axis: half an ulp <= 2^-22 m. Each side packs a tick and
+            // at most one Hermite result (convex endpoint position weights).
+            const residual = Math.abs(actual[i] + origin[axis] - expected[i]);
+            expect(residual, `${label} world coordinate ${i}`).toBeLessThanOrEqual(4 * 2 ** -22);
+            continue;
+        }
         if (!Object.is(actual[i], expected[i])) {
             throw new Error(`${label} row ${Math.floor(i / stride)} ${field(i % stride)}: expected ${expected[i]}, got ${actual[i]}`);
         }
@@ -61,7 +70,8 @@ function rejects(run: () => unknown, diagnostic: string, label = diagnostic) {
 }
 
 function verify(actual: SolvedRide, pin: MotionPin) {
-    const { version, constants } = JSON.parse(pin.text);
+    const { version, constants, initial } = JSON.parse(pin.text);
+    expect(actual.origin).toEqual(initial.position);
     const expected = release.find(p => p.version === version && p.name === pin.name)!;
     const label = `v${version} ${pin.name}`;
     expect(actual.version, `${label} version`).toBe(version);
@@ -73,12 +83,12 @@ function verify(actual: SolvedRide, pin: MotionPin) {
     }
     expect(actual.trajectory.header, `${label} header`).toEqual(header);
     expect(actual.refusal, `${label} refusal`).toEqual(pin.refusal ?? undefined);
-    packed(actual.trajectory.ticks, pin.rows, expected.execution ?? expected.policy, `${label} ticks`, TICK_FLOATS, laneOf);
+    packed(actual.trajectory.ticks, pin.rows, expected.execution ?? expected.policy, `${label} ticks`, TICK_FLOATS, laneOf, actual.origin);
     if (pin.path) {
         expect(actual.path?.generation, `${label} generation`).toBe(1);
         expect(actual.path?.path.header, `${label} path header`).toEqual(pin.path.header);
         packed(actual.path!.path.poses, pin.path.poses, expected.path, `${label} path`, POSE_FLOATS,
-            k => ["x", "y", "z", "w", "qx", "qy", "qz", "qw"][k]);
+            k => ["x", "y", "z", "w", "qx", "qy", "qz", "qw"][k], actual.origin);
     } else expect(actual.path, `${label} initial-only path`).toBeUndefined();
 }
 

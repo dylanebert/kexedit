@@ -19,11 +19,12 @@ def invoke(data, *args, status=0, warning=b''):
 ride = json.loads((root / 'oracle/rust-core/canonical/straight.kex').read_bytes())
 span = ride['spans'][0]
 ride['initial']['speed'] = span['target'][0]['value'] = 25
+origin = ride['initial']['position'] = [2000000.01, -2000000.02, 1e16]
 span['end'] = 8
 data = json.dumps(ride).encode() + b'\n'
 assert invoke(data, '--import') == data
 q = [0, 0, 0, 1]
-preview = dict(end='complete', tick=8, reason=None, path=dict(
+preview = dict(origin=origin, end='complete', tick=8, reason=None, path=dict(
     spacing=0.5, poses=[[0, 0, -i/2, 0, *q] for i in range(5)]))
 assert json.loads(invoke(data, '--preview')) == preview
 full = json.loads(invoke(data))
@@ -45,7 +46,7 @@ assert short['cars'] == [] and len(short['ticks']) == 8 and short['path']
 ride['initial']['speed'] = 4  # forces undefined below 5 m/s; no execution
 assert json.loads(invoke(json.dumps(ride).encode())) == dict(
     end='unsatisfiable', tick=0, reason='Forces(SpeedMagnitude): need 5.0, have 4.0',
-    path=None, ticks=[], cars=[])
+    origin=origin, path=None, ticks=[], cars=[])
 
 # Level coast: 0.125 m/s less 0.01 m/s each tick from rolling friction.
 stall = json.loads(invoke((root / 'src/authoring/stalled.kex').read_bytes()))

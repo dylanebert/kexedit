@@ -32,7 +32,7 @@ test "all six schemas preserve level cruise across unit and drive handoffs" {
         assert p.verdict is .Complete && p.accepted.len() == 8
         for t in 0..8 {
             let s = p.accepted[t].end
-            assert s.speed == 12.5 && s.position.x == 1.0 && s.position.y == 2.0 && s.position.z == 3.0-(t+1).to_f64()/8.0
+            assert s.speed == 12.5 && s.position.x == 0.0 && s.position.y == 0.0 && s.position.z == 0.0-(t+1).to_f64()/8.0
             let input = sample(ride,t.to_i64())?
             if i == 3 && t >= 3 { assert input.pitch.quantity == "pitchRadPerMeter" }
             else if i == 2 { assert input.pitch.quantity == "pitchRadPerSecond" }

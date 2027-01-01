@@ -35,6 +35,14 @@ for (const target of ["native", "wasm"] as const) {
     }
     const text = (doc: string, ops?: string) => String.fromCharCode(...run(doc, ops));
 
+    test(`${target}: translating a ride leaves every local row and the refusal unchanged`, () => {
+        const ride = brake();
+        const reference = run(JSON.stringify(ride));
+        assert.deepEqual(reference.slice(0, 4), [5, 3, 2, 1]);
+        ride.initial.position = [2e6, -2e6, 1e16];
+        assert.deepEqual(run(JSON.stringify(ride)), reference);
+    });
+
     test(`${target}: saved straight drive uses the normalized frame before packing`, () => {
         for (const [rotation, direction] of [
             [[0, 1, 0, 0], [0, 0, 1]],
@@ -143,7 +151,7 @@ for (const target of ["native", "wasm"] as const) {
         const ticks = rows.slice(34, 82), poses = rows.slice(82, -3);
         assert.equal(poses.length, 4 * 8);
         function frame(row: number[], distance: number, angle: number) {
-            assert.deepEqual(row.slice(0, 4), [1, 2, 3 - distance, 0]);
+            assert.deepEqual(row.slice(0, 4), [0, 0, 0 - distance, 0]);
             // Unit components: endpoint rounding <= 2^-25. Midpoint is
             // normalized endpoint sum (norm > 1.99), then rounded again.
             const q = [0, 0, -Math.sin(angle/2), Math.cos(angle/2)];

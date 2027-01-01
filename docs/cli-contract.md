@@ -37,6 +37,10 @@ tail. V5 shapes are evaluated at the step midpoint.
 length. Extrema give the minimum and maximum with their tick indices (`@N`).
 Numbers round-trip, including `-0`, and may use decimal exponents.
 
+`solve` and `trace` report world positions. The saved origin is added to
+packed local displacements in binary64. At large offsets, subtracting two
+world positions can lose motion. Use the local runtime streams for geometry.
+
 The endpoint is the last good row, even after a refusal. Position and omega
 are in x, y, z order; rotation is a unit quaternion in x, y, z, w order.
 Omega gives pitch, yaw and roll rates about local +X, +Y and −Z. Acceleration
@@ -59,7 +63,7 @@ use [the inspection parser](../scripts/native-inspection.ts) for `solve`,
 
 For `trace`, read the verdict and extent first, then pass the header (the
 line starting with `tick,`) and all following lines to a CSV reader. Tick N
-is N/100 seconds from the start. Positions, quaternion components and
+is N/100 seconds from the start. Quaternion components and
 signed speed round-trip to the packed motion rows; loads use the same
 calculation as zero-offset `observe`. The table retains repeated positions
 and the initial pose and speed even on immediate refusal. Empty load fields
@@ -131,7 +135,7 @@ Usage: kexedit trace <ride>
 
 Print the verdict and tick extent, then CSV from tick 0 through the last
 solved tick, including stationary ticks. Time is tick / 100 seconds.
-Pose is the reference heart position in meters and quaternion in xyzw order.
+Pose is the reference heart’s world position in meters and quaternion in xyzw order.
 Speed is signed in m/s; loads are in units of the ride's gravity.
 Loads use the incoming step at each arrival, or the first accepted step at
 tick 0. If no step was accepted, the initial row has empty load fields.

@@ -53,7 +53,14 @@ fn write_solve(prefix: kinematics.Prefix, preview: bool) needs { std.sys.Stdio }
         .Stalled { need,have,.. } => ("stalled",reason("Energy",need,have)),
         .UnsatisfiableSpeedMagnitude { need,have,.. } => ("unsatisfiable",reason("Forces(SpeedMagnitude)",need,have))
     }
-    let out = "{\"end\":\"$end\",\"tick\":$n,\"reason\":$why,\"path\":"
+    let o = prefix.origin
+    let out = "{\"origin\":["
+    std.text.push_f64_shortest(mut out,o.x)
+    out.push(",")
+    std.text.push_f64_shortest(mut out,o.y)
+    out.push(",")
+    std.text.push_f64_shortest(mut out,o.z)
+    out.push("],\"end\":\"$end\",\"tick\":$n,\"reason\":$why,\"path\":")
     if path is .Some(p) {
         out.push("{\"spacing\":")
         std.text.push_f64_shortest(mut out,p.spacing)

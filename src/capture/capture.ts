@@ -57,7 +57,8 @@ export async function renderRide(text: string) {
         // transport stays at tick zero while simulation places the train and the orbit snaps.
         world.step(0);
         await world.frameFence;
-        openSceneRide(world, read, text);
+        const solved = read(text);
+        openSceneRide(world, () => solved, text);
         world.step(1 / 60);
         const constructionError = await settleBlitz(world);
         if (constructionError) throw new Error(constructionError);
@@ -65,7 +66,8 @@ export async function renderRide(text: string) {
         await world.frameFence;
         const { translation, rotation } = world.storage(Transform);
         camera = {
-            position: [translation.x.get(eid), translation.y.get(eid), translation.z.get(eid)],
+            // The editor renders camera and ride in the same local frame.
+            position: [translation.x, translation.y, translation.z].map((axis, i) => solved.origin[i] + axis.get(eid)),
             rotation: [rotation.x.get(eid), rotation.y.get(eid), rotation.z.get(eid), rotation.w.get(eid)],
             fov: world.storage(Camera).fov.get(eid),
         };

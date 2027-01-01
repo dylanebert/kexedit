@@ -49,7 +49,9 @@ test("opening capture fits all four cars on a 1.86 m solved straight", async () 
     const dir = await mkdtemp("/tmp/kex-short-capture-");
     try {
         const ride = join(dir, "short.kex"), output = join(dir, "short.png");
-        const bytes = JSON.stringify(straightRates(93));
+        const straight = straightRates(93);
+        const position = [2e6, 5, -2e6];
+        const bytes = JSON.stringify({ ...straight, initial: { ...straight.initial, position } });
         await writeFile(ride, bytes);
         expect((await publishedPath(bytes)).header.length).toBeCloseTo(1.86, 5);
         const result = run(dir, cli, undefined, "capture", ride, "--output", output);
@@ -58,7 +60,7 @@ test("opening capture fits all four cars on a 1.86 m solved straight", async () 
         const image = PNG.sync.read(await readFile(output));
         for (const station of [3.675, 1.225, -1.225, -3.675]) {
             for (const x of [-0.75, 0.75]) for (const y of [-1.175, 0.175]) for (const z of [-1.1, 1.1]) {
-                const [px, py] = pixel([x, y, z - station], receipt);
+                const [px, py] = pixel([position[0] + x, position[1] + y, position[2] + z - station], receipt);
                 expect(px, `car ${station}, corner (${px}, ${py})`).toBeGreaterThan(2);
                 expect(px).toBeLessThan(receipt.width - 3);
                 expect(py).toBeGreaterThan(2);

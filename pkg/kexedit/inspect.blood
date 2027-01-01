@@ -72,8 +72,9 @@ fn observation(mut out: str, value: Option<Loads>, tick: i64, offset: f64) fails
     }
 }
 
-fn trace(mut out: str, rows: [f32], h: kinematics.Header, result: kinematics.Verdict) fails { Failure } {
+fn trace(mut out: str, rows: [f32], h: kinematics.Header, p: kinematics.Prefix) fails { Failure } {
     out.push("tick,time_s,x_m,y_m,z_m,qx,qy,qz,qw,speed_mps,normal_g,lateral_g,longitudinal_g\n")
+    let origin = [p.origin.x,p.origin.y,p.origin.z]
     for tick in 0..h.count {
         std.text.push_u64(mut out,tick)
         out.push(",")
@@ -81,9 +82,10 @@ fn trace(mut out: str, rows: [f32], h: kinematics.Header, result: kinematics.Ver
         for k in 0..9 {
             if k == 3 { continue }
             out.push(",")
-            std.text.push_f64_shortest(mut out,rows[16*tick+k].to_f64())
+            let x = rows[16*tick+k].to_f64()
+            std.text.push_f64_shortest(mut out,if k < 3 { origin[k]+x } else { x })
         }
-        if kinematics.at_tick(rows,result,h.constants.g,tick.to_f64()) is .Some(o) {
+        if kinematics.at_tick(rows,p.verdict,h.constants.g,tick.to_f64()) is .Some(o) {
             let loads = [o.normal,o.lateral,o.longitudinal]
             let names = ["normal","lateral","longitudinal"]
             for i in 0..3 {
@@ -113,7 +115,7 @@ fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
     try {
         let rows = Vec.filled<f32>((p.accepted.len()+1)*16,0.0)
         let h = kinematics.publish(p,.Bits64,mut rows)?
-        if request is .Trace { let out = verdict(p)?; trace(mut out,rows,h,p.verdict)?; return out }
+        if request is .Trace { let out = verdict(p)?; trace(mut out,rows,h,p)?; return out }
         // Unlike trace, solve and observe require a feasible path allocation.
         let _ = kinematics.execution_capacity(p.length,rows,0.5)?
         if request is .Observe { tick,offset } {

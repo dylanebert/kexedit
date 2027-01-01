@@ -93,7 +93,9 @@ fn reconstruct(g: LegacyGraph, doc: Conversion) -> Conversion fails { NoFit } {
     for r in doc.lanes.speed { if r.prescription is .Free { first = r.start; end = r.end; break } }
     if first == end { fail NoFit {} }
     let c = doc.state.constants
-    let start = march(doc.state.initial,commands[0..first],c)?
+    let initial = doc.state.initial.clone()
+    initial.position = math.DVec3.new(0.0,0.0,0.0)
+    let start = march(initial,commands[0..first],c)?
     start.distance = 0.0
     let guide = read_guide(coast,commands[first..end])?
     let reference = calibrate(guide,start,mut c,brake.point[13])?
@@ -101,7 +103,7 @@ fn reconstruct(g: LegacyGraph, doc: Conversion) -> Conversion fails { NoFit } {
     let w = fit(false,reference,spans,c)?
     let s = start.clone()
     for command in w { s = fit_step(s,fit_shape(false,command),.Free,c)? }
-    let anchor = math.DVec3.new(-brake.point[0],brake.point[1],brake.point[2])
+    let anchor = math.DVec3.new(-brake.point[0],brake.point[1],brake.point[2]).sub(doc.state.initial.position)
     let miss = s.position.distance(anchor)
     if !miss.is_finite() { fail NoFit {} }
     let old: Option<kinematics.State> = try { .Some(march(start,commands[first..end],doc.state.constants)?) } catch { NoFit {} => .None }
@@ -109,7 +111,7 @@ fn reconstruct(g: LegacyGraph, doc: Conversion) -> Conversion fails { NoFit } {
     let brake_end = march(s,commands[end..commands.len()],c)?
     let used = first+w.len()+(commands.len()-end)
     if used >= 1000000 { fail NoFit {} }
-    let closure = close_bridge(brake_end,doc.state.initial,c,1000000-used)?
+    let closure = close_bridge(brake_end,initial,c,1000000-used)?
     let out = Conversion { state: doc.state.clone(),length: 0,lanes: empty_lanes() }
     out.state.constants.friction = c.friction
     try {

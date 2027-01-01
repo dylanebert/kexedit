@@ -17,6 +17,8 @@ pub enum EvaluationError { Length, Rate, GeometryCruise, NonfiniteForceRate }
 
 pub struct Prefix {
     pub length: u64
+    // Positions are displacements from this world origin, in world axes.
+    pub origin: math.DVec3
     pub initial: State
     pub rate: f64
     pub constants: Constants
@@ -45,6 +47,8 @@ pub fn evaluate_prefix(length: f64, initial: State, intents: [Intent], rate: f64
     if intents.len() == 0 || length != intents.len().to_f64() { fail .Length }
     if !rate.is_finite() || rate <= 0.0 { fail .Rate }
     let accepted = Vec.new<Accepted>()
-    let verdict = march(initial, intents, rate, c, mut accepted)?
-    Prefix { length: intents.len(), initial: initial.clone(), rate, constants: c, accepted, verdict }
+    let local = initial.clone()
+    local.position = math.DVec3.new(0.0,0.0,0.0)
+    let verdict = march(local, intents, rate, c, mut accepted)?
+    Prefix { length: intents.len(), origin: initial.position, initial: local, rate, constants: c, accepted, verdict }
 }

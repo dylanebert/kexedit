@@ -7,6 +7,8 @@ export interface SolvedRide {
     converted?: boolean;
     warning?: string;
     version: number;
+    /** World translation of the entire scene. Camera, ticks, path and cars share local axes. */
+    origin: Vec3;
     /** Authored length, including any unsolved tail. */
     length: number;
     trajectory: Trajectory;
@@ -33,6 +35,7 @@ interface Header {
     warning: string | null;
     version: number;
     length: number;
+    origin: Vec3;
     trajectory: TrajectoryHeader;
     path: { generation: number; header: PathHeader } | null;
     refusal: (WireRefusal & { need: string; have: string }) | null;
@@ -151,7 +154,7 @@ function reader(wasm: ReturnType<typeof session>) {
             const observationBytes = h.trajectory.count * OBSERVATION_FLOATS * Float64Array.BYTES_PER_ELEMENT;
             const owner = { handle: result };
             const published: SolvedRide = {
-                version: h.version, length: h.length,
+                version: h.version, length: h.length, origin: h.origin,
                 ...(h.converted && { converted: true }), ...(h.warning && { warning: h.warning }),
                 lanes: JSON.parse(decoder.decode(bytes(result, 4))),
                 trajectory: readTrajectory({ header: h.trajectory, ticks: floats(result, 1) }),

@@ -55,13 +55,13 @@ pub fn evaluate_candidate(d: Document) -> Replay fails { ReplayError,Refused } {
 }
 
 @derive(Copy)
-pub struct Pose { pub position: math.DVec3, pub rotation: math.DQuat, pub speed: f64 }
+pub struct Pose { pub origin: math.DVec3, pub position: math.DVec3, pub rotation: math.DQuat, pub speed: f64 }
 @derive(Copy)
 pub struct PoseError { pub meters: f64, pub radians: f64, pub mps: f64 }
 
 fn row_pose(r: Replay, i: u64) -> Pose {
     let s = r.ticks[i*16..i*16+9]
-    Pose { position: math.DVec3.new(s[0].to_f64(),s[1].to_f64(),s[2].to_f64()),
+    Pose { origin: r.prefix.origin, position: math.DVec3.new(s[0].to_f64(),s[1].to_f64(),s[2].to_f64()),
         rotation: math.DQuat { x: s[4].to_f64(),y: s[5].to_f64(),z: s[6].to_f64(),w: s[7].to_f64() },speed: s[8].to_f64() }
 }
 
@@ -85,7 +85,7 @@ fn normalized(q: math.DQuat) -> [f64;4] {
 }
 
 pub fn pose_error(a: Pose,b: Pose) -> PoseError {
-    let p = a.position.sub(b.position)
+    let p = a.origin.sub(b.origin).add(a.position.sub(b.position))
     let x = normalized(a.rotation)
     let y = normalized(b.rotation)
     let diff = norm4([x[0]-y[0],x[1]-y[1],x[2]-y[2],x[3]-y[3]])
@@ -141,7 +141,7 @@ fn interpolate_pose(r: Replay,end: u64,x: f64,time: bool) -> Option<Pose> {
     let v = 1.0-u
     let h = math.DQuat { x: v*p.x+w*q.x,y: v*p.y+w*q.y,z: v*p.z+w*q.z,w: v*p.w+w*q.w }
     let n = h.length()
-    .Some(Pose { position: a.position.scale(v).add(b.position.scale(u)),speed: mix_value(a.speed,b.speed,u),
+    .Some(Pose { origin: a.origin, position: a.position.scale(v).add(b.position.scale(u)),speed: mix_value(a.speed,b.speed,u),
         rotation: math.DQuat { x: h.x/n,y: h.y/n,z: h.z/n,w: h.w/n } })
 }
 

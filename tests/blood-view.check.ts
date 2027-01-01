@@ -13,7 +13,9 @@ const text = JSON.stringify(straight);
 
 test("car coordinates survive a later placement, memory growth and disposal", () => {
     const read = createSavedRideReader(new WebAssembly.Module(binary));
-    const ride = read(text);
+    const position = [2e6 + 0.01, -2e6, 1e16];
+    const ride = read(JSON.stringify({ ...straight, initial: { ...straight.initial, position } }));
+    expect(ride.origin).toEqual(position);
     // Level, lossless, 25 m/s at 100 Hz: exactly one meter along -Z.
     // The axles straddle the station symmetrically even beyond either end.
     const nose = ride.placeCar(4, 2, 1, [1, 2, 3]);

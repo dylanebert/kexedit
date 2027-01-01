@@ -84,10 +84,14 @@ fn solution(p: kinematics.Prefix,rows: [f32],g: f64) -> Solution fails { Failure
     let .Some(e) = kinematics.extrema(rows,g) else { fail invalid_result() }
     let r = rows[rows.len()-16..]
     let endpoint = Endpoint {
-        position: vector(r[0..3]),rotation: vector(r[4..8]),omega: vector(r[10..13]),
+        position: [p.origin.x+r[0].to_f64(),p.origin.y+r[1].to_f64(),p.origin.z+r[2].to_f64()],
+        rotation: vector(r[4..8]),omega: vector(r[10..13]),
         speed: r[8].to_f64(),distance: r[9].to_f64(),a: r[13].to_f64()
     }
-    let extremes = Extremes { height: bounds_of(e.height),speed: bounds_of(e.speed),normal: bounds_of(e.normal),lateral: bounds_of(e.lateral) }
+    let height = bounds_of(e.height)
+    height.min.value += p.origin.y
+    height.max.value += p.origin.y
+    let extremes = Extremes { height,speed: bounds_of(e.speed),normal: bounds_of(e.normal),lateral: bounds_of(e.lateral) }
     Solution { result: outcome(p),endpoint,extremes }
 }
 

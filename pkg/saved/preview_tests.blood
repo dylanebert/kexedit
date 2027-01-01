@@ -22,6 +22,15 @@ test "the saved frame determines entry loads even without travel" {
     assert o.lateral == 1.0 && o.normal == 0.0 && o.longitudinal == 0.0
 }
 
+test "preview compares displacements and origin differences before world rounding" {
+    let d = driven_straight()?
+    d.state.initial.position.z = 1e16
+    let a = preview(d)?
+    d.state.initial.position.z += 2.0
+    let b = preview(d)?
+    assert pose_error(row_pose(a,0),row_pose(b,1)).meters == 1.875
+}
+
 test "preview keeps refused origins but never measures an unsolved tick" {
     let d = shaped(envelope(straight())?.fields)?
     d.state.initial.rotation = math.DQuat { x: 0.0,y: 1.00009,z: 0.0,w: 0.0 }
@@ -36,6 +45,7 @@ test "preview keeps refused origins but never measures an unsolved tick" {
                 else { assert replay.prefix.verdict is .Stalled { tick: 0,.. } }
                 assert pose_at(replay,0) is .Some(_) && pose_at(replay,1) is .None
                 assert replay.ticks[5] == 1.0
+                assert replay.prefix.origin.z == 3.0 && replay.ticks[2] == 0.0
                 assert at_time(replay,0.0) is .None
                 true
             }, _ => ?
@@ -132,7 +142,7 @@ test "preview station preference ignores speed but the exit still requires all t
     fast.ticks[23] = -1.0
     fast.ticks[41] = 0.0
     let .Some(mid) = at_station(fast,1,0.125)? else { assert false; return }
-    assert mid.rotation.w == 1.0 && mid.position.z == 2.875
+    assert mid.rotation.w == 1.0 && mid.position.z == -0.125
     let .Some(knot) = at_time(fast,0.01) else { assert false; return }
     assert knot.rotation.w == -1.0
     assert at_station(fast,1,0.375)? is .None
@@ -152,7 +162,7 @@ test "preview zero hold removes whole excursions only, preserving nonzero neighb
     let edited = zero_lateral_hold(d,10,40)?
     assert edited.transitions.len() == 1 && edited.transitions[0].to == -0.5
     let p = solve(edited)?
-    for i in 0..50 { assert p.accepted[i].end.position.z == 3.0-(i+1).to_f64()/8.0 }
+    for i in 0..50 { assert p.accepted[i].end.position.z == 0.0-(i+1).to_f64()/8.0 }
 }
 
 test "preview poll resolution brackets a convex optimum despite rejected negative trials" {

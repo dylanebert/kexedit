@@ -40,7 +40,7 @@ fn publish(input: [u8]) -> Response {
         let h = kinematics.publish(prefix,.Bits32,mut ticks)?
         let path = kinematics.spatial_path(prefix.length,ticks)?
         if path is .Some(p) { kinematics.validate_path(p)? }
-        let info = header(version,prefix.length,warning,h,prefix.verdict,path)
+        let info = header(version,prefix,warning,h,path)
         let wire = if ride is .Regions { lanes: data,.. } { lanes(data,version) }
                    else { lanes(saved.regions(ride)?,version) }
         return .Success(Published { header: info, lanes: wire, ticks, path,
