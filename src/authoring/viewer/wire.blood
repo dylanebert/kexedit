@@ -1,0 +1,90 @@
+namespace viewer
+
+fn number(x: f64) -> str {
+    let s = ""
+    std.text.push_f64_shortest(mut s,x)
+    s
+}
+
+fn samples(mut out: str, data: kinematics.Samples, transition: bool, limit: bool = false) {
+    if limit { out.push(",\"accelerationLimit\":") }
+    match data {
+        .Scalar(value) => {
+            if !limit { out.push(",\"value\":") }
+            std.text.push_f64_shortest(mut out,value)
+        },
+        .PerTick(values) => {
+            if !limit {
+                if transition { out.push(",\"transition\":true") }
+                out.push(",\"values\":")
+            }
+            out.push("[")
+            for i in 0..values.len() {
+                if i != 0 { out.push(",") }
+                std.text.push_f64_shortest(mut out,values[i])
+            }
+            out.push("]")
+        }
+    }
+}
+
+fn start_region(mut out: str, start: u64, end: u64, quantity: str) {
+    if start != 0 { out.push(",") }
+    out.push("{\"start\":$start,\"end\":$end,\"quantity\":\"$quantity\"")
+}
+
+fn angles(mut out: str, lane: [kinematics.Region<kinematics.Angular>], transition: bool) {
+    for r in lane {
+        start_region(mut out,r.start,r.end,r.prescription.quantity)
+        samples(mut out,r.prescription.samples,transition)
+        out.push("}")
+    }
+}
+
+fn lanes(l: kinematics.Lanes, version: u64) -> str {
+    let out = "{\"pitch\":["
+    angles(mut out,l.pitch,version != 6)
+    out.push("],\"yaw\":[")
+    angles(mut out,l.yaw,version != 6)
+    out.push("],\"roll\":[")
+    angles(mut out,l.roll,version != 6)
+    out.push("],\"speed\":[")
+    for r in l.speed {
+        match r.prescription {
+            .Free => start_region(mut out,r.start,r.end,"free"),
+            .Driven { target,accel } => {
+                start_region(mut out,r.start,r.end,"speedMps")
+                samples(mut out,target,version != 6)
+                samples(mut out,accel,false,true)
+            }
+        }
+        out.push("}")
+    }
+    out.push("]}")
+    out
+}
+
+fn refusal(reason: str, lane: str, tick: u64, need: f64, have: f64) -> (str,str) {
+    (reason.clone(),"{\"reason\":\"$reason\",\"tick\":$tick,\"need\":\"${number(need)}\",\"have\":\"${number(have)}\",\"lane\":$lane}")
+}
+
+fn header(version: u64, length: u64, warning: Option<str>, h: kinematics.Header, verdict: kinematics.Verdict, path: Option<kinematics.Path>) -> str {
+    let (reason,why) = match verdict {
+        .Complete => ("complete","null"),
+        .Stalled { tick,need,have } => refusal("stalled","\"energy\"",tick,need,have),
+        .UnsatisfiableSpeedMagnitude { tick,need,have } => refusal("unsatisfiable","\"forces\",\"quantity\":\"speed magnitude\"",tick,need,have)
+    }
+    let c = h.constants
+    let out = "{\"version\":$version,\"length\":$length,\"refusal\":$why"
+    if warning is .Some(w) { out.push(",\"converted\":true,\"warning\":${std.json.encode(w)}") }
+    else { out.push(",\"converted\":false,\"warning\":null") }
+    out.push(",\"trajectory\":{\"version\":${h.version},\"count\":${h.count},\"rate\":${number(h.rate)},\"endTick\":${h.end_tick},\"endReason\":\"$reason\"")
+    out.push(",\"constants\":{\"g\":${number(c.g)},\"heartToCom\":${number(c.heart_to_com)},\"mass\":${number(c.mass)},\"drag\":${number(c.drag)},\"friction\":${number(c.friction)}")
+    if c.heart_to_rail is .Some(rail) { out.push(",\"heartToRail\":${number(rail)}") }
+    out.push("}},\"path\":")
+    if path is .Some(p) {
+        out.push("{\"generation\":${p.generation},\"header\":{\"version\":${p.version},\"count\":${p.poses.len()},\"spacing\":${number(p.spacing)},\"length\":${number(p.length)},\"aux\":[]}}")
+    } else { out.push("null") }
+    out.push("}")
+    out
+}

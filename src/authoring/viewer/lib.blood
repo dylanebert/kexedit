@@ -1,0 +1,120 @@
+namespace viewer
+
+// JS owns aligned scratch until release. view_address only borrows storage
+// owned by the live box; JS copies each span before freeing that handle.
+extern service Memory {
+    fn alloc(n: u32, alignment: u32) -> u32 = "blood_alloc"
+    fn free(p: u32, n: u32) = "blood_free"
+    fn bytes(@ptr data: [u8]) -> u32 = "view_address"
+    fn units(@ptr data: [u16]) -> u32 = "view_address"
+    fn floats(@ptr data: [f32]) -> u32 = "view_address"
+    fn doubles(@ptr data: [f64]) -> u32 = "view_address"
+}
+
+@export("view_input_alloc") pub fn allocate(n: u32) -> u32 needs { Memory } { Memory.alloc(n,16) }
+@export("view_input_free") pub fn release(p: u32,n: u32) needs { Memory } { Memory.free(p,n) }
+
+struct Published {
+    header: str
+    lanes: str
+    ticks: Vec<f32>
+    path: Option<kinematics.Path>
+    verdict: kinematics.Verdict
+    gravity: f64
+    rate: f64
+}
+struct Owner { response: Response, car: Vec<f64>, query_error: str = "" }
+enum Response { Success { value: Published }, Error { diagnostic: Vec<u16> } }
+
+fn publish(input: [u8]) -> Response {
+    let error = try {
+        let (text,warning) = saved.ride_text(input)?
+        let ride = saved.open_saved_ride(text)?
+        let version = saved.version(ride)
+        let prefix = saved.solve_ride(ride)?
+        let ticks = Vec.filled<f32>(16*(prefix.accepted.len()+1),0.0)
+        let h = kinematics.publish(prefix,.Bits32,mut ticks)?
+        let path = kinematics.spatial_path(prefix.length,ticks)?
+        if path is .Some(p) { kinematics.validate_path(p)? }
+        let info = header(version,prefix.length,warning,h,prefix.verdict,path)
+        return .Success(Published { header: info, lanes: lanes(saved.regions(ride)?,version), ticks, path,
+            verdict: prefix.verdict, gravity: h.constants.g, rate: h.rate })
+    } catch {
+        saved.GraphError { diagnostic } => diagnostic,
+        saved.Invalid { diagnostic } => return .Error(diagnostic.clone()),
+        kinematics.PrescriptionError { diagnostic } => diagnostic,
+        kinematics.PublicationError { diagnostic } => diagnostic,
+        kinematics.CapacityError { diagnostic } => diagnostic,
+        kinematics.EvaluationError.Length => "ride source: expected one intent per authored tick and a positive integer length",
+        kinematics.EvaluationError.Rate => "ride source: expected finite positive rate",
+        kinematics.EvaluationError.GeometryCruise => "geometry: only driven forward cruise is supported",
+        kinematics.EvaluationError.NonfiniteForceRate => "forces: nonfinite angular rate"
+    }
+    .Error(std.utf16.utf8_to_utf16(error))
+}
+
+@export("view_solve") pub fn solve(input: [u8]) -> u64 { std.hot.box_new(Owner { response: publish(input), car: Vec.filled<f64>(7,0.0) }) }
+@export("view_result_free") pub fn dispose(handle: u64) { std.hot.box_drop<Owner>(handle) }
+
+fn span(address: u32, size: u64) -> u64 { (size << 32) | address.to_u64() }
+
+fn stream_of(response: Response, stream: u32) -> u64 needs { Memory } {
+    if response is .Error(d) { return if stream == 3 { span(Memory.units(d),2*d.len()) } else { 0 } }
+    let .Success(r) = response else { return 0 }
+    if stream == 0 { return span(Memory.bytes(r.header),r.header.len()) }
+    if stream == 1 { return span(Memory.floats(r.ticks),4*r.ticks.len()) }
+    if stream == 2 && r.path is .Some(p) { return span(Memory.floats(p.poses[0]),32*p.poses.len()) }
+    if stream == 4 { return span(Memory.bytes(r.lanes),r.lanes.len()) }
+    0
+}
+
+@export("view_result_span") pub fn stream(handle: u64, index: u32) -> u64 needs { Memory } {
+    let r = std.hot.box_take<Owner>(handle)
+    let result = stream_of(r.response,index)
+    std.hot.box_put(handle,r)
+    result
+}
+
+@export("view_car_pose") pub fn car(handle: u64, tick: u32, noseward: f64, wheelbase: f64, x: f64, y: f64, z: f64) -> u32 needs { Memory } {
+    let r = std.hot.box_take<Owner>(handle)
+    let address = 0u32
+    if r.response is .Success(s) && s.path is .Some(p) && tick.to_u64() < p.stations.len() {
+        let pose = kinematics.place_asset(p,tick.to_u64(),noseward,wheelbase,math.DVec3.new(x,y,z))
+        let v = pose.position
+        let q = pose.rotation
+        let values = [v.x,v.y,v.z,q.x,q.y,q.z,q.w]
+        for i in 0..7 { r.car[i] = values[i] }
+        address = Memory.doubles(r.car)
+    }
+    std.hot.box_put(handle,r)
+    address
+}
+
+// The reader allocates five aligned doubles per retained row, including tick zero.
+fn observe(r: Published, offset: f64, output: std.ffi.MutPtr<f64>) needs { std.Unsafe } fails { kinematics.QueryError } {
+    let reader = kinematics.stations(r.ticks,r.verdict,r.gravity,r.rate,offset)?
+    for i in 0..(r.ticks.len()/16) {
+        let row = match kinematics.read_station(reader,i.to_f64()) {
+            .None => [0.0f64,0.0,0.0,0.0,std.f64.NAN],
+            .Some(o) => [o.lateral,o.normal,o.longitudinal,o.roll_rad_per_second,o.speed_mps]
+        }
+        for j in 0..5 { output.write_at(5*i+j,row[j]) }
+    }
+}
+
+@export("view_observations") pub fn observations(handle: u64, offset: f64, output: std.ffi.MutPtr<f64>) -> u64 {
+    let r = std.hot.box_take<Owner>(handle)
+    let result = 0u64
+    provide { std.Unsafe, Memory } {
+        if r.response is .Success(s) {
+            try { observe(s,offset,output)? } catch {
+                e => {
+                    r.query_error = kinematics.query_message(e)
+                    result = span(Memory.bytes(r.query_error),r.query_error.len())
+                }
+            }
+        }
+    }
+    std.hot.box_put(handle,r)
+    result
+}

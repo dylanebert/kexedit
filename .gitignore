@@ -1,3 +1,4 @@
+src/authoring/viewer/target/
 node_modules
 dist
 .vite

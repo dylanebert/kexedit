@@ -38,19 +38,44 @@ interface Header {
     refusal: (WireRefusal & { need: string; have: string }) | null;
 }
 
+// Rust pointers are i32; Blood owns publications behind opaque std.hot i64 handles.
+type Handle = number | bigint;
 interface ViewExports extends WebAssembly.Exports {
     memory: WebAssembly.Memory;
     view_input_alloc(length: number): number;
     view_input_free(pointer: number, length: number): void;
-    view_solve(pointer: number, length: number): number;
-    view_result_span(handle: number, stream: number): bigint;
-    view_result_free(handle: number): void;
-    view_car_pose(handle: number, tick: number, noseward: number, wheelbase: number, x: number, y: number, z: number): number;
-    view_observations(handle: number, offset: number, output: number): bigint;
+    view_solve(pointer: number, length: number): Handle;
+    view_result_span(handle: Handle, stream: number): bigint;
+    view_result_free(handle: Handle): void;
+    view_car_pose(handle: Handle, tick: number, noseward: number, wheelbase: number, x: number, y: number, z: number): number;
+    view_observations(handle: Handle, offset: number, output: number): bigint;
 }
 
-const abandoned = new FinalizationRegistry<{ wasm: ViewExports; handle: number }>(
-    ({ wasm, handle }) => wasm.view_result_free(handle),
+// An escaping trap poisons the whole instance, including other live handles.
+// Detach before finally/finalization; neither may reenter a trapped allocator.
+function session(module: WebAssembly.Module) {
+    let live: ViewExports | undefined = new WebAssembly.Instance(module).exports as ViewExports;
+    if (typeof live.__wasm_call_ctors === "function") live.__wasm_call_ctors();
+    function call<T>(run: (wasm: ViewExports) => T): T {
+        if (!live) throw new Error("saved-ride instance trapped");
+        try { return run(live); } catch (error) { live = undefined; throw error; }
+    }
+    return {
+        get trapped() { return !live; },
+        get buffer() { return live!.memory.buffer; },
+        call,
+        allocate(length: number) {
+            if (length > 0xffffffff) throw new RangeError("saved-ride buffer exceeds wasm32");
+            const ptr = call(w => w.view_input_alloc(length)) >>> 0;
+            if (!ptr) throw new Error("saved-ride allocation failed");
+            return ptr;
+        },
+        release(ptr: number, length: number) { if (live) call(w => w.view_input_free(ptr, length)); },
+        free(handle: Handle) { if (live) call(w => w.view_result_free(handle)); },
+    };
+}
+const abandoned = new FinalizationRegistry<{ wasm: ReturnType<typeof session>; handle: Handle }>(
+    ({ wasm, handle }) => wasm.free(handle),
 );
 const OBSERVATION_FLOATS = 5;
 const encoder = new TextEncoder();
@@ -71,33 +96,46 @@ function readObservations(samples: Float64Array): ReadObservation {
 /** Create a synchronous saved-text reader from the trusted production module.
  * Each reader has its own unshared memory. Returned headers and streams belong
  * to the caller, never to the instance, even after a later solve or failure.
+ * A trap invalidates all live queries on this instance, not prepared readers.
+ * The next solve starts fresh; never replay an opaque handle on that instance.
  */
 export function createSavedRideReader(module: WebAssembly.Module): (text: string | Uint8Array) => SolvedRide {
-    const wasm = new WebAssembly.Instance(module).exports as ViewExports;
+    let current = session(module);
+    let read = reader(current);
+    return text => {
+        if (current.trapped) {
+            current = session(module);
+            read = reader(current);
+        }
+        return read(text);
+    };
+}
+
+function reader(wasm: ReturnType<typeof session>) {
     function spanBytes(span: bigint, alignment = 1): Uint8Array<ArrayBuffer> {
         const start = Number(span & 0xffffffffn), length = Number(BigInt.asUintN(64, span) >> 32n);
         if (start % alignment || length % alignment) throw new Error("misaligned saved-ride stream");
-        return new Uint8Array(wasm.memory.buffer, start, length);
+        return new Uint8Array(wasm.buffer, start, length);
     }
-    function bytes(handle: number, stream: number, alignment = 1): Uint8Array<ArrayBuffer> {
-        return spanBytes(wasm.view_result_span(handle, stream), alignment);
+    function bytes(handle: Handle, stream: number, alignment = 1): Uint8Array<ArrayBuffer> {
+        return spanBytes(wasm.call(w => w.view_result_span(handle, stream)), alignment);
     }
-    function floats(handle: number, stream: number): Float32Array<ArrayBuffer> {
+    function floats(handle: Handle, stream: number): Float32Array<ArrayBuffer> {
         // Copy bytes, not float values. No numerical conversion or WASM view escapes.
         return new Float32Array(bytes(handle, stream, Float32Array.BYTES_PER_ELEMENT).slice().buffer);
     }
-    return text => {
+    return (text: string | Uint8Array): SolvedRide => {
         // Do not let TextEncoder silently replace lone UTF-16 surrogates with U+FFFD.
         // JSON escape sequences are ASCII and go through unchanged.
         if (typeof text === "string" && /[\uD800-\uDFFF]/u.test(text)) throw new Error("ride text: expected Unicode scalar values");
         const input = typeof text === "string" ? encoder.encode(text) : text;
-        const ptr = wasm.view_input_alloc(input.length);
-        let result: number;
+        const ptr = wasm.allocate(input.length);
+        let result: Handle;
         try {
-            new Uint8Array(wasm.memory.buffer, ptr >>> 0, input.length).set(input);
-            result = wasm.view_solve(ptr, input.length);
+            new Uint8Array(wasm.buffer, ptr, input.length).set(input);
+            result = wasm.call(w => w.view_solve(ptr, input.length));
         } finally {
-            wasm.view_input_free(ptr, input.length);
+            wasm.release(ptr, input.length);
         }
         let retained = false;
         try {
@@ -126,28 +164,28 @@ export function createSavedRideReader(module: WebAssembly.Module): (text: string
                 observe(offsetMeters = 0) {
                     if (!owner.handle) throw new Error("saved-ride publication is disposed");
                     if (!Number.isFinite(offsetMeters)) throw new Error("offset: expected finite meters");
-                    const ptr = wasm.view_input_alloc(observationBytes);
+                    const ptr = wasm.allocate(observationBytes);
                     try {
-                        const error = wasm.view_observations(owner.handle, offsetMeters, ptr);
+                        const error = wasm.call(w => w.view_observations(owner.handle, offsetMeters, ptr));
                         if (error) throw new Error(decoder.decode(spanBytes(error)));
-                        const copy = new Uint8Array(wasm.memory.buffer, ptr >>> 0, observationBytes).slice();
+                        const copy = new Uint8Array(wasm.buffer, ptr, observationBytes).slice();
                         return readObservations(new Float64Array(copy.buffer));
                     } finally {
-                        wasm.view_input_free(ptr, observationBytes);
+                        wasm.release(ptr, observationBytes);
                     }
                 },
                 placeCar(tick, noseward, wheelbase, offset) {
                     if (!owner.handle) throw new Error("saved-ride publication is disposed");
                     if (!Number.isInteger(tick) || tick < 0 || tick > h.trajectory.endTick) return;
-                    const ptr = wasm.view_car_pose(owner.handle, tick, noseward, wheelbase, ...offset) >>> 0;
+                    const ptr = wasm.call(w => w.view_car_pose(owner.handle, tick, noseward, wheelbase, ...offset)) >>> 0;
                     if (!ptr) return;
-                    const pose = new Float64Array(wasm.memory.buffer, ptr, 7);
+                    const pose = new Float64Array(wasm.buffer, ptr, 7);
                     return { position: [pose[0], pose[1], pose[2]], rotation: [pose[3], pose[4], pose[5], pose[6]] };
                 },
                 dispose() {
                     if (!owner.handle) return;
                     abandoned.unregister(owner);
-                    wasm.view_result_free(owner.handle);
+                    wasm.free(owner.handle);
                     owner.handle = 0;
                 },
             };
@@ -155,7 +193,7 @@ export function createSavedRideReader(module: WebAssembly.Module): (text: string
             retained = true;
             return published;
         } finally {
-            if (!retained) wasm.view_result_free(result);
+            if (!retained) wasm.free(result);
         }
     };
 }

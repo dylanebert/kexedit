@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { createSavedRideReader } from "./view-wasm";
 
-const artifact = new URL("./rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm", import.meta.url);
+const artifact = new URL(process.env.KEXEDIT_VIEW === "blood"
+    ? "./viewer/target/kexedit_view.wasm"
+    : "./rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm", import.meta.url);
 
 export async function loadHeadlessRideReader() {
     const bytes = await readFile(artifact).catch(error => {

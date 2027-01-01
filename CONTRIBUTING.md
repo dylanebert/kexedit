@@ -59,6 +59,17 @@ bun run typecheck       # Svelte diagnostics
 kexedit solve src/authoring/first-drop.kex # scene-free motion
 ```
 
+### Try the Blood viewer binding
+
+Rust remains the default. With Blood and `wasm-ld` on `PATH` (or `BLOOD_WASM_LD` set to the linker), use `KEXEDIT_VIEW=blood` for `bun run dev`, `bun run build`, or both the viewer build and the headless consumer. The two artifacts are separate.
+
+```bash
+KEXEDIT_VIEW=blood bun run build:view
+KEXEDIT_VIEW_ARTIFACT=src/authoring/viewer/target/kexedit_view.wasm bun test ./oracle/rust-core/view-wasm.check.ts ./tests/blood-view.check.ts
+```
+
+A failed scratch allocation leaves existing rides usable. A WASM trap invalidates every live publication on that reader. Reopen the saved text before querying it again; already copied streams and prepared observations survive.
+
 ### Edit a ride
 
 With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. In modern `.kex` files, the optional `"kex": 1` marks the file revision. `version` selects the motion schema (1–6). Only v5 supports `apply` and `undo`.
