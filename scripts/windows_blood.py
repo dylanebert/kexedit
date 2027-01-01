@@ -33,7 +33,7 @@ def build(entry, output):
     with tempfile.TemporaryDirectory(dir=output.parent) as scratch:
         ir = Path(scratch).resolve() / 'ir'
         subprocess.run(['blood', 'build', entry, '--release', '--target', TARGET, '--emit', 'ir', '-o', ir],
-                       cwd=Path(__file__).resolve().parents[1] / 'src', check=True,
+                       cwd=Path(__file__).resolve().parents[1], check=True,
                        env=dict(os.environ, BLOOD_CPU='generic'))
         subprocess.run([os.environ.get('BLOOD_CC', 'clang'), f'--target={TARGET}', '-O3', '-ffp-contract=off',
                         '-ffunction-sections', '-fdata-sections', '-fms-runtime-lib=static', '-fuse-ld=lld',

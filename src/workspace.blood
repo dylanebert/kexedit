@@ -1,1 +1,0 @@
-Workspace { members: ["decimal", "trajectory/kinematics", "trajectory/traces", "authoring/codec", "authoring/saved", "authoring/solver", "authoring/viewer", "authoring/native", "authoring/kexedit"] }

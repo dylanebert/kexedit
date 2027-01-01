@@ -10,7 +10,7 @@ cp src/authoring/first-drop.kex "$work/ride.kex"
 # Use real launchers and a real binary; substitute only the build tool.
 checkout=$work/checkout
 binary=.artifacts/blood/kexedit
-expected='build kexedit.main --release -o ../.artifacts/blood/kexedit'
+expected='build kexedit.main --release -o .artifacts/blood/kexedit'
 mkdir -p "$checkout"/{scripts,bin,src/authoring} "$checkout/${binary%/*}"
 cp package.json "$checkout/"
 cp scripts/build-native-cli.sh "$checkout/scripts/"

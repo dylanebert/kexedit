@@ -49,7 +49,7 @@ To check the reader independently of Blender, run from the repository root:
 ```sh
 dir=$(mktemp -d)
 python3 -B blender/check-native.py
-(cd src && blood build native --emit cdylib --release -o "$dir/libkexedit_authoring.so")
+blood build native --emit cdylib --release -o "$dir/libkexedit_authoring.so"
 python3 -B blender/check-native.py "$dir/libkexedit_authoring.so"
 # Negative control: must fail the straight chord's first endpoint assertion.
 python3 -B blender/check-native.py --wrong-axis "$dir/libkexedit_authoring.so"

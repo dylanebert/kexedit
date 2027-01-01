@@ -2,14 +2,14 @@ import { dlopen, suffix } from "bun:ffi";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-const cwd = join(import.meta.dir, "../../src");
+const cwd = join(import.meta.dir, "../..");
 let directory: string;
 const built = new Set<string>();
 
 export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "policyTrace" | "publicationTrace" | "validateTrace" | "observationTrace" | "pathTrace" | "rideTrace" = "resolvedTrace") {
     const native = target === "native";
     if (!directory) {
-        const root = join(cwd, "../.artifacts");
+        const root = join(cwd, ".artifacts");
         mkdirSync(root, { recursive: true });
         directory = mkdtempSync(join(root, "traces-"));
         process.on("exit", () => rmSync(directory, { recursive: true, force: true }));

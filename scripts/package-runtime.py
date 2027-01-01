@@ -80,7 +80,7 @@ def package(output, work, package_id, target, label, node, license_file):
         if package_id == 'linux-x64':
             env['BLOOD_MUSL_SYSROOT'] = str(musl_sysroot(work, target))
         run('blood', 'build', 'solver.main', '--release', '--target', target,
-            '-o', staging / solve, cwd=ROOT / 'src', env=env)
+            '-o', staging / solve, env=env)
     (staging / solve).chmod(0o755)
     metafile = work / 'blitz.json'
     run('bun', 'build', '--target=node', '--format=cjs', f'--metafile={metafile}',

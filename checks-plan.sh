@@ -10,7 +10,7 @@ select_local_checks() {
             src/authoring/view-wasm.ts|src/view-scene.check.ts) view=view-wasm; static=static ;;
             src/authoring/viewer/*.blood) view=view-wasm ;;
             src/authoring/solver/*.blood|src/authoring/native/*.blood|tests/solve-streams.py|src/authoring/shuttle.kex) workers=blood-workers ;;
-            src/*.blood|src/package.lock|src/authoring/flat-turn.kex|tests/resolved-march/*|tests/driven-policy/*) core=blood-core ;;
+            workspace.blood|package.lock|src/*/*.blood|src/authoring/flat-turn.kex|tests/resolved-march/*|tests/driven-policy/*) core=blood-core ;;
             docs/driven-preview.kex|src/authoring/pullout.kex|scripts/build-native-cli.sh|bin/kexedit|tests/file-edit.py|tests/live-session.py) cli=native-cli ;;
             scripts/build-view-wasm.sh|tests/blood-view.check.ts|oracle/rust-core/view-wasm.check.ts|oracle/rust-core/*motion-reference.jsonl|oracle/rust-core/saved-ride-release-reference.jsonl) view=view-wasm ;;
             oracle/rust-core/canonical/*) cli=native-cli ;;
@@ -81,7 +81,7 @@ select_checks() {
                 continue ;;
             src/authoring/solver/*.blood) core=blood-core; workers=blood-workers; runtime_package=runtime-package; continue ;;
             src/authoring/native/*.blood) core=blood-core; workers=blood-workers; blender_package=blender-package; continue ;;
-            src/*.blood|src/package.lock)
+            workspace.blood|package.lock|src/*/*.blood)
                 core=blood-core; workers=blood-workers; native_cli=native-cli; view_wasm=view-wasm
                 application=application; native_presentation=native-presentation; gpu=gpu; browser=browser
                 blender_package=blender-package; runtime_package=runtime-package

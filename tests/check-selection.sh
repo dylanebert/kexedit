@@ -291,7 +291,10 @@ host_input src/authoring/native/lib.blood 'blood-core blood-workers blender-pack
 host_input src/authoring/kexedit/windows.blood 'blood-core blood-workers native-cli native-presentation browser blender-package' 'native-windows blender-viewport'
 expect_local native-cli "$previous^" "$previous"
 file_edit_presentation=$previous
-host_input src/package.lock "$shared" 'native-windows presentation-windows blender-viewport'
+for manifest in workspace.blood package.lock; do
+    host_input "$manifest" "$shared" 'native-windows presentation-windows blender-viewport'
+    expect_local blood-core "$previous^" "$previous"
+done
 [[ $(bash "$runner" plan --hosted "$previous^" "$previous" | bash "$runner" ci-outputs) == \
     $'plan=|blood-core|blood-workers|native-cli|view-wasm|application|native-presentation|gpu|browser|blender-package|runtime-package|native-windows|presentation-windows|blender-viewport|\nneeds-bun=true' ]]
 view_base=$previous
@@ -466,7 +469,7 @@ for host in 'Linux x86_64' 'Linux aarch64' 'Darwin arm64' 'Darwin x86_64'; do
     # Explicit requests and hosted CI use run, never the local filter.
     [[ $("${model[@]}" run blender-package) == $'\n== blender-package ==\nblender-package-fixture' ]]
 done
-put scripts/build-native-cli.sh 'blood build kexedit.main --release -o ../.artifacts/blood/kexedit'
+put scripts/build-native-cli.sh 'blood build kexedit.main --release -o .artifacts/blood/kexedit'
 put tests/native-launcher.sh 'echo launcher-control'
 for tool in bun bunx blood python3 cmp cp; do
     printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "${0##*/}" "$*"\n' > "bin/$tool"
@@ -499,7 +502,7 @@ done
 for route in "$(bash "$runner" plan "$runner_change" "$cli_only")" "$(bash "$runner" plan)"; do
     commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $route)
     for required in \
-        'blood build kexedit.main --release -o ../.artifacts/blood/kexedit' \
+        'blood build kexedit.main --release -o .artifacts/blood/kexedit' \
         "python3 -B tests/file-edit.py $tmp/.artifacts/blood/kexedit" \
         "python3 -B tests/live-session.py $tmp/.artifacts/blood/kexedit" \
         'launcher-control' \

@@ -158,14 +158,14 @@ case "${1:-}" in
                     build_view
                     bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts ./tests/blood-view.check.ts ;;
                 blood-core)
-                    (cd src && blood test --release --engine native)
+                    blood test --release --engine native
                     bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
                         ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
                 blood-workers)
                     build_native
-                    (cd src && blood build solver.main --release -o "$stage/kexedit-solve")
+                    blood build solver.main --release -o "$stage/kexedit-solve"
                     python3 -B tests/solve-streams.py "$stage/kexedit-solve"
-                    (cd src && blood build native --emit cdylib --release -o "$stage/libkexedit_authoring.so")
+                    blood build native --emit cdylib --release -o "$stage/libkexedit_authoring.so"
                     python3 -B blender/check-native.py "$stage/libkexedit_authoring.so"
                     cp blender/native.py blender/extension/*.py "$stage/"
                     python3 -B blender/check.py "$stage" ;;

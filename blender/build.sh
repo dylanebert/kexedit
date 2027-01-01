@@ -6,7 +6,6 @@ stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 [ "$(uname -s):$(uname -m)" = Linux:x86_64 ] || { echo 'Linux x64 required' >&2; exit 1; }
 (
-    cd src
     export BLOOD_CPU=generic
     blood build native --emit cdylib --release -o "$stage/libkexedit_authoring.so"
     blood build kexedit.main --release -o "$stage/kexedit"

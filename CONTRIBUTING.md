@@ -34,7 +34,7 @@ Chrome and canvas are not page content: no text selection, tap highlight, drag, 
 
 The [executable examples](docs/cli-contract.md) specify the native CLI. `solve`, `trace`, `sample` and `observe` print one full-precision text result for both people and scripts. Keep the same format for files and live targets, terminals and pipes. `get`, `apply` and `undo` print reusable JSON documents or operations.
 
-Install Bash, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 22. The first build fetches the math dependency pinned in `src/package.lock`. On Windows x64, use Git Bash from an x64 MSVC developer shell with Python, `lld-link` and `llvm-readobj` on `PATH`. Run `bash scripts/build-native-cli.sh`, then `.artifacts/blood/kexedit.exe --help`.
+Install Bash, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 22. The first build fetches the math dependency pinned in `package.lock`. On Windows x64, use Git Bash from an x64 MSVC developer shell with Python, `lld-link` and `llvm-readobj` on `PATH`. Run `bash scripts/build-native-cli.sh`, then `.artifacts/blood/kexedit.exe --help`.
 
 On Unix, build and link the command into a directory on your `PATH`:
 
@@ -63,7 +63,7 @@ kexedit solve src/authoring/first-drop.kex # scene-free motion
 
 ### Check the core
 
-Run `bash checks.sh run blood-core` for native Blood workspace tests and [native and WASM physics checks](docs/solver-correctness.md).
+From the repository root, run `blood test` for workspace tests. Run `bash checks.sh run blood-core` to test the native release build and run the [native and WASM physics checks](docs/solver-correctness.md).
 
 On Linux x64 with Python 3, Dawn and Playwright Chromium installed, `bash checks.sh blood` runs those checks first, then checks the CLI, viewer, headless solver, unpacked Blender worker, capture and live updates in Chromium without installing the products.
 
