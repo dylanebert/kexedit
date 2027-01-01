@@ -1,4 +1,4 @@
-"""Build the Windows x64 candidate without a redistributable CRT dependency."""
+"""Build Windows x64 executables without a redistributable CRT dependency."""
 import os
 from pathlib import Path
 import shutil

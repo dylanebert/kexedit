@@ -13,7 +13,7 @@ const trusted = join(dir, "trusted");
 const caller = join(dir, "caller");
 const ride = join(caller, "ride.kex"), target = join(caller, "sock");
 const entry = join(trusted, "src/authoring");
-const dist = join(trusted, process.env.KEXEDIT_CORE === "blood" ? ".artifacts/blood/dist" : "dist");
+const dist = join(trusted, "dist");
 const opener = join(trusted, process.platform === "darwin" ? "open" : "xdg-open");
 const marker = join(trusted, "opened");
 const env = { ...process.env, PATH: trusted, KEXEDIT_PRESENTATION_BUN: process.execPath,
@@ -65,7 +65,7 @@ try {
     await mkdir(join(caller, "dist"), { recursive: true });
     await Bun.write(join(caller, "dist/index.html"), "untrusted caller build");
     await symlink(join(import.meta.dir, "../node_modules"), join(trusted, "node_modules"));
-    for (const file of ["presentation-companion.ts", "host-view.ts", "host-view-route.ts", "product.js"])
+    for (const file of ["presentation-companion.ts", "host-view.ts", "host-view-route.ts"])
         await copyFile(join(import.meta.dir, "../src/authoring", file), join(entry, file));
     await copyFile(join(import.meta.dir, "../src/authoring/first-drop.kex"), ride);
     await writeFile(opener, `#!/bin/sh\nprintf '%s' "$1" > '${marker}'\n`);

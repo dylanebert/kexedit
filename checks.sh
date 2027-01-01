@@ -82,7 +82,6 @@ case "${1:-}" in
         ;;
     blood)
         [[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || { echo 'Blood Blender checks require Linux x64' >&2; exit 2; }
-        export KEXEDIT_CORE=blood
         exec bash "$0" run blood-core native-cli view-wasm blood-workers native-presentation ;;
     run|run-local)
         mode=$1
@@ -93,14 +92,9 @@ case "${1:-}" in
         browser_built=0
         manifest=src/authoring/rust/Cargo.toml
         native=$PWD/bin/kexedit
-        binary=$PWD/src/authoring/rust/target/release/kexedit
-        view=src/authoring/rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm
-        if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
-            unset KEX_VIEW_WASM_MUTATION KEX_VIEW_WASM_STAGE2
-            stage=$PWD/.artifacts/blood
-            binary=$stage/kexedit
-            view=src/authoring/viewer/target/kexedit_view.wasm
-        fi
+        stage=$PWD/.artifacts/blood
+        binary=$stage/kexedit
+        view=src/authoring/viewer/target/kexedit_view.wasm
         build_native() {
             if (( !native_built )); then
                 bash scripts/build-native-cli.sh
@@ -122,9 +116,7 @@ case "${1:-}" in
             if (( !browser_built )); then
                 build_view
                 bunx --no-install vite build
-                if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
-                    cmp "$view" "$stage"/dist/assets/kexedit_view-*.wasm
-                fi
+                cmp "$view" dist/assets/kexedit_view-*.wasm
                 browser_built=1
             fi
             KEXEDIT_BROWSER_PREBUILT=1 bunx playwright test --workers=1 "$@"
@@ -165,14 +157,9 @@ case "${1:-}" in
                     cargo test --locked --manifest-path src/authoring/rust/Cargo.toml
                     bun test --timeout 10000 "${authoring_targets[@]}" ;;
                 native-cli)
-                    if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
-                        build_native
-                        python3 -B tests/file-edit.py "$binary"
-                        python3 -B tests/live-session.py "$binary"
-                    else
-                        cargo test --locked --manifest-path "$manifest" --features cli --bin kexedit --test live_socket
-                        build_native
-                    fi
+                    build_native
+                    python3 -B tests/file-edit.py "$binary"
+                    python3 -B tests/live-session.py "$binary"
                     bash tests/native-launcher.sh
                     bun tests/cli-contract.ts native -- "$native"
                     bun test ./tests/native-documents.check.ts ;;
@@ -195,8 +182,8 @@ case "${1:-}" in
                     bun test --path-ignore-patterns '**/*.gpu.test.ts' ;;
                 view-wasm)
                     build_view
-                    KEXEDIT_VIEW_ARTIFACT=$view bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts
-                    if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then KEXEDIT_VIEW_ARTIFACT=$view bun test ./tests/blood-view.check.ts; fi ;;
+                    unset KEX_VIEW_WASM_MUTATION KEX_VIEW_WASM_STAGE2
+                    bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts ./tests/blood-view.check.ts ;;
                 blood-core)
                     (cd src && blood test --release --engine native)
                     # Rust mutation controls can replace the producer or narrow the corpus.
@@ -204,14 +191,13 @@ case "${1:-}" in
                     KEXEDIT_BLOOD=1 bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
                         ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
                 blood-workers)
-                    [[ ${KEXEDIT_CORE:-rust} == blood ]] || { echo 'Use bash checks.sh blood' >&2; exit 2; }
                     build_native
                     (cd src && blood build solver.main --release -o "$stage/kexedit-solve")
-                    python -B tests/solve-streams.py "$stage/kexedit-solve"
+                    python3 -B tests/solve-streams.py "$stage/kexedit-solve"
                     (cd src && blood build native --emit cdylib --release -o "$stage/libkexedit_authoring.so")
-                    python -B blender/check-native.py "$stage/libkexedit_authoring.so"
+                    python3 -B blender/check-native.py "$stage/libkexedit_authoring.so"
                     cp blender/native.py blender/extension/*.py "$stage/"
-                    python -B blender/check.py "$stage" ;;
+                    python3 -B blender/check.py "$stage" ;;
                 gpu) capture_checks .gpu.test.ts ;;
                 browser) build_native; browser_checks ;;
                 blender-package) (

@@ -1,8 +1,9 @@
 import { expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
+import { viewerArtifact } from "../src/authoring/view-module-headless";
 import { createSavedRideReader } from "../src/authoring/view-wasm";
 
-const binary = readFileSync(process.env.KEXEDIT_VIEW_ARTIFACT ?? "src/authoring/viewer/target/kexedit_view.wasm");
+const binary = readFileSync(viewerArtifact);
 const straight = JSON.parse(readFileSync("src/authoring/first-drop.kex", "utf8"));
 straight.length = 4;
 straight.initial.speed = 25;

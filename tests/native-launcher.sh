@@ -9,14 +9,8 @@ cp src/authoring/first-drop.kex "$work/ride.kex"
 # The project command must build before launching, even if an old binary exists.
 # Use real launchers and a real binary; substitute only the build tool.
 checkout=$work/checkout
-tool=cargo
-binary=src/authoring/rust/target/release/kexedit
-expected='build --locked --manifest-path src/authoring/rust/Cargo.toml --target-dir src/authoring/rust/target --release --features cli --bin kexedit --quiet'
-if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
-    tool=blood
-    binary=.artifacts/blood/kexedit
-    expected='build kexedit.main --release -o ../.artifacts/blood/kexedit'
-fi
+binary=.artifacts/blood/kexedit
+expected='build kexedit.main --release -o ../.artifacts/blood/kexedit'
 mkdir -p "$checkout"/{scripts,bin,src/authoring} "$checkout/${binary%/*}"
 cp package.json "$checkout/"
 cp scripts/build-native-cli.sh "$checkout/scripts/"
@@ -32,8 +26,8 @@ printf 'await Bun.write("reference-used", "");\n' > "$checkout/src/authoring/cli
 
     ln -s "$root/$binary" "$binary"
     export calls=$checkout/build-calls
-    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$calls"\nexit "${FAIL_BUILD:-0}"\n' > "bin/$tool"
-    chmod +x "bin/$tool"
+    printf '#!/bin/sh\nprintf "%%s\\n" "$*" >> "$calls"\nexit "${FAIL_BUILD:-0}"\n' > bin/blood
+    chmod +x bin/blood
     export PATH="$PWD/bin:$PATH"
     bun run kexedit solve ride.kex > stdout 2> stderr
     grep -Fxq 'Verdict: complete' stdout

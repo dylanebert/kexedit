@@ -64,7 +64,7 @@ def musl_sysroot(work, target):
     return sysroot
 
 
-def package(output, work, package_id, target, label, node, license_file, target_dir):
+def package(output, work, package_id, target, label, node, license_file):
     windows = package_id == 'windows-x64'
     suffix = '.exe' if windows else ''
     solve, blitz = (f'kexedit-{name}{suffix}' for name in ('solve', 'blitz'))
@@ -72,25 +72,15 @@ def package(output, work, package_id, target, label, node, license_file, target_
     files = (solve, blitz, notices)
     staging = work / 'bin'
     staging.mkdir()
-    cargo = ['cargo', 'build', '--locked', '--release', '--manifest-path', 'src/authoring/rust/Cargo.toml',
-             '--features', 'motion', '--bin', 'kexedit-solve', '--target', target, '--target-dir', target_dir]
     if windows:
-        # Do not depend on a Visual C++ Redistributable installed on the runner.
-        cargo[1] = 'rustc'
-        cargo += ['--', '-C', 'target-feature=+crt-static']
-    blood = os.environ.get('KEXEDIT_CORE') == 'blood'
-    if blood and windows:
         import windows_blood
         windows_blood.build('solver.main', staging / solve)
-    elif blood:
+    else:
         env = dict(os.environ, BLOOD_CPU='generic')
         if package_id == 'linux-x64':
             env['BLOOD_MUSL_SYSROOT'] = str(musl_sysroot(work, target))
-        run('blood', 'build', 'solver.main', '--release', '--offline', '--target', target,
+        run('blood', 'build', 'solver.main', '--release', '--target', target,
             '-o', staging / solve, cwd=ROOT / 'src', env=env)
-    else:
-        run(*cargo)
-        shutil.copyfile(target_dir / target / 'release' / solve, staging / solve)
     (staging / solve).chmod(0o755)
     metafile = work / 'blitz.json'
     run('bun', 'build', '--target=node', '--format=cjs', f'--metafile={metafile}',
@@ -116,7 +106,7 @@ def package(output, work, package_id, target, label, node, license_file, target_
         raise SystemExit('Modified Blitz has an unexpected Authenticode certificate table')
     with (staging / notices).open('wb') as stream:
         run(sys.executable, '-B', 'scripts/generate-runtime-notices.py', 'runtime', target,
-            os.environ.get('RUSTC', 'rustc'), metafile, license_file, label, NODE_VERSION, stdout=stream)
+            metafile, license_file, label, NODE_VERSION, stdout=stream)
     (staging / notices).chmod(0o644)
 
     extension = 'zip' if windows else 'tar.gz'
@@ -146,7 +136,7 @@ def package(output, work, package_id, target, label, node, license_file, target_
             bundle.extractall(extracted)
     if (extracted / notices).read_bytes() != (staging / notices).read_bytes():
         raise SystemExit('Extracted notices differ from the generated notices')
-    if blood and windows:
+    if windows:
         windows_blood.check_imports(extracted / solve)
         windows_blood.check_notices(extracted / notices)
     if package_id == 'linux-x64':
@@ -170,7 +160,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, epilog=(
         f'Requires the official Node.js v{NODE_VERSION} distribution for your host on PATH, '
         'its LICENSE in the distribution directory, Python 3.11+, Bun dependencies from the lockfile, '
-        'and rust-docs and rust-src for the build toolchain. Linux also needs x86_64-unknown-linux-musl.'))
+        'Blood with distribution notices and Clang. Linux also needs the x86_64-unknown-linux-musl Rust target.'))
     parser.add_argument('output', type=Path, metavar='NEW_OUTPUT_DIR')
     args = parser.parse_args()
     host = platform.system(), platform.machine().lower()
@@ -190,10 +180,9 @@ def main():
     for path, expected in ((node, node_hash), (license_file, license_hash)):
         if not path.is_file() or digest(path) != expected:
             parser.error(f'{path} did not match the official Node.js v{NODE_VERSION} {label} distribution')
-    target_dir = Path(os.environ.get('CARGO_TARGET_DIR', ROOT / 'src/authoring/rust/target')).resolve()
     os.chdir(ROOT)
     with tempfile.TemporaryDirectory(prefix='.kexedit-runtime-', dir=output.parent) as scratch:
-        package(output, Path(scratch), package_id, target, label, node, license_file, target_dir)
+        package(output, Path(scratch), package_id, target, label, node, license_file)
 
 
 if __name__ == '__main__':

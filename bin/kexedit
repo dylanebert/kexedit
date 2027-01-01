@@ -8,8 +8,7 @@ if [[ -L $script ]]; then
     script=$target
 fi
 root=$(CDPATH= cd -P -- "${script%/*}/.." && pwd -P)
-cli=$root/src/authoring/rust/target/release/kexedit
-if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then cli=$root/.artifacts/blood/kexedit; fi
+cli=$root/.artifacts/blood/kexedit
 if [[ ${OS:-} == Windows_NT ]]; then cli+=.exe; fi
 if [[ ! -x $cli ]]; then
     echo 'Native CLI not built; run bash scripts/build-native-cli.sh from the checkout.' >&2

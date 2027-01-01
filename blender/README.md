@@ -16,10 +16,9 @@ The panel reports where the solve ended. A stalled or unsatisfiable ride shows o
 
 ## Build and check from the repository root
 
-With Cargo, Python 3, `zip`, `unzip` and Blender 5.3 installed, run:
+With the [native build tools](../CONTRIBUTING.md#native-cli), Blood distribution notices, Python 3, `zip`, `unzip` and Blender 5.3 installed, run:
 
 ```sh
-rustup component add rust-docs rust-src
 dir=$(mktemp -d)
 sh blender/build.sh "$dir/kexedit_path.zip"
 unzip -q "$dir/kexedit_path.zip" -d "$dir/kexedit_path"
@@ -34,13 +33,11 @@ Background Blender checks file updates, operators and worker shutdown, not drawi
 (
     set -eu
     test -f "${dir:?Build the extension first}/kexedit_path.zip"
-    cargo build --locked --release --manifest-path src/authoring/rust/Cargo.toml \
-        --features cli --bin kexedit --target-dir "$dir/target"
     view=$(mktemp -d)
     printf 'Viewport evidence: %s\n' "$view"
     BLENDER_USER_RESOURCES="$view/user" blender --factory-startup --enable-event-simulate \
         --python-exit-code 1 -P blender/check-viewport.py -- \
-        "$dir/kexedit_path.zip" "$dir/target/release/kexedit" "$view"
+        "$dir/kexedit_path.zip" "$dir/kexedit_path/kexedit" "$view"
     test -f "$view/passed"
 )
 ```
@@ -51,13 +48,11 @@ To check the reader independently of Blender, run from the repository root:
 
 ```sh
 dir=$(mktemp -d)
-manifest=src/authoring/rust/Cargo.toml
-cargo test --locked --manifest-path "$manifest" --target-dir "$dir" --features ffi --lib ffi::tests
 python3 -B blender/check-native.py
-cargo rustc --locked --release --manifest-path "$manifest" --target-dir "$dir" --features ffi --lib --crate-type cdylib
-python3 -B blender/check-native.py "$dir/release/libkexedit_authoring.so"
+(cd src && blood build native --emit cdylib --release -o "$dir/libkexedit_authoring.so")
+python3 -B blender/check-native.py "$dir/libkexedit_authoring.so"
 # Negative control: must fail the straight chord's first endpoint assertion.
-python3 -B blender/check-native.py --wrong-axis "$dir/release/libkexedit_authoring.so"
+python3 -B blender/check-native.py --wrong-axis "$dir/libkexedit_authoring.so"
 ```
 
 `native.RideReader.read` solves synchronously, so call it in the worker, not on Blender’s UI thread. Its line pairs are already in Blender axes.

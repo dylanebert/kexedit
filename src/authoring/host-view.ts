@@ -2,7 +2,6 @@ import { randomBytes, timingSafeEqual } from "node:crypto";
 import { lstat, readdir } from "node:fs/promises";
 import { resolve } from "node:path";
 import { preview } from "vite";
-import { editorDirectory } from "./product";
 import { hostViewExchange, hostViewOffsetHeader, hostViewPage, hostViewRide } from "./host-view-route";
 
 /** Serve the built editor and a read-only snapshot of the host's committed document. */
@@ -17,7 +16,6 @@ export async function serveHostView(readRide: () => Promise<string>, { noOpen, o
     const server = await preview({
         root,
         configFile: false,
-        build: { outDir: editorDirectory },
         logLevel: "silent",
         preview: { host: "127.0.0.1", port: 0, strictPort: true, open: false, cors: false },
         plugins: [{

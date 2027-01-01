@@ -4,7 +4,7 @@ kexedit is a roller coaster editor in development.
 
 ## quick start
 
-from a checkout with Bash and Cargo, solve the first drop:
+from a checkout with the [native build tools](CONTRIBUTING.md#native-cli), solve the first drop:
 
 ```bash
 bash scripts/build-native-cli.sh

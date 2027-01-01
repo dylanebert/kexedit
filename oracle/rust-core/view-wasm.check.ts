@@ -2,6 +2,7 @@ import { expect, test } from "bun:test";
 import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { viewerArtifact } from "../../src/authoring/view-module-headless";
 import { createSavedRideReader, type SolvedRide } from "../../src/authoring/view-wasm";
 import { TICK_FLOATS, TICK_LANES, laneOf } from "../../src/trajectory/trajectory";
 import { POSE_FLOATS } from "../../src/path/path";
@@ -333,9 +334,8 @@ function compareDisplaced(ride: SolvedRide, pin: MotionPin) {
     }
 }
 
-if (!controls && !stage2) test("release reader: v1–v6 exact streams, lanes, observations, diagnostics and ownership", () => scratch(dir => {
-    const artifact = process.env.KEXEDIT_VIEW_ARTIFACT;
-    const module = artifact ? new WebAssembly.Module(readFileSync(artifact)) : build(root, join(dir, "target"), 52_000);
+if (!controls && !stage2) test("release reader: v1–v6 exact streams, lanes, observations, diagnostics and ownership", () => {
+    const module = new WebAssembly.Module(readFileSync(viewerArtifact));
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const memory = new WebAssembly.Instance(module).exports.memory as WebAssembly.Memory;
     expect(memory.buffer).toBeInstanceOf(ArrayBuffer);
@@ -390,4 +390,4 @@ if (!controls && !stage2) test("release reader: v1–v6 exact streams, lanes, ob
     compareObservations(separate, seams);
     compareObservations(last, seams);
     for (const ride of [separate, last, recovered]) ride.dispose();
-}), 60_000);
+}, 60_000);

@@ -1,13 +1,10 @@
 import { readFile } from "node:fs/promises";
-import { bloodView } from "./product";
 import { createSavedRideReader } from "./view-wasm";
 
-const artifact = new URL(bloodView
-    ? "./viewer/target/kexedit_view.wasm"
-    : "./rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm", import.meta.url);
+export const viewerArtifact = new URL("./viewer/target/kexedit_view.wasm", import.meta.url);
 
 export async function loadHeadlessRideReader() {
-    const bytes = await readFile(artifact).catch(error => {
+    const bytes = await readFile(viewerArtifact).catch(error => {
         if (error.code === "ENOENT") throw new Error("Saved-ride WASM is missing; run bun run build:view");
         throw error;
     });

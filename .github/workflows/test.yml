@@ -144,27 +144,12 @@ jobs:
         with:
           bun-version-file: .bun-version
       - run: bun install --frozen-lockfile
-      - run: bash scripts/build-native-cli.sh
       - name: Native launcher and file/live contract
-        run: |
-          bash tests/native-launcher.sh
-          bun --no-install tests/cli-contract.ts native -- "$PWD/bin/kexedit"
-          bun test ./tests/native-documents.check.ts
-      - name: Directory sync, permissions, aliases and shutdown
-        run: |
-          bash scripts/test-named.sh --locked --manifest-path src/authoring/rust/Cargo.toml --features cli --bin kexedit -- \
-            file_edit::tests::live_history_follows_rename_even_when_directory_sync_fails
-          bash scripts/test-named.sh --locked --manifest-path src/authoring/rust/Cargo.toml --features cli --test live_socket -- \
-            writer_alias_and_existing_endpoints_are_protected \
-            failed_lock_acquisition_under_restrictive_umask_leaves_no_marker \
-            moved_parent_keeps_the_new_host_lock_when_the_old_host_stops \
-            cleanup_does_not_remove_a_replacement_endpoint \
-            interrupted_and_unframed_requests_do_not_mutate_or_hold_stop
+        run: bash checks.sh run native-cli
 
       - name: Build editor and install Chromium
         id: mac-browser
         run: |
-          rustup target add wasm32-unknown-unknown
           bun run build
           bunx playwright install chromium
       - name: Dawn first-drop file and live capture
@@ -197,29 +182,16 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version
-      - name: Native replacement, writer exclusion and Unix-only refusals
-        if: contains(env.PLAN, '|native-windows|')
-        shell: bash
-        run: |
-          bash scripts/test-named.sh --locked --manifest-path src/authoring/rust/Cargo.toml --target-dir src/authoring/rust/target --release --features cli --test windows_file -- \
-            held_lock_and_denied_replacement_preserve_bytes_then_allow_retry \
-            unix_only_commands_refuse_without_side_effects
       - run: bun install --frozen-lockfile
-      - name: Executable file contract
-        if: contains(env.PLAN, '|native-windows|')
+      - name: Build and check the selected Windows products
+        shell: pwsh
         run: |
-          $binary = (Resolve-Path src/authoring/rust/target/release/kexedit.exe).Path
-          bun --no-install tests/cli-contract.ts native --files -- $binary
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $env:KEXEDIT_NATIVE_BINARY = $binary
-          bun test ./tests/native-documents.check.ts
-      - name: Build editor and install Chromium
-        if: contains(env.PLAN, '|presentation-windows|')
-        shell: bash
-        run: |
-          rustup target add wasm32-unknown-unknown
-          bun run build
-          bunx playwright install chromium
+          . ./.github/windows-toolchain.ps1
+          if ($env:PLAN.Contains('|native-windows|')) { ./tests/native-windows.ps1 }
+          if ($env:PLAN.Contains('|presentation-windows|')) {
+            bun run build
+            bunx playwright install chromium
+          }
       - name: Chromium built editor
         if: contains(env.PLAN, '|presentation-windows|')
         shell: bash
@@ -262,51 +234,23 @@ jobs:
           $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
           $signtool = Get-ChildItem "$sdk/*/x64/signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if ($signtool) { $signtool.DirectoryName >> $env:GITHUB_PATH }
-      - name: Qualify Blood on Windows x64
-        if: inputs.windows_blood_only
+      - name: Build and smoke the extracted runtime
         shell: pwsh
         env:
-          KEXEDIT_CORE: blood
+          QUALIFY: ${{ inputs.windows_blood_only }}
           KEXEDIT_BROWSER_PREBUILT: '1'
           KEXEDIT_BROWSER_ADAPTER: warp
         run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          $zip = Join-Path $env:RUNNER_TEMP blood.zip
-          Invoke-WebRequest 'https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip' -OutFile $zip
-          if ((Get-FileHash $zip).Hash -ne '096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b') {
-            throw 'Blood archive checksum mismatch'
+          . ./.github/windows-toolchain.ps1
+          bun install --frozen-lockfile
+          if ($env:QUALIFY -eq 'true') { ./tests/native-windows.ps1 }
+          python -B scripts/package-runtime.py runtime-windows
+          if ($env:QUALIFY -eq 'true') {
+            bun run build
+            bun test ./tests/blood-view.check.ts
+            bunx playwright install chromium
+            bun tests/check-host-browser.ts windows
           }
-          $root = Join-Path $env:RUNNER_TEMP blood
-          Expand-Archive $zip -DestinationPath $root
-          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
-          $env:PATH = "$root\bin;$env:ProgramFiles\LLVM\bin;$env:ProgramFiles\Git\bin;$env:PATH"
-          Get-Command cl.exe, lld-link.exe, llvm-readobj.exe, wasm-ld.exe
-          clang --version
-          blood --version
-          bun install --frozen-lockfile
-          bash scripts/build-native-cli.sh
-          $binary = (Resolve-Path .artifacts/blood/kexedit.exe).Path
-          bun --no-install tests/cli-contract.ts native --files -- $binary
-          bun test ./tests/native-documents.check.ts
-          $env:CARGO_BIN_EXE_kexedit = $binary
-          rustc --edition=2021 --test --cfg 'feature="cli"' src/authoring/rust/tests/windows_file.rs -o .artifacts/windows-file.exe
-          $result = ./.artifacts/windows-file.exe
-          $result
-          if (!($result -match '^test result: ok\. 2 passed; 0 failed; 0 ignored;')) { throw 'Missing Windows file tests' }
-          python -B scripts/package-runtime.py runtime-windows
-          bun run build
-          bun test ./tests/blood-view.check.ts
-          bunx playwright install chromium
-          bun tests/check-host-browser.ts windows
-      - name: Build and smoke the extracted runtime
-        if: ${{ !inputs.windows_blood_only }}
-        shell: pwsh
-        run: |
-          $PSNativeCommandUseErrorActionPreference = $true
-          rustup component add rust-docs rust-src
-          bun install --frozen-lockfile
-          python -B scripts/package-runtime.py runtime-windows
       - name: Record runtime ZIP digest before upload
         if: ${{ !inputs.windows_blood_only }}
         id: digest

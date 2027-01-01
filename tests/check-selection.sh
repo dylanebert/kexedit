@@ -504,9 +504,9 @@ for host in 'Linux x86_64' 'Linux aarch64' 'Darwin arm64' 'Darwin x86_64'; do
     # Explicit requests and hosted CI use run, never the local filter.
     [[ $("${model[@]}" run blender-package) == $'\n== blender-package ==\nblender-package-fixture' ]]
 done
-put scripts/build-native-cli.sh 'cargo build --locked --manifest-path src/authoring/rust/Cargo.toml --target-dir src/authoring/rust/target --release --features cli --bin kexedit'
+put scripts/build-native-cli.sh 'blood build kexedit.main --release -o ../.artifacts/blood/kexedit'
 put tests/native-launcher.sh 'echo launcher-control'
-for tool in bun cargo bunx; do
+for tool in bun cargo bunx blood python3 cmp; do
     printf '#!/usr/bin/env bash\nprintf "%%s %%s\\n" "${0##*/}" "$*"\n' > "bin/$tool"
     printf 'if [[ ${0##*/} == bunx && $1 == playwright ]]; then echo "browser prebuilt: ${KEXEDIT_BROWSER_PREBUILT:-}"; fi\n' >> "bin/$tool"
     chmod +x "bin/$tool"
@@ -544,10 +544,10 @@ for route in "$(bash "$runner" plan "$rename" "$deletion")" \
 done
 for route in "$(bash "$runner" plan "$unknown_kernel" "$cli_only")" "$(bash "$runner" plan)"; do
     commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $route)
-    cargo_args='--locked --manifest-path src/authoring/rust/Cargo.toml'
     for required in \
-        "cargo test $cargo_args --features cli --bin kexedit --test live_socket" \
-        "cargo build $cargo_args --target-dir src/authoring/rust/target --release --features cli --bin kexedit" \
+        'blood build kexedit.main --release -o ../.artifacts/blood/kexedit' \
+        "python3 -B tests/file-edit.py $tmp/.artifacts/blood/kexedit" \
+        "python3 -B tests/live-session.py $tmp/.artifacts/blood/kexedit" \
         'launcher-control' \
         "bun tests/cli-contract.ts native -- $tmp/bin/kexedit"; do
         if [[ $(grep -Fxc "$required" <<< "$commands") != 1 ]]; then
@@ -561,7 +561,7 @@ for route in "$(bash "$runner" plan "$view_base" "$view_rust")" \
     "$(bash "$runner" plan "$view_oracle" "$view_scene_input")" \
     "$(bash "$runner" plan "$view_build_driver" "$view_build_wrapper")" "$(bash "$runner" plan)"; do
     commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $route)
-    check='bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts'
+    check='bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts ./tests/blood-view.check.ts'
     if [[ $(grep -Fxc "$check" <<< "$commands") != 1 ]]; then
         printf 'View WASM route [%s] must run once: %s\n' "$route" "$check" >&2
         exit 1
@@ -583,14 +583,14 @@ for route in "$(bash "$runner" plan "$file_edit_presentation^" "$file_edit_prese
         browser='bunx playwright test --workers=1 tests/host-view.e2e.ts'
     fi
     for required in 'bun run build:view' 'bunx --no-install vite build' \
-        "bun tests/native-host-view.ts $tmp/src/authoring/rust/target/release/kexedit" "$capture" "$browser" \
+        "bun tests/native-host-view.ts $tmp/.artifacts/blood/kexedit" "$capture" "$browser" \
         'browser prebuilt: 1'; do
         if [[ $(grep -Fxc "$required" <<< "$commands") != 1 ]]; then
             printf 'Native presentation route [%s] must run once: %s\n' "$route" "$required" >&2
             exit 1
         fi
     done
-    [[ $(grep -c '^cargo build .*--bin kexedit$' <<< "$commands") == 1 ]]
+    [[ $(grep -c '^blood build kexedit.main ' <<< "$commands") == 1 ]]
     [[ $(grep -Fxc "$capture" <<< "$commands") == 1 ]]
     [[ $(grep -c '^bunx playwright test' <<< "$commands") == 1 ]]
 done

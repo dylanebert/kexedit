@@ -13,10 +13,10 @@ For new, imported and reconstructed rides, check the saved controls before judgi
 
 | Change | Start here |
 | --- | --- |
-| Motion and placement | [Rust kernel](src/trajectory/kernel), [solver checks](docs/solver-correctness.md) |
-| Saved rides and commands | [Authoring crate](src/authoring/rust), [CLI](src/authoring/rust/src/bin/kexedit), [contract examples](docs/cli-contract.md) |
+| Motion and placement | [Kinematics](src/trajectory/kinematics), [solver checks](docs/solver-correctness.md) |
+| Saved rides and commands | [Saved rides](src/authoring/saved), [CLI](src/authoring/kexedit), [contract examples](docs/cli-contract.md) |
 | Track assembly | [Blitz](src/track/blitz.ts) |
-| Headless runtime | [Solve](src/authoring/rust/src/bin/kexedit-solve.rs), [track](src/track/kexedit-blitz.ts), [package](#headless-runtime) |
+| Headless runtime | [Solve](src/authoring/solver), [track](src/track/kexedit-blitz.ts), [package](#headless-runtime) |
 | Browser viewer | [App](src/App.svelte), [scene](src/world.ts), [timeline](src/timeline) |
 | Blender Path | [Extension and checks](blender/README.md) |
 
@@ -24,7 +24,7 @@ For new, imported and reconstructed rides, check the saved controls before judgi
 
 KexEdit is a Vite and Svelte app using Shallot as a library. The project owns `index.html` and `vite.config.ts`; `View.svelte` imports the plugins it runs. The view pane owns the one canvas: `View.svelte` starts Shallot when it mounts and disposes the app when it unmounts. There is one canvas, one engine and no iframe.
 
-The viewer and headless capture use `src/authoring/view-wasm.ts` to read the Rust solver’s publication from unshared WASM memory. The native CLI calls the same Rust core directly. `src/ride.ts` attaches results to world entities, `src/playback.ts` advances transport, and `src/world.ts` composes the scene. Car placement and path drawing live in `src/presentation.ts` and `src/path/view.ts`; the UI bridge lives in `src/transport.ts`. Presentation reads motion outputs, never writes them. Pass a `TrainDisplay` as the third argument to `editorWorld` to override the fallback train.
+The viewer and headless capture use `src/authoring/view-wasm.ts` to read the Blood solver’s publication from unshared WASM memory. The native CLI calls the same core directly. `src/ride.ts` attaches results to world entities, `src/playback.ts` advances transport, and `src/world.ts` composes the scene. Car placement and path drawing live in `src/presentation.ts` and `src/path/view.ts`; the UI bridge lives in `src/transport.ts`. Presentation reads motion outputs, never writes them. Pass a `TrainDisplay` as the third argument to `editorWorld` to override the fallback train.
 
 `src/path/path.ts` defines the derived spatial artifact. Its frame is Shallot's: right-handed, `-Z` forward, `+Y` up, `+X` right. A rotation is a unit quaternion stored `(x, y, z, w)`; roll is derived, never stored. Strides and WGSL structs come from the typegpu schemas, never typed by hand. Check physics against analytic fixtures or independent integration, not the march's own arithmetic.
 
@@ -34,7 +34,9 @@ Chrome and canvas are not page content: no text selection, tap highlight, drag, 
 
 The [executable examples](docs/cli-contract.md) specify the native CLI. `solve`, `trace`, `sample` and `observe` print one full-precision text result for both people and scripts. Keep the same format for files and live targets, terminals and pipes. `get`, `apply` and `undo` print reusable JSON documents or operations.
 
-From the checkout, build and link the command into a directory on your `PATH`:
+Install Bash, [Blood 0.0.28](https://github.com/anomalyco/blood/releases/tag/v0.0.28) and Clang 22. The first build fetches the math dependency pinned in `src/package.lock`. On Windows x64, use Git Bash from an x64 MSVC developer shell with Python, `lld-link` and `llvm-readobj` on `PATH`. Run `bash scripts/build-native-cli.sh`, then `.artifacts/blood/kexedit.exe --help`.
+
+On Unix, build and link the command into a directory on your `PATH`:
 
 ```bash
 bash scripts/build-native-cli.sh
@@ -42,13 +44,13 @@ ln -s "$PWD/bin/kexedit" ~/.local/bin/kexedit
 kexedit --help
 ```
 
-Rebuild after Rust changes. The link follows that checkout; use `bin/kexedit` in another worktree. Ride and output paths are relative to the caller.
+Rebuild after Blood changes. The link follows that checkout; use `bin/kexedit` in another worktree. Ride and output paths are relative to the caller.
 
-`bun run kexedit` asks Cargo to refresh the binary before each invocation. Use `bun run --silent kexedit` to suppress Bun’s script echo. Hosting a ride, connecting with `--target` and capturing a view require Unix.
+`bun run kexedit` rebuilds the binary before each invocation. Use `bun run --silent kexedit` to suppress Bun’s script echo. Hosting a ride, connecting with `--target` and capturing a view require Unix.
 
 ## Commands
 
-For browser development and capture, install Bun and Cargo, then run `bun install --frozen-lockfile` and `rustup target add wasm32-unknown-unknown`. `dev` and `build` compile the viewer module at startup. Run `bun run build:view` after Rust changes or before direct capture and GPU tests on a fresh checkout.
+For browser development and capture, add Bun and `wasm-ld` 22 to the [native prerequisites](#native-cli), then run `bun install --frozen-lockfile`. `dev` and `build` compile the viewer module at startup. Run `bun run build:view` after Blood changes or before direct capture and GPU tests on a fresh checkout.
 
 ```bash
 bun run dev             # vite
@@ -59,24 +61,15 @@ bun run typecheck       # Svelte diagnostics
 kexedit solve src/authoring/first-drop.kex # scene-free motion
 ```
 
-### Check the local Blood candidate (Linux x64)
+### Check the core
 
-Rust remains the default. With the project dependencies, Blood, Clang and `wasm-ld` (or `BLOOD_WASM_LD` set to its path), run `bash checks.sh run blood-core` for native Blood workspace tests and [native and WASM physics checks](docs/solver-correctness.md).
+Run `bash checks.sh run blood-core` for native Blood workspace tests and [native and WASM physics checks](docs/solver-correctness.md).
 
-With Python 3, Dawn and Playwright Chromium installed, `bash checks.sh blood` runs those checks first, then tests the CLI, viewer, headless solver, unpacked Blender worker, capture and Chromium host follow without packaging or installing them.
+On Linux x64 with Python 3, Dawn and Playwright Chromium installed, `bash checks.sh blood` runs those checks first, then tests the CLI, viewer, headless solver, unpacked Blender worker, capture and Chromium host follow without packaging or installing them.
 
-For individual commands select the same core for both build and use:
+To run the unpacked solver, use `bash checks.sh run blood-workers`, then `.artifacts/blood/kexedit-solve --preview < src/authoring/first-drop.kex`.
 
-```bash
-export KEXEDIT_CORE=blood
-bun run kexedit solve src/authoring/first-drop.kex
-bun run build                 # or bun run dev
-bash checks.sh run blood-workers
-.artifacts/blood/kexedit-solve --preview < src/authoring/first-drop.kex
-unset KEXEDIT_CORE
-```
-
-`bin/kexedit` runs the last selected build without rebuilding. The candidate uses `.artifacts/blood/` for native products and the built editor, and `src/authoring/viewer/target/` for WASM. Rebuild after Blood edits. For qualification, avoid the Clang 23.1.5 loop-vectorization bug. Pin both compilers: `BLOOD_CC` selects Clang, but `wasm-ld` runs ThinLTO. The default Rust linker may use a different LLVM major.
+Avoid the Clang 23.1.5 loop-vectorization bug. Pin both tools: `BLOOD_CC` selects Clang, but `wasm-ld` runs ThinLTO. The default Rust linker may use a different LLVM major.
 
 For example, with verified Arch `clang22`, `compiler-rt22` and `llvm22-libs` packages extracted together under `.artifacts/llvm22` and Rust 1.98.1 installed, run in a fresh Bash shell:
 
@@ -91,7 +84,7 @@ export BLOOD_OBJ_CACHE=0 BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_CC=clang
 bash checks.sh blood
 ```
 
-To rehearse both Linux archives without publishing, run `KEXEDIT_CORE=blood bash scripts/package-release.sh .artifacts/blood-packages --runtime` with a new output directory. Use the [runtime prerequisites](#headless-runtime), `zip`, `unzip`, GNU binutils and the Blood distribution with its notices. Build the local candidate first to cache Blood dependencies. The static solver uses only the musl startup files and libc from the Rust target. For Path alone, omit `--runtime`; it needs neither Node nor Rust.
+To rehearse both Linux archives without publishing, run `bash scripts/package-release.sh release --runtime` with a new output directory. Use the [runtime prerequisites](#headless-runtime), `zip`, `unzip`, GNU binutils and the Blood distribution with its notices. The static solver uses only the musl startup files and libc from the Rust target. For Path alone, omit `--runtime`; it needs neither Node nor Rust.
 
 A failed scratch allocation leaves existing rides usable. A WASM trap invalidates every live publication on that reader. Reopen the saved text before querying it again; already copied streams and prepared observations survive.
 
@@ -209,7 +202,7 @@ Use the runtime for integrations that need the solved path or track geometry wit
 - `kexedit-solve --preview` reads a saved ride and returns the verdict and solved path. Check `end` before using a partial result. Omit `--preview` to include ticks and car poses
 - `kexedit-blitz` reads `ticks` and `end` from the full solve. Pass the ride’s `constants.heartToRail` when set. The response contains frames, wall profiles, meshes and part placements
 
-Build on Linux x64 with glibc, macOS arm64, or Windows x64 with the MSVC Rust toolchain. Install the [project dependencies](#shallot), Python 3.11 or newer, and the official Node.js distribution named by `bash scripts/package-runtime.sh --help`. Put its executable on `PATH` without moving it out of the distribution directory. Run `rustup component add rust-docs rust-src`; on Linux also run `rustup target add x86_64-unknown-linux-musl`. Build into a new directory with `bash scripts/package-runtime.sh build-runtime` (on Windows, `python -B scripts/package-runtime.py build-runtime`). Windows needs the Windows SDK's `signtool` on `PATH` to strip the upstream signature from the Node.js template before embedding Blitz.
+Build on Linux x64 with glibc, macOS arm64, or Windows x64. Install the [native prerequisites](#native-cli) including Blood’s distribution notices, the [project dependencies](#shallot), Python 3.11 or newer, and the official Node.js distribution named by `bash scripts/package-runtime.sh --help`. Put its executable on `PATH` without moving it out of the distribution directory. On Linux, install GNU binutils and run `rustup target add x86_64-unknown-linux-musl` for the static C runtime. Build into a new directory with `bash scripts/package-runtime.sh build-runtime` (on Windows, `python -B scripts/package-runtime.py build-runtime`). Windows needs the Windows SDK's `signtool` on `PATH` to strip the upstream signature from the Node.js template before embedding Blitz.
 
 The output contains `SHA256SUMS` and one archive: `kexedit-runtime-linux-x64.tar.gz`, `kexedit-runtime-macos-arm64.tar.gz`, or `kexedit-runtime-windows-x64.zip`. Each archive contains only the two helpers (`.exe` on Windows) and `THIRD_PARTY_NOTICES.txt` at its root. macOS Blitz is ad hoc signed, not notarized; the Windows binaries are not release-signed.
 
@@ -226,7 +219,7 @@ To rehearse on GitHub, run the `release` workflow manually on the candidate ref.
 Pushes and pull requests run the [package checks](.github/actions/check-packages/action.yml) for affected Linux x64 archives without publishing:
 
 - `bash checks.sh run runtime-package` builds the [runtime](#headless-runtime) and exercises preview, full solve and Blitz from the extracted archive without tools on `PATH`
-- `bash checks.sh run blender-package` checks the Path ZIP, manifest, file follower and checksum without launching Blender. It requires Cargo with the toolchain’s notices (`rustup component add rust-docs rust-src`), Python 3.11 or newer, `zip` and `unzip`
+- `bash checks.sh run blender-package` checks the Path ZIP, manifest, file follower and checksum without launching Blender. It requires Blood with its distribution notices, Clang, Python 3.11 or newer, `zip` and `unzip`
 - `blender-viewport` installs Path on an isolated display in CI and uses the CLI from the same ZIP
 
 For a local release rehearsal on Linux x64, install the project dependencies and test prerequisites, then run `bash tests/release-mode.sh && bash pre-land.sh --full`. The full run checks Path only at the packaging step. With the [runtime prerequisites](#headless-runtime) installed, run `bash scripts/package-release.sh release --runtime` to check both archives and their digests in a new `release/` directory.
