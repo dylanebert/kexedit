@@ -1,0 +1,144 @@
+namespace kinematics
+
+// Signed byte ranges of the consumer, not the producer's host address space.
+@derive(Copy)
+pub enum Storage { Bits32, Bits64 }
+
+pub struct Header {
+    pub version: u32 = 1
+    pub count: u64
+    pub end_tick: u64
+    pub rate: f64
+    pub constants: Constants
+}
+
+pub struct PublicationError { pub diagnostic: str }
+
+fn number(x: f64) -> str {
+    if x == 0.0 { return "0" }
+    if x.is_nan() { return "NaN" }
+    if !x.is_finite() { return if x < 0.0 { "-Infinity" } else { "Infinity" } }
+    let text = ""
+    std.text.push_f64_shortest_compact(mut text, x)
+    // ECMAScript uses plain decimals from 1e-6 through (but not including) 1e21.
+    if !text.contains("e") { return text }
+    let parts = text.split("e")
+    if x.abs() < 1e-6 { return text }
+    if x.abs() >= 1e21 { return "${parts[0]}e+${parts[1]}" }
+    let digits = parts[0].replace("-", "").replace(".", "")
+    let result = if x < 0.0 { "-" } else { "" }
+    if x.abs() < 1.0 { result.push("0.00000"); result.push(digits) }
+    else {
+        result.push(digits)
+        let places = std.num.parse_u64(parts[1]) ?? 0
+        for _ in digits.len()..(places+1) { result.push("0") }
+    }
+    result
+}
+
+fn check_field(field: str, value: f64, expected: str, valid: bool) -> () fails { PublicationError } {
+    if !value.is_finite() || !valid {
+        fail PublicationError { diagnostic: "trajectory $field: expected $expected, got ${number(value)}" }
+    }
+}
+
+fn checked_size(h: Header, storage: Storage) -> u64 fails { PublicationError } {
+    if h.version != 1 { fail PublicationError { diagnostic: "trajectory version: expected 1, got ${h.version}" } }
+    if h.count == 0 { fail PublicationError { diagnostic: "trajectory count: expected a positive integer, got 0" } }
+    check_field("rate", h.rate, "a finite rate > 0", h.rate > 0.0)?
+    if h.end_tick != h.count-1 {
+        fail PublicationError { diagnostic: "trajectory endTick: expected the last emitted tick ${h.count-1}, got ${h.end_tick}" }
+    }
+    let c = h.constants
+    check_field("g", c.g, "finite > 0", c.g > 0.0)?
+    check_field("heartToCom", c.heart_to_com, "finite", true)?
+    check_field("mass", c.mass, "finite > 0", c.mass > 0.0)?
+    check_field("heartToRail", c.heart_to_rail.unwrap_or(0.0), "finite", true)?
+    check_field("friction", c.friction, "finite >= 0", c.friction >= 0.0)?
+    check_field("drag", c.drag, "finite >= 0", c.drag >= 0.0)?
+    let limit: u64 = match storage { .Bits32 => 2147483647, .Bits64 => 9223372036854775807 }
+    if h.count > limit/64 {
+        fail PublicationError { diagnostic: "trajectory ticks: count ${h.count} exceeds addressable storage" }
+    }
+    h.count*16
+}
+
+// Four-argument Bun hypot order, after narrowing to binary32.
+fn packed_norm(row: [f32]) -> f64 {
+    let largest = 0.0
+    let sum = 0.0
+    for i in 4..8 {
+        let x = row[i].to_f64().abs()
+        if x > largest {
+            let r = largest/x
+            sum = std.f64.fma(sum, r*r, 1.0)
+            largest = x
+        } else if largest != 0.0 {
+            let r = x/largest
+            sum = std.f64.fma(r, r, sum)
+        }
+    }
+    sum.sqrt()*largest
+}
+
+const OFFSETS: [u64; 9] = [0, 3, 4, 8, 9, 10, 13, 14, 16]
+
+fn check_row(row: [f32], tick: u64) -> () fails { PublicationError } {
+    for k in 0..16 {
+        if !row[k].is_finite() {
+            let names = ["position", "w", "rotation", "speed", "distance", "omega", "a", "reserved"]
+            let index: u64 = 0
+            for i in 1..8 { if k >= OFFSETS[i] { index = i } }
+            let lane = names[index]
+            fail PublicationError { diagnostic: "trajectory $lane: tick $tick float $k is ${number(row[k].to_f64())}" }
+        }
+    }
+    let norm = packed_norm(row)
+    if (norm-1.0).abs() > 0.0001 {
+        fail PublicationError { diagnostic: "trajectory rotation: tick $tick quaternion norm ${number(norm)} is not unit" }
+    }
+    if row[3] != 0.0 {
+        fail PublicationError { diagnostic: "trajectory w: tick $tick reserved w is ${number(row[3].to_f64())}" }
+    }
+    if row[14] != 0.0 || row[15] != 0.0 {
+        fail PublicationError { diagnostic: "trajectory reserved: tick $tick reserved lanes are ${number(row[14].to_f64())}, ${number(row[15].to_f64())}" }
+    }
+}
+
+pub fn validate(h: Header, ticks: [f32], storage: Storage) -> () fails { PublicationError } {
+    let size = checked_size(h, storage)?
+    if ticks.len() != size {
+        fail PublicationError { diagnostic: "trajectory ticks: expected $size floats for count ${h.count}, got ${ticks.len()}" }
+    }
+    for i in 0..h.count { check_row(ticks[i*16..i*16+16], i)? }
+}
+
+fn pack(s: State, input: Input) -> [f32; 16] {
+    let p = s.position
+    let q = s.rotation
+    let w = input.omega
+    [p.x.to_f32(), p.y.to_f32(), p.z.to_f32(), 0.0,
+     q.x.to_f32(), q.y.to_f32(), q.z.to_f32(), q.w.to_f32(),
+     s.speed.to_f32(), s.distance.to_f32(), w.x.to_f32(), w.y.to_f32(), w.z.to_f32(), input.a.to_f32(), 0.0, 0.0]
+}
+
+// The prefix retains the verdict and binary64 inputs. Only copy validated rows
+// to the caller: even a bad last endpoint leaves the destination untouched.
+pub fn publish(prefix: Prefix, storage: Storage, mut ticks: [f32]) -> Header fails { PublicationError } {
+    let n = prefix.accepted.len()
+    let h = Header { count: n+1, end_tick: n, rate: prefix.rate, constants: prefix.constants }
+    let size = checked_size(h, storage)?
+    if ticks.len() < size {
+        fail PublicationError { diagnostic: "trajectory ticks: cannot allocate space for count ${h.count}" }
+    }
+    let first = if n == 0 { Input { omega: math.DVec3.new(0.0, 0.0, 0.0), a: 0.0 } } else { prefix.accepted[0].input }
+    for pass in 0..2 {
+        for i in 0..h.count {
+            let row = if i == 0 { pack(prefix.initial, first) }
+                else { pack(prefix.accepted[i-1].end, prefix.accepted[i-1].input) }
+            if pass == 0 { check_row(row, i)? }
+            else { for k in 0..16 { ticks[i*16+k] = row[k] } }
+        }
+    }
+    h
+}

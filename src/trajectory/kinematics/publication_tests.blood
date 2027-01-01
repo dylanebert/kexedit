@@ -1,0 +1,75 @@
+namespace kinematics
+
+// Sweep every tick chunk boundary in the 256 MiB budget, at minimum pose
+// storage. Independently account in integer bytes, including both pose banks.
+test "authored tail and initial row consume tick capacity" {
+    let fixed: u64 = 1049152 + 16 + 65536
+    let chunk: u64 = 110664
+    let fit = (268435456-fixed)/chunk
+    for i in 1..(fit+1) {
+        let last = capacities(i*1024-1, 0.0, 0.5)?
+        assert last.ticks == i*1024 && last.poses == 1024
+        let next = try { capacities(i*1024, 0.0, 0.5)? } catch {
+            CapacityError { diagnostic } => {
+                assert i == fit
+                assert diagnostic == "ride capacity: ${fixed+(fit+1)*chunk} bytes exceeds the kernel's 268435456"
+                continue
+            }
+        }
+        assert i < fit && next.ticks == (i+1)*1024
+    }
+}
+
+test "packed out and back travel reserves both pose endpoints" {
+    let ticks = Vec.filled<f32>(48, 0.0)
+    for i in 0..3 { ticks[16*i+7] = 1.0 }
+    let .None = execution_capacity(2048, ticks[0..16], 0.0)? else { assert false; return }
+    for i in 0..2 {
+        ticks[25] = 511.0+i.to_f32()
+        let .Some(cap) = execution_capacity(2048, ticks, 1.0)? else { assert false; return }
+        assert cap.ticks == 3072 && cap.poses == (i+1)*1024
+    }
+    for i in 0..3 {
+        let spacing = if i == 0 { 0.0 } else if i == 1 { -1.0 } else { -2048.0 }
+        let _cap = try { execution_capacity(2048, ticks, spacing)? } catch {
+            CapacityError { diagnostic } => {
+                let expected = if i == 0 { "ride capacity: expected positive chunk counts, got 3, Infinity" }
+                    else if i == 1 { "path count: expected a non-negative integer, got -1023" }
+                    else { "path spacing: expected > 0, got -2048" }
+                assert diagnostic == expected
+                continue
+            }
+        }
+        assert false
+    }
+}
+
+test "short destination or late narrowing overflow publishes nothing" {
+    let zero = math.DVec3.new(0.0, 0.0, 0.0)
+    let s = State { position: zero, rotation: math.DQuat {}, speed: 0.0, distance: 0.0 }
+    let c = Constants { g: 10.0, mass: 500.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let intents = Vec.new<Intent>()
+    intents.push(Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 1.0 } })
+    intents.push(Intent { shape: .Rates(zero), energy: .Driven { target: 1e40, accel: 1e40 } })
+    let p = evaluate_prefix(2.0, s, intents, 1.0, c)?
+    for size in 47..49 {
+        let ticks = Vec.filled<f32>(size, 17.0)
+        let _h = try { publish(p, .Bits64, mut ticks)? } catch {
+            PublicationError { diagnostic } => {
+                let expected = if size == 47 { "trajectory ticks: cannot allocate space for count 3" }
+                    else { "trajectory position: tick 2 float 2 is -Infinity" }
+                assert diagnostic == expected
+                for x in ticks { assert x == 17.0 }
+                continue
+            }
+        }
+        assert false
+    }
+}
+
+test "diagnostic decimals use ECMAScript exponent boundaries" {
+    assert number(1e-7) == "1e-7"
+    assert number(-1.25e-6) == "-0.00000125"
+    assert number(1e20) == "100000000000000000000"
+    assert number(1e21) == "1e+21"
+}

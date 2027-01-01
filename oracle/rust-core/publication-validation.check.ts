@@ -10,7 +10,21 @@ const cases: Case[] = (await Bun.file(`${import.meta.dir}/publication-validation
 let binary: string | undefined;
 let wasm: ReturnType<typeof loadPolicyTransfers<"validatePackedFixture">> | undefined;
 
+const validators = new Map<string, Promise<ReturnTypeOfTrace>>();
+type ReturnTypeOfTrace = (source: Float64Array, output: Float64Array) => number;
+
 async function validate(target: typeof targets[number], input: string) {
+    if (process.env.KEXEDIT_BLOOD === "1") {
+        if (!validators.has(target)) validators.set(target, (await import("../../tests/resolved-march/blood")).bloodTrace(target, "validateTrace"));
+        const [version, count, rate, end, g, com, mass, rail, friction, drag, ...words] = input.split(" ");
+        const split = (n: string) => [Number(BigInt(n) >> 32n), Number(BigInt(n) & 0xffffffffn)];
+        const source = Float64Array.from([target === "wasm" || ["ia32", "arm"].includes(process.arch) ? 32 : 64,
+            +version, ...split(count), +rate, ...split(end), +g, +com, +mass, Number(rail !== "absent"), +rail,
+            +friction, +drag, ...words.map(Number)]);
+        const out = new Float64Array(257);
+        const length = (await validators.get(target)!)(source, out);
+        return String.fromCharCode(...out.subarray(1, length + 1));
+    }
     if (target === "native") {
         binary ??= buildPublicationExample("validate_prefix", process.env.KEXEDIT_VALIDATE_NATIVE_BINARY);
         const result = Bun.spawnSync([binary], { stdin: Buffer.from(input), stderr: "inherit" });

@@ -108,7 +108,9 @@ function intentWords(intents: readonly Intent[]) {
 }
 
 export async function loadPublication(target: Target, mutant?: string) {
-    const { policyPublication } = await loadPolicyTransfers(target, ["policyPublication"], { mutant });
+    const blood = process.env.KEXEDIT_BLOOD === "1"
+        ? await (await import("../../tests/resolved-march/blood")).bloodTrace(target, "publicationTrace") : undefined;
+    const rust = blood ? undefined : await loadPolicyTransfers(target, ["policyPublication"], { mutant });
     return (id: string, initial: State, intents: readonly Intent[], rate: number, c: RideConstants) => {
         const capacity = (intents.length + 1) * TICK_BYTES;
         const source = Float64Array.from([...header(initial, rate, c), Number(c.heartToRail !== undefined), capacity,
@@ -119,7 +121,19 @@ export async function loadPublication(target: Target, mutant?: string) {
         // Detect any write outside the published prefix, even a zero fill.
         rows.fill(0xffffffff);
         const message = new Uint8Array(256);
-        const length = policyPublication(source, intents.length, output, message);
+        if (blood) {
+            const trace = new Float64Array(Math.max(257, metadata + rows.length));
+            const length = blood(source, trace);
+            if (length) {
+                output[0] = trace[0];
+                message.set(trace.subarray(1, length + 1));
+            } else {
+                output.set(trace.subarray(0, metadata));
+                rows.set(trace.subarray(metadata, metadata + rows.length));
+            }
+            return { metadata: output.subarray(0, metadata), rows, diagnostic: decodeMessage(id, length, message) };
+        }
+        const length = rust!.policyPublication(source, intents.length, output, message);
         return { metadata: output.subarray(0, metadata), rows, diagnostic: decodeMessage(id, length, message) };
     };
 }

@@ -4,7 +4,7 @@ namespace kinematics
 pub struct Constants {
     pub g: f64
     pub heart_to_com: f64
-    pub heart_to_rail: f64 = 0.0
+    pub heart_to_rail: Option<f64> = .None
     pub friction: f64
     pub drag: f64
     pub mass: f64
@@ -51,7 +51,8 @@ fn coast(s: State, w: math.DVec3, rate: f64, c: Constants, tick: u64) -> f64 fai
 
     let l = lift(s, c.g)
     let load = ((v*w.x + l.y)/c.g).hypot((-v*w.y + l.x)/c.g)
-    let rail = active(c.heart_to_rail)
+    let rail_offset = c.heart_to_rail.unwrap_or(0.0)
+    let rail = active(rail_offset)
     let rolling = if rail { c.friction*c.g*load } else { 0.0 }
     let coulomb = if rail { 0.0 } else { dir*c.friction*c.g*load }
     let k = c.drag/c.mass
@@ -64,7 +65,7 @@ fn coast(s: State, w: math.DVec3, rate: f64, c: Constants, tick: u64) -> f64 fai
     let x = if height < 0.0 && q*dir < 0.0 { height/q } else { q/a }
     if active(rolling) {
         // Newton from the no-rail root, on the moving side of the convex minimum.
-        let offset = c.heart_to_rail/rate
+        let offset = rail_offset/rate
         for i in 0..33 {
             let forward = x - offset*w.x
             let length = forward.hypot(offset*w.z)

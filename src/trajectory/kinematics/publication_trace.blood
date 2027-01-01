@@ -1,0 +1,63 @@
+namespace kinematics
+
+fn message(mut out: [f64], text: str) -> u32 {
+    let bytes = std.bytes.of_str(text)
+    for i in 0..bytes.len() { out[i+1] = bytes[i].to_f64() }
+    bytes.len().to_u32()
+}
+
+// Split count and end tick into high/low words: the native slice limit
+// cannot round-trip through a single binary64 transport slot.
+@export("validateTrace")
+pub fn validate_trace(src: [f64], mut out: [f64]) -> u32 {
+    let storage: Storage = if src[0] == 32.0 { .Bits32 } else { .Bits64 }
+    let h = Header {
+        version: src[1].to_u32(), count: src[2].to_u64()*4294967296+src[3].to_u64(), rate: src[4],
+        end_tick: src[5].to_u64()*4294967296+src[6].to_u64(),
+        constants: Constants { g: src[7], heart_to_com: src[8], mass: src[9],
+            heart_to_rail: if src[10] == 0.0 { .None } else { .Some(src[11]) }, friction: src[12], drag: src[13] }
+    }
+    let ticks = Vec.new<f32>()
+    for i in 14..src.len() { ticks.push(std.f32.from_bits(src[i].to_u32())) }
+    try { validate(h, ticks, storage)? } catch {
+        PublicationError { diagnostic } => return message(mut out, diagnostic)
+    }
+    message(mut out, "ok")
+}
+
+@export("publicationTrace")
+pub fn publication_trace(src: [f64], mut out: [f64]) -> u32 {
+    let (c, s, intents) = decode(src, 18, src[16] != 0.0)
+    if intents.len() == 0 {
+        out[0] = 1.0
+        return message(mut out, "run intents: expected at least one intent")
+    }
+    let accepted = Vec.new<Accepted>()
+    let verdict = try { march(s, intents, src[0], c, mut accepted)? } catch {
+        EvaluationError.GeometryCruise => { out[0] = 2.0; return message(mut out, "geometry: only driven forward cruise is supported") },
+        EvaluationError.NonfiniteForceRate => { out[0] = 2.0; return message(mut out, "forces: nonfinite angular rate") },
+        EvaluationError.Length | EvaluationError.Rate => { assert false; return 0 }
+    }
+    let prefix = Prefix { length: intents.len(), initial: s, rate: src[0], constants: c, accepted, verdict }
+    let ticks = Vec.filled<f32>(src[17].to_u64()/4, std.f32.from_bits(4294967295))
+    let h = try { publish(prefix, .Bits32, mut ticks)? } catch {
+        PublicationError { diagnostic } => { out[0] = 3.0; return message(mut out, diagnostic) }
+    }
+    out[1] = h.version.to_f64(); out[2] = h.count.to_f64(); out[3] = h.rate; out[5] = h.end_tick.to_f64()
+    out[6] = h.constants.g; out[7] = h.constants.heart_to_com
+    match h.constants.heart_to_rail { .Some(x) => { out[8] = 1.0; out[9] = x }, .None => {} }
+    out[10] = h.constants.friction; out[11] = h.constants.drag; out[12] = h.constants.mass
+    match prefix.verdict {
+        .Complete => {},
+        .Stalled { tick, need, have } => { out[4] = 1.0; out[14] = tick.to_f64(); out[15] = need; out[16] = have },
+        .UnsatisfiableSpeedMagnitude { tick, need, have } => { out[4] = 2.0; out[14] = tick.to_f64(); out[15] = need; out[16] = have }
+    }
+    out[13] = out[4]
+    out[17] = std.mem.size_of<[f32; 16]>().to_f64()
+    for i in 0..8 {
+        out[18+2*i] = OFFSETS[i].to_f64()*4.0
+        out[19+2*i] = (OFFSETS[i+1]-OFFSETS[i]).to_f64()*4.0
+    }
+    for i in 0..ticks.len() { out[34+i] = ticks[i].to_bits().to_f64() }
+    0
+}

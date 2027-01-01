@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 const cwd = join(import.meta.dir, "../../src/trajectory/kinematics");
 
-export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "policyTrace" = "resolvedTrace") {
+export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "policyTrace" | "publicationTrace" | "validateTrace" = "resolvedTrace") {
     const native = target === "native";
     const path = join(cwd, `trace.${native ? suffix : "wasm"}`);
     const flags = native ? [] : ["--target", "wasm32-unknown-unknown"];
