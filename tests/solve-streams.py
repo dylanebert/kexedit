@@ -52,7 +52,7 @@ stall = json.loads(invoke((root / 'src/authoring/stalled.kex').read_bytes()))
 assert stall['end'] == 'stalled' and stall['tick'] == 12 and len(stall['ticks']) == 13
 assert stall['reason'].startswith('Energy: need 0.0, have -') and stall['path']
 assert invoke(b'\xff', '--import', status=1, warning=b'ride text: expected UTF-8\n') == b''
-legacy = (root / 'src/authoring/rust/tests/shuttle.kex').read_bytes()
+legacy = (root / 'src/authoring/shuttle.kex').read_bytes()
 warning = b'Only part of the legacy ride was imported.\n'
 converted = invoke(legacy, '--import', warning=warning)
 assert json.loads(converted)['version'] == 6

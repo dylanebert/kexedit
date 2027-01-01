@@ -1,6 +1,14 @@
-# Rust core benchmarks
+# Historical Rust core benchmarks
 
-From the repository root, install Bun dependencies and Rust's `wasm32-unknown-unknown` target. Run `bash checks.sh run release-benchmark` (local and CI), or `bash benchmarks/rust-core/check-release.sh` directly.
+Run these commands only in a detached checkout of the archived drivers:
+
+```bash
+git worktree add --detach ../kexedit-rust fe982e7beebc69039fe6f7cc5196c0ace9f6609c
+cd ../kexedit-rust
+bun install --frozen-lockfile
+rustup target add wasm32-unknown-unknown
+bash benchmarks/rust-core/check-release.sh
+```
 
 Both release drivers (native and standalone WASM) read inputs from `bun benchmarks/rust-core/generate.ts DIR`. The check rejects a no-op short edit on both targets. It checks fresh solve completion and changed poses, the first changed accepted rows, restart chunks and publication generations, plus header and packed-byte equality to fresh same-target output after edits and restoration. Direct edits cover rows 3500 and 2047. These are workload and execution checks, not physics validation.
 

@@ -1,9 +1,7 @@
 import { inspect } from "node:util";
 
-// The rule variants are data so a native adapter need not import the reference implementation.
 export type Rule =
     | { kind: "exact"; value: unknown }
-    | { kind: "bytes"; hex: string }
     | { kind: "scalar"; value: number; bound: number }
     | { kind: "quaternion"; value: readonly number[]; bound: number; normalize: boolean };
 
@@ -29,23 +27,12 @@ function difference(actual: unknown, expected: unknown, path: string): { path: s
     return { path, detail: `expected ${show(expected)}, got ${show(actual)}` };
 }
 
-export const hex = (view: ArrayBufferView) => Buffer.from(view.buffer, view.byteOffset, view.byteLength).toString("hex");
-
 export function compare(caseId: string, field: string, actual: unknown, rule: Rule): void {
     const fail = (path: string, detail: string): never => { throw new Error(`${caseId} ${path}: ${detail}`); };
     switch (rule.kind) {
         case "exact": {
             const mismatch = difference(actual, rule.value, field);
             if (mismatch) fail(mismatch.path, mismatch.detail);
-            return;
-        }
-        case "bytes": {
-            const found = ArrayBuffer.isView(actual) ? hex(actual) : fail(field, "expected byte view");
-            if (found.length !== rule.hex.length) fail(field, `byte length ${found.length / 2}, expected ${rule.hex.length / 2}`);
-            for (let i = 0; i < found.length; i += 2) {
-                if (found.slice(i, i + 2) !== rule.hex.slice(i, i + 2))
-                    fail(`${field}[${i / 2}]`, `byte ${found.slice(i, i + 2)}, expected ${rule.hex.slice(i, i + 2)}`);
-            }
             return;
         }
         case "scalar": {
@@ -70,8 +57,4 @@ export function compare(caseId: string, field: string, actual: unknown, rule: Ru
 
 export function check(caseId: string, field: string, actual: unknown, value: unknown): void {
     compare(caseId, field, actual, { kind: "exact", value });
-}
-
-export function diagnostic(fn: () => unknown): string | null {
-    try { fn(); return null; } catch (error) { if (error instanceof Error) return error.message; throw error; }
 }

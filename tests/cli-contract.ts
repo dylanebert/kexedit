@@ -885,7 +885,7 @@ async function checkContract() {
         writeFileSync(join(cwd, "driven.kex"), driven);
         drivenPreview("driven.kex", ["driven.kex"], false);
         const pullout = "pullout.kex";
-        writeFileSync(join(cwd, pullout), readFileSync(join(root, "src/authoring/rust/examples/pullout.kex")));
+        writeFileSync(join(cwd, pullout), readFileSync(join(root, "src/authoring/pullout.kex")));
         refitPullout(pullout, [pullout], false);
         assert(!existsSync(fileLock), "file writer lock remains after undo");
         const mixed = "mixed-refit.kex";

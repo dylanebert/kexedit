@@ -80,22 +80,9 @@ jobs:
           bun-version-file: .bun-version
       - if: needs.select.outputs.needs-bun == 'true' && (inputs.full || !contains(env.PLAN, '|runtime-package|'))
         run: bun install --frozen-lockfile
-      - name: Rust WASM target
-        if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|') || contains(env.PLAN, '|release-benchmark|') || contains(env.PLAN, '|view-wasm|') || contains(env.PLAN, '|application|') || contains(env.PLAN, '|native-presentation|') || contains(env.PLAN, '|gpu|') || contains(env.PLAN, '|browser|')
-        run: rustup target add wasm32-unknown-unknown
-      - name: Rust release benchmark workloads
-        if: contains(env.PLAN, '|release-benchmark|')
-        run: bash checks.sh run release-benchmark
-      - name: Rust kernel and authoring checks
-        if: contains(env.PLAN, '|kernel|') || contains(env.PLAN, '|authoring-rust|')
-        env:
-          KERNEL: ${{ contains(env.PLAN, '|kernel|') }}
-          AUTHORING_RUST: ${{ contains(env.PLAN, '|authoring-rust|') }}
-        run: |
-          tiers=()
-          if [[ $KERNEL == true ]]; then tiers+=(kernel); fi
-          if [[ $AUTHORING_RUST == true ]]; then tiers+=(authoring-rust); fi
-          bash checks.sh run "${tiers[@]}"
+      - name: Blood workspace and release traces
+        if: contains(env.PLAN, '|blood-core|')
+        run: bash checks.sh run blood-core
       - name: Focused trajectory and oracle contracts
         if: contains(env.PLAN, '|focus|')
         run: bash checks.sh run focus
@@ -112,6 +99,7 @@ jobs:
       - name: Application, native CLI and headless presentation
         env:
           APPLICATION: ${{ contains(env.PLAN, '|application|') }}
+          WORKERS: ${{ contains(env.PLAN, '|blood-workers|') }}
           NATIVE_CLI: ${{ contains(env.PLAN, '|native-cli|') }}
           VIEW_WASM: ${{ contains(env.PLAN, '|view-wasm|') }}
           NATIVE_PRESENTATION: ${{ contains(env.PLAN, '|native-presentation|') }}
@@ -121,6 +109,7 @@ jobs:
           KEXEDIT_CAPTURE_ADAPTER: llvmpipe
         run: |
           tiers=()
+          if [[ $WORKERS == true ]]; then tiers+=(blood-workers); fi
           if [[ $NATIVE_CLI == true ]]; then tiers+=(native-cli); fi
           if [[ $VIEW_WASM == true ]]; then tiers+=(view-wasm); fi
           if [[ $APPLICATION == true ]]; then tiers+=(application); fi

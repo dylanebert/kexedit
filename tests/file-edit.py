@@ -1,4 +1,4 @@
-"""Unix file-writer contract. Run with the native executable as the only argument."""
+"""File-writer contract. Run with the native executable as the only argument."""
 import errno
 import json
 import os
@@ -16,13 +16,50 @@ inverse = b'[{"p":["initial","speed"],"od":0,"oi":6.7}]\n'
 changed = original.replace(b'"speed": 6.7', b'"speed": 0', 1)
 
 
-def run(*args, error=None):
-    p = subprocess.run([cli, *args], capture_output=True, timeout=5)
+def run(*args, error=None, cwd=None):
+    p = subprocess.run([cli, *args], cwd=cwd, capture_output=True, timeout=5)
     if error is not None:
         assert p.returncode == 1 and not p.stdout and error in p.stderr, (args, p)
-    else:
-        assert p.returncode == 0 and not p.stderr, (args, p)
+        return p.stderr
+    assert p.returncode == 0 and not p.stderr, (args, p)
     return p.stdout
+
+
+def windows(root):
+    ride = root / 'ride.kex'
+    ride.write_bytes(original)
+    apply = ('apply', ride, edit.decode())
+
+    def refuse(args, diagnostic):
+        stderr = run(*args, cwd=root, error=diagnostic)
+        assert ride.read_bytes() == original
+        return stderr
+
+    lock = root / 'ride.kex.kexedit-lock'
+    lock.mkdir()
+    refuse(apply, b'ride is locked by another writer')
+    lock.rmdir()
+    assert list(root.iterdir()) == [ride]
+    # The Windows CRT shares reads and writes, but not deletion or replacement.
+    with ride.open('rb'):
+        error = refuse(apply, b'cannot replace ride:')
+        assert error.endswith(b'\nNo changes written.\n'), error
+        assert list(root.iterdir()) == [ride]
+
+    target = ('--target', 'ride.sock')
+    for args in [('host', ride, *target), ('get', *target), ('stop', *target)]:
+        refuse(args, b'Live targets require Unix sockets.')
+    for source in [(ride,), target]:
+        refuse(('capture', *source, '--output', 'drop.png'), b'capture: requires a Unix executable')
+    assert list(root.iterdir()) == [ride]
+    assert run(*apply, cwd=root) == inverse and ride.read_bytes() == changed
+    assert list(root.iterdir()) == [ride]
+
+
+if os.name == 'nt':
+    with tempfile.TemporaryDirectory() as scratch:
+        windows(Path(scratch).resolve())
+    sys.exit(0)
 
 
 def revision(path):

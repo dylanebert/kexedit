@@ -38,8 +38,8 @@ interface Header {
     refusal: (WireRefusal & { need: string; have: string }) | null;
 }
 
-// Rust pointers are i32; Blood owns publications behind opaque std.hot i64 handles.
-type Handle = number | bigint;
+// Blood owns publications behind opaque std.hot i64 handles.
+type Handle = bigint;
 interface ViewExports extends WebAssembly.Exports {
     memory: WebAssembly.Memory;
     view_input_alloc(length: number): number;
@@ -186,7 +186,7 @@ function reader(wasm: ReturnType<typeof session>) {
                     if (!owner.handle) return;
                     abandoned.unregister(owner);
                     wasm.free(owner.handle);
-                    owner.handle = 0;
+                    owner.handle = 0n;
                 },
             };
             abandoned.register(owner, { wasm, handle: result }, owner);

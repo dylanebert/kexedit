@@ -51,8 +51,7 @@ function verifyAnalytic(id: string, fixture: string, words: Uint32Array) {
 for (const target of targets) {
     let producer: ReturnType<typeof loadPublication> | undefined;
     for (const [i, fixture] of publicationCases.entries()) test(`${target} publication ${fixture.id}`, async () => {
-        const mutant = process.env.KEXEDIT_PUBLICATION_MUTANT;
-        const run = await (producer ??= loadPublication(target, mutant));
+        const run = await (producer ??= loadPublication(target));
         const id = `${target} ${fixture.id}`;
         const ref = reference[i];
         const { metadata, rows, diagnostic } = run(id, fixture.initial, fixture.intents, fixture.rate, fixture.constants);

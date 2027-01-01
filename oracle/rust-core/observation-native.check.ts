@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import { check, compare } from "./compare";
-import { mutant, observationTargets, queryExample, queryRelease, type ResultRow } from "./observation-target";
+import { observationTargets, queryRelease, type ResultRow } from "./observation-target";
 
 const fields = ["lateral", "normal", "longitudinal", "bank", "rollRadPerSecond", "speedMps"] as const;
 const quantities = ["height", "speed", "normal", "lateral"] as const;
@@ -101,16 +101,14 @@ function compareReference(id: string, pin: Pin, lines: ResultRow[]) {
     });
 }
 
-const binary = process.env.KEXEDIT_OBSERVATION_NATIVE_BINARY;
-for (const target of mutant ? [] : binary ? ["native"] as const : observationTargets) {
+for (const target of observationTargets) {
     test(`${target} reference observation and first extrema`, async () => {
         const pins: Pin[] = (await Bun.file(`${import.meta.dir}/observation-reference.jsonl`).text()).trim().split("\n").map(line => JSON.parse(line));
         check("observation", "pinned cases", pins.map(p => p.id), Object.keys(analytic));
         for (const pin of pins) {
             const id = `${target} ${pin.id}`;
-            const { header: { endReason, count, constants: { g } }, ticks, queries } = pin;
-            compareReference(id, pin, binary ? queryExample(binary, id, [endReason, g, count, queries.length, ...ticks, ...queries])
-                : await queryRelease(target, id, pin, queries.map(tick => [tick, 0]), false));
+            const { queries } = pin;
+            compareReference(id, pin, await queryRelease(target, id, pin, queries.map(tick => [tick, 0]), false));
         }
     }, 60_000);
 }

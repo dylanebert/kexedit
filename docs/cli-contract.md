@@ -4,7 +4,7 @@ The process check runs these examples against the native CLI. Changing a
 prompt or its output changes the contract.
 
 On Unix, `bash checks.sh run native-cli` builds the native CLI and runs
-its Rust tests and release process contract. To check an existing binary:
+its file, session and process checks. To check an existing binary:
 
 ```bash
 timeout 30s bun tests/cli-contract.ts native -- /absolute/path/to/kexedit
@@ -237,7 +237,7 @@ hold zero on their selected lanes. A hold is a time rate, not a distance
 profile. The next transition, if any, must keep its original incoming rate.
 Exit error is measured at the crossing and suffix error includes motion
 under the post-crossing hold. Keep custom profiles in code using the
-[distance API example](../src/authoring/rust/examples/distance.rs).
+[distance API](../src/authoring/saved/distance.blood).
 
 A recipe refusal (for example, no crossing by the limit) exits 1. A native
 physical refusal prints the native verdict and refusal details and does not
@@ -343,7 +343,7 @@ and apply; hosted undo takes only `--target ride.sock`.
 
 ## Refit a proposal against its original
 
-Copy the [pullout fixture](../src/authoring/rust/examples/pullout.kex) into a
+Copy the [pullout fixture](../src/authoring/pullout.kex) into a
 scratch directory as `pullout.kex`. From there, make a hand proposal, then let
 the refit adjust the merged Normal peak and its end tick:
 

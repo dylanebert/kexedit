@@ -1,5 +1,5 @@
 import type { Intent, State } from "../../src/trajectory/motion-types";
-import { laneOf, TICK_FLOATS, type RideConstants, type TrajectoryHeader } from "../../src/trajectory/trajectory";
+import { laneOf, TICK_FLOATS, type RideConstants } from "../../src/trajectory/trajectory";
 
 const initial: State = { position: [-0, 2, 0], rotation: [-0, 0, 0, -1], speed: 8, distance: -0 };
 const constants: RideConstants = { g: 10, heartToCom: -1, mass: 500, friction: 0, drag: 0 };
@@ -26,17 +26,7 @@ export const cases = [
     { id: "empty-intents", initial, rate: 100, constants, intents: [] },
 ];
 
-export function headerWords(h: TrajectoryHeader): readonly (number | string)[] {
-    const c = h.constants;
-    return [h.version, h.count, h.rate, h.endReason, h.endTick, c.g, c.heartToCom,
-        c.heartToRail ?? "absent", c.friction, c.drag, c.mass];
-}
-
 export const word = (n: number | string) => Object.is(n, -0) ? "-0" : String(n);
-
-export function bits(ticks: Float32Array): number[] {
-    return Array.from(new Uint32Array(ticks.buffer, ticks.byteOffset, ticks.length));
-}
 
 export function compareRows(id: string, actual: number[], expected: number[]) {
     if (actual.length !== expected.length) throw new Error(`${id}: ${actual.length} floats, expected ${expected.length}`);

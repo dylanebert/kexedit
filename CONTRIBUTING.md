@@ -65,7 +65,7 @@ kexedit solve src/authoring/first-drop.kex # scene-free motion
 
 Run `bash checks.sh run blood-core` for native Blood workspace tests and [native and WASM physics checks](docs/solver-correctness.md).
 
-On Linux x64 with Python 3, Dawn and Playwright Chromium installed, `bash checks.sh blood` runs those checks first, then tests the CLI, viewer, headless solver, unpacked Blender worker, capture and Chromium host follow without packaging or installing them.
+On Linux x64 with Python 3, Dawn and Playwright Chromium installed, `bash checks.sh blood` runs those checks first, then checks the CLI, viewer, headless solver, unpacked Blender worker, capture and live updates in Chromium without installing the products.
 
 To run the unpacked solver, use `bash checks.sh run blood-workers`, then `.artifacts/blood/kexedit-solve --preview < src/authoring/first-drop.kex`.
 
@@ -185,12 +185,11 @@ On Unix, follow the [capture setup](#commands) and run `bun run build:view`. Run
 - `bash checks.sh run native-presentation` checks the native host’s HTTP guards, GPU capture and browser follow. When `gpu` or `browser` runs in the same invocation, that tier covers the corresponding presentation check
 - Run cheap checks alone with `bun run test --path-ignore-patterns '**/*.gpu.test.ts'`, or Dawn checks with `bun test src/view.gpu.test.ts src/authoring/capture.gpu.test.ts`; missing adapters fail rather than skip
 - After `bunx playwright install chromium`, `bunx playwright test --workers=1` builds the native CLI and editor, then checks stepped presentation, interaction and lifecycle
-- `bash pre-land.sh BASE` checks committed changes since the merge base with the landing branch (default: configured upstream). An unclassified path adds selector contracts and static diagnostics. Without a usable base it runs all routine checks, including kernel and authoring Rust. If both revisions resolve but the diff or selector fails, pre-land stops
-- Rust release checks need Cargo and `wasm32-unknown-unknown` for the default toolchain. The kernel checks build native and unshared WASM oracle artifacts; `view-wasm` builds and tests the viewer binding.
+- `bash pre-land.sh BASE` checks committed changes since the merge base with the landing branch (default: configured upstream). An unclassified path adds selector contracts and static diagnostics. Without a usable base it selects all routine checks. If both revisions resolve but the diff or selector fails, pre-land stops
 - `bash checks.sh plan --hosted BASE HEAD` selects Linux and Windows checks for pushes and pull requests. Windows tests run the `.exe` directly for file operations and use Chromium for editor interaction
 - macOS is opt-in. Run `gh workflow run test.yml --ref <branch> -f mac_only=true` for the Mac native CLI, Unix sessions, Dawn PNG capture and Chromium editor interaction and live updates. This dispatch runs no other platform
 - Check the adapter and granted capabilities in the rendering job’s log. Dawn capture and Chromium can use different devices on the same runner. Headless checks do not establish real Safari behavior or physical display quality
-- Compare the routine plan (`bash checks.sh plan-local BASE HEAD`) with qualification (`bash checks.sh plan BASE HEAD`). Routine kernel edits run Rust unit tests and the three named native/WASM release suites for [resolved motion, policy, and publication](docs/solver-correctness.md). Routine authoring Rust edits run unit tests; editor changes run static diagnostics. Adding a qualification consumer does not add a routine check.
+- Compare the routine plan (`bash checks.sh plan-local BASE HEAD`) with qualification (`bash checks.sh plan BASE HEAD`). Shared Blood changes run `blood-core`; CLI and viewer changes run `native-cli` and `view-wasm` respectively. `blood-workers` checks the solver and Blender library on Linux x64. Editor changes run static diagnostics
 - Use `bash checks.sh run TIER ...` for the specific integration behavior under test, such as saved rides, browser interaction or Blender packaging. Reserve `bash pre-land.sh --full` for release rehearsal
 - Aim for 20 s or less on a warm Omarchy checkout. Before widening pre-land, compare plans for the same affected edit, an unfamiliar path and both together. Time the whole affected route with a changed input and warm dependencies. Name the failure that cannot wait for CI. The budget guides which checks block landing, not whether a run passes
 

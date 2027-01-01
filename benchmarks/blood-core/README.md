@@ -64,7 +64,7 @@ Rust 1.99.1, Blood 0.0.28 de7e0ab5. Blood warns of a known Clang 23.1.5 loop-vec
 
 ## Reproduce from the project root
 
-Use the measured sources plus this benchmark directory, a fresh `.artifacts/r22`, the Rust WASM target and cached Cargo dependencies. Accepted `Taiga.kex` SHA-256: `51dd9640c7ca534858a327a08b84fc38188e8d41c127067e3c4e894618055a5c`.
+Run `git worktree add --detach ../kexedit-measure 703e4061450b5a2e476d504a4411db305a16bded` and `cd ../kexedit-measure`. That revision includes both measured implementations and the drivers. Use a fresh `.artifacts/r22`, the Rust WASM target and cached Cargo dependencies. Accepted `Taiga.kex` SHA-256: `51dd9640c7ca534858a327a08b84fc38188e8d41c127067e3c4e894618055a5c`.
 
 ```bash
 out=$PWD/.artifacts/r22

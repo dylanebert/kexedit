@@ -1,6 +1,6 @@
 # Historical benchmark measurements
 
-For maintained commands, see [Rust core benchmarks](README.md).
+For the archived drivers and commands, see [Rust core benchmarks](README.md).
 
 Stage 2 baseline for `bcadf86277e53c6a4e93072bcd96c33810129f5c`. Reference source and dependency lockfile are unchanged from that pin. This is an external driver, not a change to the CLI or solver.
 

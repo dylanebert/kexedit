@@ -1,6 +1,6 @@
 import { test } from "bun:test";
 import { check, compare } from "./compare";
-import { mutant, observationTargets, queryExample, queryRelease, type ResultRow } from "./observation-target";
+import { observationTargets, queryRelease, type ResultRow } from "./observation-target";
 
 const fields = ["lateral", "normal", "longitudinal", "bank", "rollRadPerSecond", "speedMps"] as const;
 type Field = typeof fields[number];
@@ -94,19 +94,15 @@ function compareDisplaced(id: string, pin: Pin, lines: ResultRow[]) {
     });
 }
 
-const binary = process.env.KEXEDIT_OBSERVATION_NATIVE_BINARY;
-for (const target of binary && !mutant ? ["native"] as const : observationTargets) {
+for (const target of observationTargets) {
     test(`${target} displaced observations agree with the pin and independent geometry`, async () => {
         const text = await Bun.file(`${import.meta.dir}/observation-displaced.jsonl`).text();
         const pins: Pin[] = text.trim().split("\n").map(line => JSON.parse(line));
         check("displaced observation", "pinned cases", pins.map(p => p.id), Object.keys(analytic));
         for (const pin of pins) {
-            if (mutant && pin.id !== "accelerating-pitch") continue;
             const id = `${target} ${pin.id}`;
-            const { header: { endReason, count, rate, constants: { g } }, ticks, queries } = pin;
-            compareDisplaced(id, pin, binary && !mutant
-                ? queryExample(binary, id, ["displaced", endReason, g, count, queries.length, rate, ...ticks, ...queries.flat()])
-                : await queryRelease(target, id, pin, queries, true));
+            const { queries } = pin;
+            compareDisplaced(id, pin, await queryRelease(target, id, pin, queries, true));
         }
     }, 60_000);
 }

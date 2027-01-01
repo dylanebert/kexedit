@@ -5,7 +5,7 @@ test "fitted turn reopens with fixed holds, load-dependent coast and free closur
     provide { std.sys.Host } {
         let root = std.sys.Fs.resolve(".")?
         while !std.sys.Fs.exists("$root/workspace.blood")? { root = std.path.parent_in(std.path.host_flavor(),root)? }
-        let bytes = std.sys.Fs.read("$root/authoring/rust/tests/flat-turn.kex")?
+        let bytes = std.sys.Fs.read("$root/authoring/flat-turn.kex")?
         let (text,warning) = ride_text(bytes)?
         assert warning is .Some(message) && message.starts_with("Approximate legacy reconstruction.")
         let ride = open_saved_ride(text)?

@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { viewerArtifact } from "../../src/authoring/view-module-headless";
 import { createSavedRideReader, type SolvedRide } from "../../src/authoring/view-wasm";
 import { TICK_FLOATS, TICK_LANES, laneOf } from "../../src/trajectory/trajectory";
@@ -9,12 +8,6 @@ import { POSE_FLOATS } from "../../src/path/path";
 import { projectLanes } from "../../src/timeline/lanes";
 import { observationSeries } from "../../src/timeline/observations";
 import { bendDistance, bendDocument, bendObservation } from "../../src/trajectory/observation.fixture";
-
-const root = resolve(import.meta.dir, "../..");
-const authoring = "src/authoring/rust";
-const kernel = "src/trajectory/kernel";
-const controls = process.env.KEX_VIEW_WASM_MUTATION === "1";
-const stage2 = process.env.KEX_VIEW_WASM_STAGE2;
 
 type Patch = [number, number | "-0"][];
 interface MotionPin {
@@ -47,21 +40,6 @@ const shaped = pins<MotionPin>("v5-motion");
 const sampled = pins<MotionPin>("v6-motion");
 const release = pins<ReleasePin>("saved-ride-release");
 const pick = (fixtures: MotionPin[], name: string) => fixtures.find(p => p.name === name)!;
-
-function build(cwd: string, target: string, timeout: number): WebAssembly.Module {
-    const cargo = Bun.spawnSync(["cargo", "build", "--locked", "--release", "--target", "wasm32-unknown-unknown",
-        "--manifest-path", `${authoring}/Cargo.toml`, "--features", "view", "--bin", "kexedit_view",
-        "--target-dir", target], { cwd, timeout });
-    expect(cargo.exitCode, cargo.stderr.toString()).toBe(0);
-    const wasm = new WebAssembly.Module(readFileSync(join(target, "wasm32-unknown-unknown/release/kexedit_view.wasm")));
-    expect(WebAssembly.Module.imports(wasm)).toEqual([]);
-    return wasm;
-}
-
-function scratch(check: (dir: string) => void) {
-    const dir = mkdtempSync(join(tmpdir(), "kex-view-wasm-"));
-    try { check(dir); } finally { rmSync(dir, { recursive: true, force: true }); }
-}
 
 function packed(actual: Float32Array, rows: number[], patches: Patch, label: string,
     stride: number, field: (lane: number) => string) {
@@ -103,60 +81,6 @@ function verify(actual: SolvedRide, pin: MotionPin) {
             k => ["x", "y", "z", "w", "qx", "qy", "qz", "qw"][k]);
     } else expect(actual.path, `${label} initial-only path`).toBeUndefined();
 }
-
-function replaceOnce(file: string, needle: string, replacement: string) {
-    const original = readFileSync(file, "utf8");
-    expect(original.split(needle), file).toHaveLength(2);
-    writeFileSync(file, original.replace(needle, replacement));
-}
-
-function copySource(dir: string) {
-    const source = join(dir, "mutant");
-    for (const sub of [authoring, kernel]) {
-        cpSync(join(root, sub), join(source, sub), { recursive: true,
-            filter: path => path !== join(root, sub, "target") });
-    }
-    for (const file of ["legacy_keys.rs", "legacy_regions.rs"]) {
-        cpSync(join(root, "src/authoring", file), join(source, "src/authoring", file));
-    }
-    return source;
-}
-
-if (controls) test("release reader selects execution ticks, falling back only for initial refusal", () => scratch(dir => {
-    const read = createSavedRideReader(build(root, join(dir, "clean"), 9_000));
-    const complete = pick(legacy, "endpoint"), refused = pick(legacy, "stalled");
-    verify(read(complete.text), complete);
-    verify(read(refused.text), refused);
-
-    const source = copySource(dir);
-    // The published policy and execution rows agree in the release pins.
-    // Mark only the execution's first packed speed; the path and header stay intact.
-    const pack = "*slot = Row::pack(state, self.inputs[tick.saturating_sub(1)]);";
-    replaceOnce(join(source, kernel, "execution.rs"), pack,
-        `${pack}\n                if tick == 0 { slot.speed = 16.0; }`);
-    const rows = complete.rows.slice();
-    rows[TICK_LANES.speed] = 16;
-    const marked = { ...complete, rows };
-    const sentinel = createSavedRideReader(build(source, join(dir, "sentinel"), 9_000));
-    const published = sentinel(complete.text);
-    verify(published, marked);
-    expect(published.observe()(0)?.speedMps).toBe(16);
-    published.dispose();
-    verify(sentinel(refused.text), refused);
-
-    // Only the wrong-source mutant needs policy rows alongside execution.
-    const binding = join(source, authoring, "src/bin/kexedit_view.rs");
-    replaceOnce(binding, "struct Published {", "struct Published { policy: Vec<Row>,");
-    replaceOnce(binding, "Ok(Published {", `let mut solved = solved;
-        let policy = if solved.execution.is_some() {
-            std::mem::take(&mut solved.prefix.trajectory.rows)
-        } else { Vec::new() };
-        Ok(Published { policy,`);
-    replaceOnce(binding, "|execution| execution.execution().ticks(),", "|_| self.policy.as_slice(),");
-    const policy = createSavedRideReader(build(source, join(dir, "policy"), 9_000));
-    rejects(() => verify(policy(complete.text), marked), "v1 endpoint ticks row 0 speed: expected 16, got 15");
-    verify(policy(refused.text), refused);
-}), 30_000);
 
 function analyticOffset(ride: SolvedRide) {
     for (const [tick, station] of [[10, 0.255], [40, 0.255], [25, 0.25]]) {
@@ -219,38 +143,6 @@ function focused(read: ReturnType<typeof createSavedRideReader>) {
     expect(launch.observe(-station)(1)).toBeNull();
     for (const ride of [seams, handoff, short, stalled, reverse, bent, launch]) ride.dispose();
 }
-
-if (stage2 === "narrow" || stage2 === "control") test("release lanes and retained stations at seams and refusals", () => scratch(dir => {
-    focused(createSavedRideReader(build(root, join(dir, "target"), 25_000)));
-    if (stage2 === "control") {
-        const source = copySource(dir);
-        const binding = join(source, authoring, "src/bin/kexedit_view.rs");
-        const original = readFileSync(binding, "utf8");
-        const target = join(dir, "wrong");
-        replaceOnce(binding, "o.roll_rad_per_second,", "o.roll_rad_per_second + 1.0,");
-        const wrong = createSavedRideReader(build(source, target, 13_000));
-        const mutated = wrong(bend);
-        rejects(() => analyticOffset(mutated), "analytic station 0.255, tick 10: incorrect rollRadPerSecond");
-        mutated.dispose();
-
-        // Change only the viewer's response for a small overrun. The standalone
-        // observation oracle still uses the unmodified kernel.
-        writeFileSync(binding, original);
-        replaceOnce(binding, ".read(tick as f64)\n                .map_or", `.read(tick as f64)
-                .or_else(|| {
-                    let last = rows.len() - 1;
-                    let excess = f64::from(rows[tick].distance) + offset - f64::from(rows[last].distance);
-                    if excess <= 0.0 || excess >= 0.1 { return None; }
-                    StationReader::new(rows, &t.verdict, t.constants.g, t.rate, 0.0).ok()?.read(last as f64)
-                })
-                .map_or`);
-        const pin = pick(legacy, "endpoint");
-        const clamped = createSavedRideReader(build(source, target, 13_000))(pin.text);
-        rejects(() => compareDisplaced(clamped, pin),
-            `v1 endpoint offset 0.05 tick ${pin.header.endTick}: expected unavailable, got realized`);
-        clamped.dispose();
-    }
-}), 45_000);
 
 function compareLanes(ride: SolvedRide, pin: MotionPin) {
     const document = JSON.parse(pin.text);
@@ -334,7 +226,7 @@ function compareDisplaced(ride: SolvedRide, pin: MotionPin) {
     }
 }
 
-if (!controls && !stage2) test("release reader: v1–v6 exact streams, lanes, observations, diagnostics and ownership", () => {
+test("release reader: v1–v6 exact streams, lanes, observations, diagnostics and ownership", () => {
     const module = new WebAssembly.Module(readFileSync(viewerArtifact));
     expect(WebAssembly.Module.imports(module)).toEqual([]);
     const memory = new WebAssembly.Instance(module).exports.memory as WebAssembly.Memory;

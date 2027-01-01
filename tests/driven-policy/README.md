@@ -13,7 +13,7 @@ perturbation` check changes the reduced acceleration at tick 2 without changing
 the verdict. The native CLI document check distinguishes nonfinite evaluation
 errors from finite physical verdicts.
 
-For the force negative control, temporarily report `tick + 1` in the Rust
+For the force negative control, temporarily report `tick + 1` in the Blood
 force refusal and run:
 
 ```sh

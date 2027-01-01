@@ -1,7 +1,8 @@
+import { bloodTrace } from "./blood";
 import { beforeAll, test } from "bun:test";
 import { check } from "../../oracle/rust-core/compare";
 import { checkOrder, error, flat, helix, initial, inputsAt, truth, varying, varyingBounds } from "../../oracle/rust-core/rk4";
-import { loadPolicyTransfers, targets } from "../../oracle/rust-core/policy-targets";
+import { targets } from "../../oracle/rust-core/policy-targets";
 import type { Input, State } from "../../src/trajectory/motion-types";
 import { compareTrace, type Trace } from "./trace";
 
@@ -9,12 +10,7 @@ type Target = typeof targets[number];
 const transfers = {} as Record<Target, (src: Float64Array, rows: Float64Array) => number>;
 beforeAll(async () => {
     for (const target of targets) {
-        if (process.env.KEXEDIT_BLOOD === "1") {
-            transfers[target] = await (await import("./blood")).bloodTrace(target);
-        } else {
-            const { resolvedTrace } = await loadPolicyTransfers(target, ["resolvedTrace"]);
-            transfers[target] = (src, rows) => resolvedTrace(src, rows.length / 9 - 1, rows, new Uint8Array(0));
-        }
+        transfers[target] = await bloodTrace(target);
     }
 }, 30_000);
 
