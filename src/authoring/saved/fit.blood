@@ -1,0 +1,219 @@
+namespace saved
+
+// Sliding least squares: nine pose errors, four live Bezier ordinates per
+// lane, one affine constant. Eliminate each handle at its first tick.
+struct FitSpan { start: u64, end: u64, entry: Option<f64>, exit: Option<f64>, hold: bool }
+struct Choice { tick: u64, index: u64, rule: [f64;22] }
+
+fn fit_row(s: FitSpan, tick: u64, lane: u64) -> [f64;22] {
+    let row: [f64;22] = [0.0;22]
+    if s.hold { row[21] = s.entry ?? 0.0; return row }
+    let u = ((tick-s.start).to_f64()+0.5)/(s.end-s.start).to_f64()
+    let v = 1.0-u
+    let j = 9+lane*4
+    row[j] = v*v*v
+    row[j+1] = 3.0*u*v*v
+    row[j+2] = 3.0*u*u*v
+    row[j+3] = u*u*u
+    if s.entry is .Some(x) { row[21] += x*row[j]; row[j] = 0.0 }
+    if s.exit is .Some(x) { row[21] += x*row[j+3]; row[j+3] = 0.0 }
+    row
+}
+
+fn pose(s: kinematics.State) -> [f64;9] {
+    let p = s.position
+    let q = s.rotation
+    [p.x,p.y,p.z,q.x,q.y,q.z,q.w,s.speed,s.distance]
+}
+
+fn fit_shape(bridge: bool, w: [f64;3]) -> kinematics.Shape {
+    if bridge { .Rates(math.DVec3.new(w[0],w[1],w[2])) } else { .Forces { normal: w[0],lateral: w[1],roll: w[2] } }
+}
+
+fn trial(bridge: bool, x: [f64;9], w: [f64;3], c: kinematics.Constants) -> [f64;9] fails { NoFit } {
+    let n = (x[3]*x[3]+x[4]*x[4]+x[5]*x[5]+x[6]*x[6]).sqrt()
+    let s = kinematics.State { position: math.DVec3.new(x[0],x[1],x[2]),speed: x[7],distance: x[8],
+        rotation: math.DQuat { x: x[3]/n,y: x[4]/n,z: x[5]/n,w: x[6]/n } }
+    pose(fit_step(s,fit_shape(bridge,w),.Free,c)?)
+}
+
+fn add_row(mut dst: [f64;22], row: [f64;22], scale: f64) {
+    for i in 0..22 { dst[i] += scale*row[i] }
+}
+fn evaluate_row(a: [f64;22], b: [f64;22]) -> f64 {
+    let sum = 0.0
+    for i in 0..22 { sum += a[i]*b[i] }
+    sum
+}
+fn square(mut cost: [[f64;22];22], row: [f64;22], weight: f64) {
+    for i in 0..22 { if row[i] != 0.0 { add_row(mut cost[i],row,row[i]*weight) } }
+}
+
+// Linearize one real free step at a time, not an entire potentially refused march.
+fn linear(bridge: bool, x: [f64;9], w: [f64;3], base: [f64;9], next: [f64;9], controls: [[f64;22];3], c: kinematics.Constants) -> [[f64;22];9] fails { NoFit } {
+    let y = trial(bridge,x,w,c)?
+    let rows: [[f64;22];9] = [[0.0;22];9]
+    for i in 0..9 { rows[i][21] = y[i]-next[i] }
+    for j in 0..11 {
+        let a = x
+        let b = w
+        let delta: [f64;22] = [0.0;22]
+        if j < 8 {
+            a[j] += 1e-7
+            delta[j] = 1.0
+            delta[21] = base[j]-x[j]
+        } else {
+            b[j-8] += 1e-7
+            delta = controls[j-8]
+            delta[21] -= w[j-8]
+        }
+        let moved = trial(bridge,a,b,c)?
+        for i in 0..9 { add_row(mut rows[i],delta,(moved[i]-y[i])/1e-7) }
+    }
+    rows[8][8] = 1.0
+    rows[8][21] += base[8]-x[8]
+    rows
+}
+
+// Substitute the next pose on both sides of the quadratic form.
+fn propagate(mut cost: [[f64;22];22], rows: [[f64;22];9]) {
+    let left = cost
+    for i in 0..9 { left[i] = [0.0;22] }
+    for i in 0..9 {
+        for j in 0..22 { if rows[i][j] != 0.0 { add_row(mut left[j],cost[i],rows[i][j]) } }
+    }
+    for i in 0..22 {
+        cost[i] = left[i]
+        for j in 0..9 { cost[i][j] = 0.0 }
+        for j in 0..9 { if left[i][j] != 0.0 { add_row(mut cost[i],rows[j],left[i][j]) } }
+    }
+}
+
+fn eliminate(mut cost: [[f64;22];22], index: u64, tick: u64, mut choices: Vec<Choice>) fails { NoFit } {
+    let pivot = cost[index][index]
+    if !pivot.is_finite() || pivot <= 0.0 { fail NoFit {} }
+    let rule: [f64;22] = [0.0;22]
+    for j in 0..22 { rule[j] = -cost[index][j]/pivot }
+    rule[index] = 0.0
+    for j in 0..22 {
+        let v = cost[j][index]
+        add_row(mut cost[j],rule,v)
+        cost[j][index] = 0.0
+    }
+    cost[index] = [0.0;22]
+    choices.push(Choice { tick,index,rule })
+}
+
+fn boundary(mut cost: [[f64;22];22], mut choices: Vec<Choice>, s: FitSpan, lane: u64) fails { NoFit } {
+    if s.hold { return }
+    let j = 9+4*lane
+    let count = if s.exit is .None { 4u64 } else { 3u64 }
+    for k in 1..count { eliminate(mut cost,j+k,s.start,mut choices)? }
+    if s.entry is .None {
+        if s.start == 0 { eliminate(mut cost,j,0,mut choices)? }
+        else {
+            // Share the unknown knot with the preceding span's exit.
+            let tmp = cost[j]
+            cost[j] = cost[j+3]
+            cost[j+3] = tmp
+            for i in 0..22 {
+                let v = cost[i][j]
+                cost[i][j] = cost[i][j+3]
+                cost[i][j+3] = v
+            }
+        }
+    }
+}
+
+fn score(bridge: bool, mut cost: [[f64;22];22], a: [f64;9], b: [f64;9], last: bool) {
+    if bridge {
+        for i in 0..7 {
+            if last { cost[i][i] += if i < 3 { 1e4 } else { 2.25e6 } }
+            else if i < 3 { cost[i][i] += 0.1 }
+        }
+        return
+    }
+    // Project away first-order station error. A unit quaternion error has
+    // twice the angular effect, at the reference fit's 22.5 m lever arm.
+    for i in 0..9 {
+        let row: [f64;22] = [0.0;22]
+        row[i] = 1.0
+        if i != 8 { row[8] = -(b[i]-a[i])/(b[8]-a[8]) }
+        let scale = if i >= 3 && i < 7 { 45.0 } else if i == 7 { 0.5 } else { 1.0 }
+        square(mut cost,row,scale*scale*(if last { 10.0 } else { 0.1 }))
+    }
+}
+
+fn force_target(a: kinematics.State, b: kinematics.State, g: f64) -> [f64;3] {
+    let q = a.rotation
+    let t = b.rotation
+    let v = math.DVec3.new(q.w*t.x-q.x*t.w-q.y*t.z+q.z*t.y,q.w*t.y-q.y*t.w-q.z*t.x+q.x*t.z,-q.w*t.z+q.z*t.w+q.x*t.y-q.y*t.x)
+    let len = v.length()
+    let w = v.scale(if len == 0.0 { 200.0 } else { 200.0*len.min(1.0).asin()/len })
+    [1.0-2.0*(q.x*q.x+q.z*q.z)+a.speed*w.x/g,2.0*(q.x*q.y+q.w*q.z)-a.speed*w.y/g,w.z]
+}
+
+fn fit(bridge: bool, reference: [kinematics.State], lanes: [Vec<FitSpan>], c: kinematics.Constants) -> Vec<[f64;3]> fails { NoFit } {
+    let n = reference.len()-1
+    let base = Vec.new<[f64;9]>()
+    let target = Vec.new<[f64;3]>()
+    for s in reference { base.push(pose(s)) }
+    for i in 0..n {
+        if bridge { target.push([0.0;3]) } else { target.push(force_target(reference[i],reference[i+1],c.g)) }
+    }
+    let x = base.clone()
+    let w = target.clone()
+    let proposal = Vec.filled<[f64;3]>(n,[0.0;3])
+    for iteration in 0..12 {
+        let cost: [[f64;22];22] = [[0.0;22];22]
+        let choices = Vec.new<Choice>()
+        let at = [lanes[0].len(),lanes[1].len(),lanes[2].len()]
+        let samples: [[f64;22];3] = [[0.0;22];3]
+        for k in 0..n {
+            let i = n-1-k
+            score(bridge,mut cost,base[i],base[i+1],i+1 == n)
+            for l in 0..3 { samples[l] = fit_row(lanes[l][at[l]-1],i,l) }
+            propagate(mut cost,linear(bridge,x[i],w[i],base[i],base[i+1],samples,c)?)
+            for l in 0..3 {
+                samples[l][21] -= target[i][l]
+                square(mut cost,samples[l],if bridge { 0.001 } else { 0.03 })
+                let s = lanes[l][at[l]-1]
+                if s.start == i { boundary(mut cost,mut choices,s,l)?; at[l] -= 1 }
+            }
+        }
+        let vars: [f64;22] = [0.0;22]
+        vars[21] = 1.0
+        let change: f64 = 0.0
+        let previous = x[0]
+        for i in 0..n {
+            for l in 0..3 {
+                let s = lanes[l][at[l]]
+                samples[l] = fit_row(s,i,l)
+                let j = 9+4*l
+                if s.start == i { vars[j] = vars[j+3] }
+                if s.end == i+1 { at[l] += 1 }
+            }
+            while !choices.is_empty() && choices[choices.len()-1].tick == i {
+                let .Some(a) = choices.try_pop() else { fail NoFit {} }
+                vars[a.index] = evaluate_row(a.rule,vars)
+            }
+            for l in 0..3 { proposal[i][l] = evaluate_row(samples[l],vars) }
+            let rows = linear(bridge,previous,w[i],base[i],base[i+1],samples,c)?
+            previous = x[i+1]
+            let damp = if iteration == 0 { 1.0 } else { 0.45 }
+            let y: [f64;9] = [0.0;9]
+            for j in 0..9 { y[j] = evaluate_row(rows[j],vars) }
+            for j in 0..9 {
+                vars[j] = y[j]
+                x[i+1][j] += damp*(base[i+1][j]+y[j]-x[i+1][j])
+            }
+            for j in 0..3 {
+                let diff = proposal[i][j]-w[i][j]
+                change = change.max(diff.abs())
+                w[i][j] += damp*diff
+            }
+        }
+        if change < 1e-6 { break }
+    }
+    proposal
+}

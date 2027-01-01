@@ -1,0 +1,172 @@
+namespace saved
+
+struct Conversion { state: State, length: u64, lanes: kinematics.Lanes }
+
+// At 100 Hz the first crossing is sum(rail chord speeds) >= 100*meters.
+// The RHS is exact for a binary32 length. Keep a nonoverlapping expansion
+// (FastTwoSum, small components first) so a final rounding cannot turn a
+// strictly shorter sum into equality. Only lookup coordinates need division.
+fn accumulate(mut parts: Vec<f64>, speed: f64) {
+    let x = speed
+    let used = 0u64
+    for i in 0..parts.len() {
+        let y = parts[i]
+        if x.abs() < y.abs() { let t = x; x = y; y = t }
+        let sum = x+y
+        let low = y-(sum-x)
+        if low != 0.0 { parts[used] = low; used += 1 }
+        x = sum
+    }
+    parts.truncate(used)
+    parts.push(x)
+}
+
+fn short_of(parts: [f64], target: f64) -> bool {
+    let i = parts.len()-1
+    if parts[i] != target { return parts[i] < target }
+    i > 0 && parts[i-1] < 0.0
+}
+
+fn cubic(t: f64, a: f64, b: f64, c: f64, d: f64) -> f64 {
+    let u = 1.0-t
+    u*u*u*a+3.0*u*t*(u*b+t*c)+t*t*t*d
+}
+
+fn graph_sample(keys: [GraphKey], t: f64, fallback: f64) -> f64 {
+    if keys.is_empty() { return fallback }
+    let lo = 0u64
+    let hi = keys.len()
+    while lo < hi {
+        let m = (lo+hi)/2
+        if keys[m].at < t { lo = m+1 } else { hi = m }
+    }
+    if lo == 0 { return keys[0].value }
+    let a = keys[lo-1]
+    if lo == keys.len() { return a.value }
+    let b = keys[lo]
+    let dt = b.at-a.at
+    let x = (t-a.at)/dt
+    if x >= 1.0 { return b.value }
+    if a.outgoing == 0 { return a.value }
+    if b.incoming == 0 { return b.value }
+    if a.outgoing == 1 && b.incoming == 1 { return a.value+(b.value-a.value)*x }
+    let l = 0.0
+    let r = 1.0
+    for _ in 0..24 {
+        let u = (l+r)*0.5
+        if cubic(u,0.0,a.out_weight,1.0-b.in_weight,1.0) < x { l = u } else { r = u }
+    }
+    cubic((l+r)*0.5,a.value,a.value+dt*a.out_weight*a.out_slope,b.value-dt*b.in_weight*b.in_slope,b.value)
+}
+
+// Only the legacy force clock uses rail chord speeds. Work in the original
+// frame until writing the reflected rider controls. h is offset in m times Hz.
+struct Clock { x: f64, up: f64, back: f64, heart_speed: f64 }
+fn rail_step(mut c: Clock, p: [f64], v: f64, normal: f64, lateral: f64, roll: f64) -> (f64,f64) {
+    let (x,u,z) = (c.x,c.up,c.back)
+    let (sp,cp) = (9.80665*(normal-u)/c.heart_speed/100.0).sin_cos()
+    let (sy,cy) = (9.80665*(x+lateral)/v/100.0).sin_cos()
+    let (sr,cr) = (roll/100.0).sin_cos()
+    let right = x*cy-z*sy
+    let back = x*sy+(z*cp-u*sp)*cy
+    let up = (x*sy+z*cy)*sp*cy+u*(cp*cy*cy+sy*sy)
+    let rolled = up*cr-right*sr
+    c.x = right*cr+up*sr
+    c.up = rolled
+    c.back = back
+    let h = 100.0*p[26]
+    let chord = v*v*(1.0+cp*cy)*0.5
+    c.heart_speed = (chord-v*h*sp*cy*(1.0+cy)+2.0*h*h*(1.0-cp)*cy*cy).sqrt()
+    let rail = (chord-v*h*((1.0-cr)*sp*cy*cy-sr*sy)+2.0*h*h*(1.0-cr)).sqrt()
+    let rise = -v*(z+back)*0.5+h*((up-u)-0.9*(rolled-u))
+    let loss = 9.80665*(rise+p[27]*rail)+p[28]*v*v*v
+    (rail,(v*v-0.02*loss).sqrt())
+}
+
+fn free_region(mut lanes: kinematics.Lanes, start: u64, end: u64) {
+    lanes.speed.push(kinematics.Region<kinematics.Speed> { start,end,prescription: .Free })
+}
+
+fn split_controls(mut lanes: kinematics.Lanes, lane: u64, quantity: str, start: u64, keys: [GraphKey], mid: [f64], values: Vec<f64>) fails { GraphError } {
+    if values.is_empty() { free_region(mut lanes,start,start+mid.len()); return }
+    for v in values { if !v.is_finite() { fail GraphError {} } }
+    let from = 0u64
+    for i in 0..(keys.len()+1) {
+        let to = from
+        while to < mid.len() && (i == keys.len() || mid[to] < keys[i].at) { to += 1 }
+        if to == from { continue }
+        let data = kinematics.Samples.PerTick(values.slice(from,to))
+        if lane < 3 { angular(mut lanes,lane,start+from,start+to,quantity,data) }
+        else {
+            lanes.speed.push(kinematics.Region<kinematics.Speed> { start: start+from,end: start+to,
+                prescription: .Driven { target: data, accel: .Scalar(std.f64.MAX) } })
+        }
+        from = to
+    }
+}
+
+fn append_graph(mut doc: Conversion, node: GraphNode) fails { GraphError } {
+    let .Some(d) = node.duration else { fail GraphError {} }
+    let distance = d.unit == 1
+    let driven = node.overrides & 1 != 0
+    let force = node.kind == 0
+    let p = node.point
+    let v = p[13]
+    let clock = Clock { x: p[7],up: -p[10],back: -p[4],heart_speed: v }
+    let start = doc.length
+    let mid = Vec.new<f64>()
+    let parts: Vec<f64> = [0.0]
+    let a = Vec.new<f64>()
+    let b = Vec.new<f64>()
+    let roll = Vec.new<f64>()
+    let speed = Vec.new<f64>()
+    let points = (d.length.to_f32()*100.0).to_f64().floor()
+    loop {
+        let tick = mid.len().to_f64()
+        if distance { if !short_of(parts,100.0*d.length) { break } }
+        else if tick+1.0 >= points { break }
+        if doc.length >= 1000000 { fail GraphError { diagnostic: "Legacy ride exceeds one million ticks" } }
+        let before = parts[parts.len()-1]
+        let t = if distance { (before+v)/100.0 } else { (tick+1.0)/100.0 }
+        if driven { v = graph_sample(node.keys[5],t,p[13]); speed.push(v) }
+        if !v.is_finite() || v <= 0.0 { fail GraphError {} }
+        let rate = if distance { v } else { 1.0 }
+        let r = graph_sample(node.keys[0],t,0.0)*rate
+        roll.push(r)
+        // As in the legacy importer, free geometry estimates travel at entry
+        // speed; only the force clock models rolling and aerodynamic losses.
+        let travel = v
+        if force {
+            let normal = graph_sample(node.keys[1],t,1.0)
+            let lateral = graph_sample(node.keys[2],t,0.0)
+            a.push(normal)
+            b.push(lateral)
+            if distance {
+                let (rail,next) = rail_step(mut clock,p,v,normal,lateral,r)
+                if !rail.is_finite() { fail GraphError {} }
+                travel = rail
+                if !driven { v = next }
+            }
+        } else {
+            a.push(graph_sample(node.keys[3],t,0.0)*rate)
+            b.push(-graph_sample(node.keys[4],t,0.0)*rate)
+        }
+        if distance {
+            accumulate(mut parts,travel)
+            mid.push((before+parts[parts.len()-1])/200.0)
+        } else { mid.push((tick+0.5)/100.0) }
+        doc.length += 1
+    }
+    if mid.is_empty() { fail GraphError {} }
+    let k = if force { 1u64 } else { 3u64 }
+    split_controls(mut doc.lanes,0,if force { "normalG" } else { "pitchRadPerSecond" },start,node.keys[k],mid,a)?
+    split_controls(mut doc.lanes,1,if force { "lateralG" } else { "yawRadPerSecond" },start,node.keys[k+1],mid,b)?
+    split_controls(mut doc.lanes,2,"rollRadPerSecond",start,node.keys[0],mid,roll)?
+    split_controls(mut doc.lanes,3,"speedMps",start,node.keys[5],mid,speed)?
+}
+
+fn direct_graph(g: LegacyGraph) -> Conversion fails { GraphError } {
+    let doc = Conversion { state: g.state.clone(),length: 0,lanes: empty_lanes() }
+    for i in g.route { append_graph(mut doc,g.nodes[i])? }
+    doc
+}

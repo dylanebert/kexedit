@@ -28,16 +28,17 @@ fn numbers(mut j: codec.Json, at: u64, key: str, values: [f64]) {
     let _ = put(mut j,at,key,.Array(items))
 }
 
-pub fn edit_fields(d: Document) -> codec.Json {
+fn saved_header(s: State, length: u64, version: f64, stamped: bool) -> codec.Json {
     let j = codec.Json { nodes: [.Object([])], root: 0 }
-    let _ = put(mut j,0,"version",.Number(5.0))
+    if stamped { let _ = put(mut j,0,"kex",.Number(1.0)) }
+    let _ = put(mut j,0,"version",.Number(version))
     let i = put(mut j,0,"initial",.Object([]))
-    let p = d.state.initial.position
-    let q = d.state.initial.rotation
+    let p = s.initial.position
+    let q = s.initial.rotation
     numbers(mut j,i,"position",[p.x,p.y,p.z])
     numbers(mut j,i,"rotation",[q.x,q.y,q.z,q.w])
-    let _ = put(mut j,i,"speed",.Number(d.state.initial.speed))
-    let c = d.state.constants
+    let _ = put(mut j,i,"speed",.Number(s.initial.speed))
+    let c = s.constants
     let k = put(mut j,0,"constants",.Object([]))
     let _ = put(mut j,k,"g",.Number(c.g))
     let _ = put(mut j,k,"heartToCom",.Number(c.heart_to_com))
@@ -45,7 +46,12 @@ pub fn edit_fields(d: Document) -> codec.Json {
     let _ = put(mut j,k,"friction",.Number(c.friction))
     let _ = put(mut j,k,"drag",.Number(c.drag))
     if c.heart_to_rail is .Some(x) { let _ = put(mut j,k,"heartToRail",.Number(x)) }
-    let _ = put(mut j,0,"length",.Number(d.length.to_f64()))
+    let _ = put(mut j,0,"length",.Number(length.to_f64()))
+    j
+}
+
+pub fn edit_fields(d: Document) -> codec.Json {
+    let j = saved_header(d.state,d.length,5.0,false)
     let lanes = put(mut j,0,"initialLanes",.Object([]))
     let names = ["pitch","yaw","roll","speed"]
     for a in 0..4 {

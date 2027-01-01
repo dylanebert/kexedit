@@ -1,0 +1,153 @@
+namespace saved
+
+// A horizontal, lossless straight. Keep a stale speed key in the file.
+fn straight_graph(kind: u32, meters: f32) -> std.bytes.Bytes {
+    let b = graph_fixture(5,[kind,4],[1,0])
+    for offset in [196u64,200,204] { b.put_u32_le(offset,0) }
+    b.put_u32_le(217,0)
+    b.put_u32_le(242,1)
+    b.put_u32_le(246,meters.to_bits())
+    for i in 0..6 {
+        let value = if i == 1 { 1.0f32 } else if i == 5 { 40.0f32 } else { 0.0f32 }
+        b.put_u32_le(1034+52*i+12,value.to_bits())
+    }
+    b
+}
+
+test "distance crossing: 10 m at 10 m/s lasts 100 steps; adjacent source lengths stay distinct" {
+    // For integer speed v the exact rational criterion is n*v >= 100*L.
+    // Multiplying a Float32 by 100 requires at most 31 significant bits.
+    for kind in [0u32,1] {
+        for center in [1.0f32,10.0,25.0] {
+            for bits in (center.to_bits()-1).to_u64()..(center.to_bits()+2).to_u64() {
+                let length = std.f32.from_bits(bits.to_u32())
+                let (text,warning) = ride_text(straight_graph(kind,length))?
+                assert warning == .Some("The path may differ substantially from the legacy ride.")
+                assert text.starts_with("{\n  \"kex\": 1,\n  \"version\": 6,") && text.ends_with("\n")
+                let ride = open_saved_ride(text)?
+                let (n,_) = details(ride)
+                assert n == (length.to_f64()*10.0).ceil().to_u64()
+                let intents = resolve(ride)?
+                assert intents.len() == n
+                for cmd in intents { assert cmd.energy is .Free }
+            }
+        }
+    }
+}
+
+test "crossing moves the following drive in every lane without changing its samples" {
+    let g = decode_graph(straight_graph(1,10.0))?
+    let brake = g.nodes[0].clone()
+    brake.duration = .Some(GraphDuration { unit: 0,length: 0.5 })
+    brake.overrides = 1
+    brake.keys[5][0].value = 8.0
+    g.nodes.push(brake)
+    g.route.push(2)
+    for bits in 0x411fffff..0x41200002 {
+        let meters = std.f32.from_bits(bits.to_u32()).to_f64()
+        g.nodes[0].duration = .Some(GraphDuration { unit: 1,length: meters })
+        let ride = open_saved_ride(save_conversion(direct_graph(g)?)?)?
+        let lanes = regions(ride)?
+        let boundary = if meters > 10.0 { 101u64 } else { 100u64 }
+        assert lanes.pitch[1].start == boundary && lanes.yaw[1].start == boundary
+        // The fixture's independent roll key at one meter splits the coast too.
+        assert lanes.roll[1].start == 10 && lanes.roll[2].start == boundary
+        assert lanes.speed[1].start == boundary && lanes.speed[1].end == boundary+49
+        let cmds = resolve(ride)?
+        assert cmds[boundary-1].energy is .Free
+        for i in boundary..(boundary+49) { assert cmds[i].energy is .Driven { target,.. } && target == 8.0 }
+    }
+}
+
+test "variable speed integrates each active hold, not the entry or final speed" {
+    // Evaluate at the upcoming station: samples 1..49 at 10, then 20.
+    // At sample 74 travel is 9.9 m; sample 75 lands at 10.1 m.
+    let g = decode_graph(straight_graph(1,10.0))?
+    g.nodes[0].overrides = 1
+    let key = g.nodes[0].keys[5][0].clone()
+    key.at = 0.0
+    key.value = 10.0
+    key.outgoing = 0
+    g.nodes[0].keys[5][0] = key.clone()
+    key.at = 5.0
+    key.value = 20.0
+    g.nodes[0].keys[5].push(key)
+    let ride = open_saved_ride(save_conversion(direct_graph(g)?)?)?
+    let commands = resolve(ride)?
+    assert commands.len() == 75
+    for i in 0..75 {
+        let .Driven { target,accel } = commands[i].energy else { assert false; return }
+        assert target == (if i < 49 { 10.0 } else { 20.0 }) && accel == std.f64.MAX
+    }
+    // Now 49*10 + 34*15 lands exactly on 100*10, not just near it.
+    g.nodes[0].keys[5][1].value = 15.0
+    for bits in 0x411fffff..0x41200002 {
+        let meters = std.f32.from_bits(bits.to_u32()).to_f64()
+        g.nodes[0].duration = .Some(GraphDuration { unit: 1,length: meters })
+        assert direct_graph(g)?.length == (if meters > 10.0 { 84u64 } else { 83u64 })
+    }
+    // A rounded sum of 100 is not necessarily a crossing. These two
+    // representable increments total 100 - 2^-48 exactly.
+    let parts: Vec<f64> = [75.0]
+    accumulate(mut parts,std.f64.from_bits(25.0f64.to_bits()-1))
+    assert short_of(parts,100.0)
+    accumulate(mut parts,3.552713678800501e-15)
+    assert !short_of(parts,100.0)
+}
+
+test "force clock: level rolling loss and chord travel across an offset rail" {
+    let g = decode_graph(straight_graph(0,9.0))?
+    g.nodes[0].point[27] = 0.125
+    // a=g/8. A left-speed step exceeds constant-acceleration travel by
+    // a*dt²/2. Its next speed is lower by (a*dt)^2/(v-a*dt+v_next),
+    // less than 1e-5 m/s while v>8. Thus after n<=96 steps the error
+    // in 10t-at²/2 is between -0.001 and +0.006 m. Neither straddles 9 m.
+    let a: f64 = 9.80665/8.0
+    assert 9.5-a*0.95*0.95/2.0+0.006 < 9.0 && 9.6-a*0.96*0.96/2.0-0.001 > 9.0
+    assert direct_graph(g)?.length == 96
+    // At 10 m/s and 1 rad/m, the first tick translates 0.1 m and
+    // rotates a 2 m offset by 0.1 rad. The orthogonal chord exceeds 0.2 m.
+    g.nodes[0].point[26] = 2.0
+    g.nodes[0].keys[0][0].value = 1.0
+    g.nodes[0].duration = .Some(GraphDuration { unit: 1,length: 0.2f32.to_f64() })
+    let doc = direct_graph(g)?
+    assert doc.length == 1 && kinematics.sample_at(doc.lanes.roll[0].prescription.samples,0) == 10.0
+}
+
+test "time controls: independent knots and weighted linear Bezier preserve rider rates" {
+    let g = decode_graph(straight_graph(1,1.0))?
+    g.nodes[0].duration = .Some(GraphDuration { unit: 0,length: 1.0 })
+    // All four control points lie on y=2t, with nonuniform parameter speed.
+    let a = GraphKey { at: 0.0,value: 0.0,incoming: 2,outgoing: 2,in_slope: 2.0,out_slope: 2.0,in_weight: 0.5,out_weight: 0.125 }
+    let b = a.clone()
+    b.at = 0.5
+    b.value = 1.0
+    g.nodes[0].keys[3] = [a.clone(),b.clone()]
+    a.outgoing = 1
+    b.incoming = 1
+    b.at = 0.25
+    g.nodes[0].keys[4] = [a,b]
+    let doc = direct_graph(g)?
+    assert doc.length == 99 && doc.lanes.pitch[0].end == 50 && doc.lanes.yaw[0].end == 25
+    let cmds = kinematics.resolve(doc.length,doc.lanes)?
+    for i in 0..99 {
+        let .Rates(w) = cmds[i].shape else { assert false; return }
+        let t = (i+1).to_f64()/100.0
+        // 24 bisections leave <=2^-25 parameter error; |dy/du|<=3.
+        assert (w.x-(2.0*t).min(1.0)).abs() <= 3.0/33554432.0+8.0*std.f64.EPSILON
+        assert w.y == -(4.0*t).min(1.0) && w.z == 0.0
+    }
+}
+
+test "ride boundary preserves text, refuses invalid UTF-8, empty sections and overflow before expansion" {
+    let (text,warning) = ride_text(std.bytes.of_str("  {}\n"))?
+    assert text == "  {}\n" && warning is .None
+    try { let _ = ride_text([255u8])?; assert false } catch { GraphError { diagnostic } => assert diagnostic == "ride text: expected UTF-8" }
+    let g = decode_graph(straight_graph(1,1.0))?
+    g.nodes[0].duration = .Some(GraphDuration { unit: 0,length: 0.01 })
+    try { let _ = direct_graph(g)?; assert false } catch { GraphError { diagnostic } => assert diagnostic == "Invalid legacy ride" }
+    g.nodes[0].duration = .Some(GraphDuration { unit: 0,length: 1.0 })
+    let full = Conversion { state: g.state.clone(),length: 1000000,lanes: empty_lanes() }
+    try { append_graph(mut full,g.nodes[0])?; assert false } catch { GraphError { diagnostic } => assert diagnostic == "Legacy ride exceeds one million ticks" }
+    assert full.length == 1000000
+}

@@ -1,0 +1,76 @@
+namespace saved
+
+fn bridge_lanes(end: u64) -> Vec<Vec<FitSpan>> {
+    Vec.filled<Vec<FitSpan>>(3,[FitSpan { start: 0,end,entry: .None,exit: .None,hold: false }])
+}
+
+// BuildBridgeSystem sets each tangent handle to 30% of endpoint separation.
+fn bridge_point(a: math.DVec3, b: math.DVec3, f: math.DVec3, g: math.DVec3, u: f64) -> math.DVec3 {
+    let v = 1.0-u
+    a.scale(v*v*(1.0+2.0*u)).add(b.scale(u*u*(1.0+2.0*v))).add(f.scale(v).sub(g.scale(u)).scale(0.9*a.distance(b)*u*v))
+}
+
+fn quaternion_gap(a: math.DQuat, b: math.DQuat) -> f64 {
+    math.DQuat.from_xyzw(a.x-b.x,a.y-b.y,a.z-b.z,a.w-b.w).length()
+}
+
+fn bridge_cost(start: kinematics.State, end: math.DQuat, ref: [kinematics.State], w: [[f64;3]], c: kinematics.Constants) -> f64 fails { NoFit } {
+    let state = start.clone()
+    let cost = 0.0
+    for i in 0..w.len() {
+        state = fit_step(state,fit_shape(true,w[i]),.Free,c)?
+        cost += state.position.distance_sq(ref[i+1].position)
+    }
+    // Only the free replay, not the linearized fit, can establish closure.
+    if !(state.position.distance(ref[w.len()].position) < 0.001 && quaternion_gap(state.rotation,end) < 0.0001) { fail NoFit {} }
+    cost
+}
+
+fn close_bridge(start: kinematics.State, end: kinematics.State, c: kinematics.Constants, remaining: u64) -> Vec<[f64;3]> fails { NoFit } {
+    let a = start.position
+    let b = end.position
+    let q = start.rotation
+    let t = end.rotation
+    if quaternion_gap(q,t) > 2.0f64.sqrt() { t = math.DQuat.from_xyzw(-t.x,-t.y,-t.z,-t.w) }
+    let f = q.mul_vec3(math.DVec3.NEG_Z)
+    let g = t.mul_vec3(math.DVec3.NEG_Z)
+    let schedule: Vec<f64> = [0.0]
+    let speed = start.speed
+    let travel = 0.0
+    let previous = a
+    for i in 1..101 {
+        let p = bridge_point(a,b,f,g,i.to_f64()/100.0)
+        let ds = previous.distance(p)
+        travel += ds
+        let v = (start.speed*start.speed-2.0*c.g*(p.y-a.y+c.friction*travel)).sqrt()
+        let time = schedule[i-1]+2.0*ds/(v+speed)
+        schedule.push(time)
+        previous = p
+        speed = v
+    }
+    let duration = schedule[100]
+    let ticks = (duration*100.0).round()
+    if !ticks.is_finite() || ticks < 4.0 || ticks > remaining.to_f64() { fail NoFit {} }
+    let estimate = ticks.to_u64()
+    let best = Vec.new<[f64;3]>()
+    let error = std.f64.MAX
+    for n in (estimate-2)..(estimate+3) {
+        if n < 4 || n > remaining { continue }
+        let reference = Vec.new<kinematics.State>()
+        let j = 1u64
+        for i in 0..(n+1) {
+            let time = duration*i.to_f64()/n.to_f64()
+            while j < 100 && schedule[j] < time { j += 1 }
+            let u = ((j-1).to_f64()+(time-schedule[j-1])/(schedule[j]-schedule[j-1]))/100.0
+            let v = 1.0-u
+            reference.push(kinematics.State { position: bridge_point(a,b,f,g,u),
+                rotation: math.DQuat.from_xyzw(q.x*v+t.x*u,q.y*v+t.y*u,q.z*v+t.z*u,q.w*v+t.w*u),
+                speed: start.speed*v+speed*u,distance: start.distance+travel*u })
+        }
+        let w = try { fit(true,reference,bridge_lanes(n),c)? } catch { NoFit {} => continue }
+        let cost = try { bridge_cost(start,t,reference,w,c)? } catch { NoFit {} => continue }
+        if cost < error { best = w; error = cost }
+    }
+    if best.is_empty() { fail NoFit {} }
+    best
+}

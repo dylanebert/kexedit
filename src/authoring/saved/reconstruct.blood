@@ -1,0 +1,122 @@
+namespace saved
+
+// A terminal bridge need not target the launch. Its second anchor input
+// must actually be connected to an anchor with the starting pose.
+fn closes(g: LegacyGraph, bridge: GraphNode, launch: GraphNode) -> bool {
+    if bridge.inputs.len() < 2 || bridge.overrides != 0 { return false }
+    for keys in bridge.keys { if !keys.is_empty() { return false } }
+    for edge in g.edges {
+        if edge.target != bridge.inputs[1] { continue }
+        for node in g.nodes {
+            if node.kind != 4 || !node.outputs.contains(edge.source) { continue }
+            let same = true
+            for i in 0..12 { if node.point[i].to_bits() != launch.point[i].to_bits() { same = false } }
+            if same { return true }
+        }
+        break
+    }
+    false
+}
+
+fn straight_drive(n: GraphNode) -> bool {
+    n.kind == 1 && n.overrides == 1 && n.keys[0].is_empty() && n.keys[3].is_empty() && n.keys[4].is_empty()
+}
+
+// Retiming moves knots in station order, fixing both ends of every hold.
+fn control_spans(keys: [GraphKey], fallback: f64, guide: Guide, trace: [kinematics.State]) -> Vec<FitSpan> fails { NoFit } {
+    let last = trace.len()-1
+    let ticks = Vec.new<u64>()
+    let values = Vec.new<f64>()
+    let t = 0u64
+    for k in keys {
+        let old = (k.at*100.0).round()
+        if !old.is_finite() || k.at < 0.0 || old >= guide.distance.len().to_f64() || !k.value.is_finite() || k.in_slope != 0.0 || k.out_slope != 0.0 { fail NoFit {} }
+        let d = guide.distance[old.to_u64()]
+        while t < last && trace[t].distance < d { t += 1 }
+        if t > 0 && d-trace[t-1].distance < trace[t].distance-d { t -= 1 }
+        if !ticks.is_empty() && t <= ticks[ticks.len()-1] { fail NoFit {} }
+        if ticks.is_empty() && t != 0 { ticks.push(0); values.push(k.value) }
+        ticks.push(t)
+        values.push(k.value)
+    }
+    if ticks.is_empty() { ticks.push(0); values.push(fallback) }
+    if t < last { let v = values[values.len()-1]; ticks.push(last); values.push(v) }
+    let spans = Vec.new<FitSpan>()
+    let entry = Option.Some(values[0])
+    for i in 1..ticks.len() {
+        let hold = values[i-1] == values[i]
+        let fixed = hold || i+1 == ticks.len() || values[i] == values[i+1]
+        let exit: Option<f64> = if fixed { .Some(values[i]) } else { .None }
+        spans.push(FitSpan { start: ticks[i-1],end: ticks[i],entry,exit,hold })
+        entry = exit
+    }
+    spans
+}
+
+fn march(start: kinematics.State, commands: [kinematics.Intent], c: kinematics.Constants) -> kinematics.State fails { NoFit } {
+    let s = start.clone()
+    for cmd in commands { s = fit_step(s,cmd.shape,cmd.energy,c)? }
+    s
+}
+
+fn add_free(mut out: Conversion, spans: [Vec<FitSpan>], samples: [[f64;3]], bridge: bool) {
+    let quantities = if bridge { ["pitchRadPerSecond","yawRadPerSecond","rollRadPerSecond"] }
+        else { ["normalG","lateralG","rollRadPerSecond"] }
+    let start = out.length
+    for l in 0..3 {
+        for span in spans[l] {
+            let values = Vec.new<f64>()
+            for i in span.start..span.end { values.push(samples[i][l]) }
+            angular(mut out.lanes,l,start+span.start,start+span.end,quantities[l],.PerTick(values))
+        }
+    }
+    out.length += samples.len()
+    free_region(mut out.lanes,start,out.length)
+}
+
+fn reconstruct(g: LegacyGraph, doc: Conversion) -> Conversion fails { NoFit } {
+    let .Some(index) = g.omitted_bridge else { fail NoFit {} }
+    if g.revision != 5 || g.route.len() != 3 { fail NoFit {} }
+    let launch = g.nodes[g.route[0]]
+    let coast = g.nodes[g.route[1]]
+    let brake = g.nodes[g.route[2]]
+    if !closes(g,g.nodes[index],launch) || !straight_drive(launch) || !straight_drive(brake) || coast.kind != 0 || coast.overrides != 0 { fail NoFit {} }
+    if !(coast.duration is .Some(d) && d.unit == 0) { fail NoFit {} }
+    for id in g.route {
+        let n = g.nodes[id]
+        for i in 26..29 { if n.point[i].to_bits() != launch.point[i].to_bits() { fail NoFit {} } }
+        for i in 6..9 { if !n.keys[i].is_empty() { fail NoFit {} } }
+    }
+    let commands = try { kinematics.resolve(doc.length,doc.lanes)? } catch { _ => fail NoFit {} }
+    let first = 0u64
+    let end = 0u64
+    for r in doc.lanes.speed { if r.prescription is .Free { first = r.start; end = r.end; break } }
+    if first == end { fail NoFit {} }
+    let c = doc.state.constants
+    let start = march(doc.state.initial,commands[0..first],c)?
+    start.distance = 0.0
+    let guide = read_guide(coast,commands[first..end])?
+    let reference = calibrate(guide,start,mut c,brake.point[13])?
+    let spans = [control_spans(coast.keys[1],1.0,guide,reference)?,control_spans(coast.keys[2],0.0,guide,reference)?,control_spans(coast.keys[0],0.0,guide,reference)?]
+    let w = fit(false,reference,spans,c)?
+    let s = start.clone()
+    for command in w { s = fit_step(s,fit_shape(false,command),.Free,c)? }
+    let anchor = math.DVec3.new(-brake.point[0],brake.point[1],brake.point[2])
+    let miss = s.position.distance(anchor)
+    if !miss.is_finite() { fail NoFit {} }
+    let old: Option<kinematics.State> = try { .Some(march(start,commands[first..end],doc.state.constants)?) } catch { NoFit {} => .None }
+    if old is .Some(previous) && previous.position.distance(anchor) < miss { fail NoFit {} }
+    let brake_end = march(s,commands[end..commands.len()],c)?
+    let used = first+w.len()+(commands.len()-end)
+    if used >= 1000000 { fail NoFit {} }
+    let closure = close_bridge(brake_end,doc.state.initial,c,1000000-used)?
+    let out = Conversion { state: doc.state.clone(),length: 0,lanes: empty_lanes() }
+    out.state.constants.friction = c.friction
+    try {
+        append_graph(mut out,launch)?
+        add_free(mut out,spans,w,false)
+        append_graph(mut out,brake)?
+    } catch { _ => fail NoFit {} }
+    add_free(mut out,bridge_lanes(closure.len()),closure,true)
+    out
+}

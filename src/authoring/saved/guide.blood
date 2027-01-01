@@ -1,0 +1,108 @@
+namespace saved
+
+// The revision-5 guide is a reference for retiming, never a saved path.
+struct NoFit {}
+struct Guide { distance: Vec<f64>, rates: Vec<math.DVec3> }
+
+fn spin(v: math.DVec3, axis: math.DVec3, angle: f64) -> math.DVec3 {
+    let (s,c) = angle.sin_cos()
+    v.scale(c).add(axis.cross(v).scale(s)).add(axis.scale(v.dot(axis)*(1.0-c)))
+}
+
+// Log of the relative frame, expressed about local +X, +Y and -Z.
+fn frame_rates(up: math.DVec3, f: math.DVec3, next_up: math.DVec3, next_f: math.DVec3) -> math.DVec3 {
+    let r = f.cross(up).normalize_or_zero()
+    let nr = next_f.cross(next_up).normalize_or_zero()
+    let v = math.DVec3.new(up.dot(next_f)-f.dot(next_up), f.dot(nr)-r.dot(next_f),r.dot(next_up)-up.dot(nr))
+    let len = v.length()
+    if len == 0.0 { return math.DVec3.ZERO }
+    let angle = len.atan2(r.dot(nr)+up.dot(next_up)+f.dot(next_f)-1.0)
+    v.scale(100.0*angle/len)
+}
+
+fn read_guide(node: GraphNode, coast: [kinematics.Intent]) -> Guide fails { NoFit } {
+    let p = node.point
+    let f = math.DVec3.new(-p[3],p[4],p[5])
+    let right = math.DVec3.new(p[6],-p[7],-p[8])
+    let up = math.DVec3.new(p[9],-p[10],-p[11])
+    let h = p[26]
+    let v = p[13]
+    let heart = if p[18] > 0.0 { p[18]*100.0 } else { v }
+    let energy = p[14]-9.80665*(p[1]-0.9*h*up.y+(p[23]-p[25])*p[27])
+    let guide = Guide { distance: [0.0],rates: [] }
+    for intent in coast {
+        let .Forces { normal,lateral,roll } = intent.shape else { fail NoFit {} }
+        let pitch = 9.80665*(normal-up.y)/heart/100.0
+        let yaw = 9.80665*(right.y-lateral)/v/100.0
+        let next = spin(spin(f,up,yaw),right,pitch)
+        let r = spin(right,up,yaw)
+        let u = r.cross(next).normalize_or_zero()
+        let advance = f.add(next).scale(v/200.0).add(u.sub(up).scale(h))
+        right = spin(r,next,roll/100.0).normalize_or_zero()
+        let rolled = right.cross(next).normalize_or_zero()
+        let rail = advance.sub(rolled.sub(up).scale(h))
+        energy -= 9.80665*(advance.y-0.9*h*(rolled.y-up.y)+p[27]*rail.length())+p[28]*v*v*v/100.0
+        v = (2.0*energy).sqrt()
+        heart = advance.length()*100.0
+        if !v.is_finite() || !heart.is_finite() || v <= 0.0 || heart <= 0.0 { fail NoFit {} }
+        guide.rates.push(frame_rates(up,f,rolled,next))
+        let s = guide.distance[guide.distance.len()-1]+heart/100.0
+        guide.distance.push(s)
+        f = next
+        up = rolled
+    }
+    guide
+}
+
+fn fit_step(s: kinematics.State, shape: kinematics.Shape, energy: kinematics.Energy, c: kinematics.Constants) -> kinematics.State fails { NoFit } {
+    let (_,next) = try { kinematics.advance(s,shape,energy,100.0,c,0)? } catch { _ => fail NoFit {} }
+    next
+}
+
+fn guide_replay(guide: Guide, start: kinematics.State, c: kinematics.Constants) -> Vec<kinematics.State> fails { NoFit } {
+    let trace: Vec<kinematics.State> = [start.clone()]
+    let first = 0u64
+    let d = guide.distance
+    while trace[trace.len()-1].distance < d[d.len()-1] {
+        let s = trace[trace.len()-1]
+        if !s.speed.is_finite() || s.speed < 5.0 || trace.len() >= 1000000 { fail NoFit {} }
+        while first+1 < d.len() && d[first+1] <= s.distance { first += 1 }
+        let to = s.distance+s.speed/100.0
+        let next = s.clone()
+        // Free travel and the change of frame over it depend on one another.
+        for _ in 0..3 {
+            let w = math.DVec3.ZERO
+            for i in first..guide.rates.len() {
+                if d[i] >= to { break }
+                let fraction = (d[i+1].min(to)-d[i].max(s.distance))/(d[i+1]-d[i])
+                w = w.add(guide.rates[i].scale(fraction))
+            }
+            next = fit_step(s,.Rates(w),.Free,c)?
+            to = next.distance
+        }
+        if !to.is_finite() || to <= s.distance { fail NoFit {} }
+        trace.push(next)
+    }
+    trace
+}
+
+// Find the highest rolling loss no greater than the original coefficient
+// that still reaches the saved brake speed under load-dependent friction.
+fn calibrate(guide: Guide, start: kinematics.State, mut c: kinematics.Constants, exit: f64) -> Vec<kinematics.State> fails { NoFit } {
+    if !exit.is_finite() || exit <= 0.0 || c.friction < 0.0 { fail NoFit {} }
+    let lo = 0.0
+    let hi = c.friction
+    let best = Vec.new<kinematics.State>()
+    for i in 0..17 {
+        if i > 0 { c.friction = (lo+hi)*0.5 }
+        let trace = try { guide_replay(guide,start,c)? } catch { NoFit {} => Vec.new<kinematics.State>() }
+        if !trace.is_empty() && trace[trace.len()-1].speed >= exit {
+            if i == 0 { return trace }
+            lo = c.friction
+            best = trace
+        } else { hi = c.friction }
+    }
+    if best.is_empty() { fail NoFit {} }
+    c.friction = lo
+    best
+}

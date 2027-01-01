@@ -1,0 +1,46 @@
+namespace saved
+
+@tag("host")
+test "fitted turn reopens with fixed holds, load-dependent coast and free closure; unrelated target disables fitting" {
+    provide { std.sys.Host } {
+        let root = std.sys.Fs.resolve(".")?
+        while !std.sys.Fs.exists("$root/workspace.blood")? { root = std.path.parent_in(std.path.host_flavor(),root)? }
+        let bytes = std.sys.Fs.read("$root/authoring/rust/tests/flat-turn.kex")?
+        let (text,warning) = ride_text(bytes)?
+        assert warning is .Some(message) && message.starts_with("Approximate legacy reconstruction.")
+        let ride = open_saved_ride(text)?
+        let lanes = regions(ride)?
+        assert lanes.speed.len() == 4 && lanes.speed[1].prescription is .Free && lanes.speed[3].prescription is .Free
+        // Five source keys: a hold, three transitions and the extended hold.
+        assert lanes.yaw.len() == 8
+        let lateral = (-20.0f64/9.80665).to_f32().to_f64()
+        for i in [1u64,5] {
+            let .PerTick(values) = lanes.yaw[i].prescription.samples else { assert false; return }
+            for x in values { assert x == lateral }
+        }
+        let replay = solve_ride(ride)?
+        assert replay.verdict is .Complete
+        let end = replay.accepted[replay.length-1].end
+        assert end.position.length() < 0.001
+        assert end.rotation.x.abs() < 0.0001 && end.rotation.y.abs() < 0.0001 && end.rotation.z.abs() < 0.0001
+        // Flat unbanked hold: constant load, so speed falls linearly. The
+        // increasing yaw rate's left sum lies within one rectangle of its integral.
+        let g = 9.80665
+        let a = g*replay.constants.friction*(1.0+lateral*lateral).sqrt()
+        assert a > 0.0 && replay.constants.friction < 0.02
+        let n = lanes.yaw[1].end-lanes.yaw[1].start
+        let v = 10.0-a*n.to_f64()/100.0
+        let s = replay.accepted[lanes.yaw[1].end-1].end
+        // < 128 binary64 roundoffs per step at speed scale 10 m/s.
+        let bound = 128.0*std.f64.EPSILON*n.to_f64()*10.0
+        assert (s.speed-v).abs() < bound
+        let heading = 2.0*s.rotation.y.atan2(s.rotation.w)
+        let angle = -lateral*g/a*(10.0/v).ln()
+        assert heading <= angle+bound && angle-heading <= -lateral*g*(1.0/v-0.1)/100.0+bound
+        let graph = decode_graph(bytes)?
+        for i in 0..graph.nodes.len() { if graph.nodes[i].kind == 4 { graph.nodes[i].point[0] += 1.0 } }
+        let direct = direct_graph(graph)?
+        let refused = try { let _ = reconstruct(graph,direct)?; false } catch { NoFit {} => true }
+        assert refused
+    }
+}

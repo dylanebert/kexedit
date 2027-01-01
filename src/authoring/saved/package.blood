@@ -1,4 +1,4 @@
 Package {
     name: "saved"
-    deps: [Dep { name: "codec" }, Dep { name: "kinematics" }, Dep { name: "math", source: .Blood }]
+    deps: [Dep { name: "decimal" }, Dep { name: "codec" }, Dep { name: "kinematics" }, Dep { name: "math", source: .Blood }]
 }

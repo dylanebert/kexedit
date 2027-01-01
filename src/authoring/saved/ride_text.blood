@@ -1,0 +1,72 @@
+namespace saved
+
+// Stream the four dense arrays into text rather than building millions of
+// individual JSON nodes. Only the conversion creates these sampled regions.
+fn write_region(mut text: str, start: u64, end: u64, quantity: str, data: [f64]) {
+    if start != 0 { text.push(",") }
+    text.push("{\"start\":$start,\"end\":$end,\"quantity\":\"$quantity\"")
+    if quantity != "free" {
+        text.push(",\"values\":[")
+        for i in 0..data.len() {
+            if i != 0 { text.push(",") }
+            if data[i].to_bits() == 0x8000000000000000u64 { text.push("-0") }
+            else { text.push(decimal.number(data[i])) }
+        }
+        text.push("]")
+        if quantity == "speedMps" {
+            text.push(",\"accelerationLimit\":")
+            text.push(decimal.number(std.f64.MAX))
+        }
+    }
+    text.push("}")
+}
+
+fn write_angles(mut text: str, lane: [kinematics.Region<kinematics.Angular>]) {
+    for r in lane {
+        let .PerTick(values) = r.prescription.samples else { assert false; return }
+        write_region(mut text,r.start,r.end,r.prescription.quantity,values)
+    }
+}
+
+fn save_conversion(doc: Conversion) -> str fails { GraphError } {
+    let j = saved_header(doc.state,doc.length,6.0,true)
+    let header = codec.render(j,j.root,.Artifact)
+    let text = ""
+    text.push(header[0..(header.len()-1)])
+    text.push(r#","lanes":{"pitch":["#)
+    write_angles(mut text,doc.lanes.pitch)
+    text.push("],\"yaw\":[")
+    write_angles(mut text,doc.lanes.yaw)
+    text.push("],\"roll\":[")
+    write_angles(mut text,doc.lanes.roll)
+    text.push("],\"speed\":[")
+    for r in doc.lanes.speed {
+        match r.prescription {
+            .Free => write_region(mut text,r.start,r.end,"free",[]),
+            .Driven { target: .PerTick(data), .. } => write_region(mut text,r.start,r.end,"speedMps",data),
+            _ => fail GraphError {}
+        }
+    }
+    text.push("]}}")
+    let pretty = try { std.json.format_pretty_with(text,std.json.PrettyOptions { max_output: std.u64.MAX })? } catch {
+        _ => fail GraphError {}
+    }
+    pretty.push("\n")
+    pretty
+}
+
+pub fn ride_text(bytes: [u8]) -> (str,Option<str>) fails { GraphError } {
+    let rev = if bytes.len() >= 4 { std.bytes.load_u32_le(bytes,0) } else { 0u32 }
+    if rev < 2 || rev > 7 {
+        let text = try { std.text.from_utf8_slice(bytes)? } catch {
+            _ => fail GraphError { diagnostic: "ride text: expected UTF-8" }
+        }
+        return (text,.None)
+    }
+    let g = decode_graph(bytes)?
+    let doc = direct_graph(g)?
+    let fitted = try { reconstruct(g,doc)? } catch {
+        NoFit {} => return (save_conversion(doc)?,.Some(g.warning.clone()))
+    }
+    (save_conversion(fitted)?,.Some("Approximate legacy reconstruction. Timing, curves and friction adjusted; bridge fitted to the starting pose."))
+}
