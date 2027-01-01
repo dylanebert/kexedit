@@ -1,6 +1,6 @@
 import { bloodTrace } from "./blood";
 import { beforeAll, test } from "bun:test";
-import { check } from "../../oracle/rust-core/compare";
+import { check, compare } from "../../oracle/rust-core/compare";
 import { checkOrder, error, flat, helix, initial, inputsAt, truth, varying, varyingBounds } from "../../oracle/rust-core/rk4";
 import { targets } from "../../oracle/rust-core/policy-targets";
 import type { Input, State } from "../../src/trajectory/motion-types";
@@ -43,6 +43,72 @@ function compareTargets(
 
 const rate = 128, dt = 1 / rate;
 const start: State = { position: [0, 0, 0], rotation: [0, 0, 0, 1], speed: 3, distance: 0 };
+// One-second holds. Straddle both sinc handoffs (chord/end and midpoint).
+// Conditional binary64 budget, in u = 2^-53. Assume nearest rounding, no
+// reassociation, sin/cos within 4u relative (exact at zero), hypot within 2u.
+// Pure yaw stays in the (j,r) plane. Max-scaled length of (0,w,0) is w
+// exactly, so the axial term vanishes. All nonzero scales here are normal.
+//
+// Frame: sinc error <= 6u (x^4/120 plus three roundings below cutoff,
+// sin and division otherwise). Thus either turn differs by < 5u in norm:
+// sine component error < 8u * 0.00021, cosine error <= 4u. Complex product
+// rounding costs < 4u (two products and a sum per component, Cauchy).
+// Length divides by max, squares, adds, takes sqrt and rescales: < 6u
+// relative by multiplying rounding factors (only two nonzero squares).
+// Final divisions therefore restore norm to within 8u. Common scale does
+// not affect direction: normalizing the product costs at most twice its
+// perturbation divided by incoming norm >= 1-8u. Including final division
+// rounding gives < 24u unit chord, hence < 64u radians per step. Composition
+// preserves chord and angle. Allow 32u chord/step and 16u for comparison.
+//
+// Position: rotate in this plane forms T=2j*(z,-x), then v+rT+j*(Tz,-Tx).
+// For |v|<=1.01, |j|<=.01 (total half-angle <=.00321 plus frame error),
+// |T|<.021. Products and two vector adds cost < 6u in norm. Perturbing
+// (j,r) by e changes the two quadratic terms by <= 5e (expand products).
+// Midpoint thus costs < 32u, sinc scaling another 8u. The outer unit
+// rotation preserves this error; incoming norm and arithmetic add < 48u.
+// |p|<=17 by induction (at most 16 increments of norm <1.01), so adding
+// costs < 18u. Travel, speed and distance are exact integers. Allow 256u
+// per step including reference, plus the sum of prior frame angles at
+// speed <=1. Reversal omits the centered moment: subtract midpoint forward
+// inside the integral and use |f(s)-f(.5)|<=w|s-.5|, giving |a|w/12.
+//
+// Reference: |t|<=.006401. Alternating tails <=16*t^7/40320 for position
+// at constant speed, t^5/120 for reversal (t<=.000401), (t/2)^7/5040
+// for frame, each < u. Rounding the series costs < 8u per unit time:
+// leading constants are exact, corrections < .004 with < 20 operations
+// per term, and rounding t costs <=u*t. Frame normalization and chord
+// subtraction fit the extra 16u (two hypot errors, divisions and series).
+const cutoff = 0.0001, ulp = 2 ** -66;
+const edges = [cutoff - ulp, cutoff, cutoff + ulp];
+for (const target of targets) {
+    test(`${target}: prescribed yaw through the small-angle handoffs and reversal`, () => {
+        const u = 2 ** -53;
+        for (const w of [0, 1/8192, ...edges.map(x => 2*x), ...edges.map(x => 4*x)]) {
+            for (const a of [0, -2]) {
+                const inputs = Array<Input>(a ? 1 : 16).fill({ omega: [0, w, 0], a });
+                const rows = releaseTrace(target, { ...start, speed: 1 }, inputs, 1);
+                rows.forEach(([x, y, z, i, j, k, r, v, d], n) => {
+                    const id = `${target} yaw=${w} a=${a} step=${n}`;
+                    const t = n*w, b = t*t, h = t/2;
+                    // Integrate -(1+a*s) times sin(w*s), cos(w*s) term by term.
+                    const X = a ? t/6 - t*b/40 : -n*t*(1/2 - b/24 + b*b/720);
+                    const Z = a ? -b/12 + b*b/180 : -n*(1 - b/6 + b*b/120 - b*b*b/5040);
+                    const sin = h*(1 - b/24 + b*b/1920);
+                    const cos = 1 - b/8 + b*b/384 - b*b*b/46080;
+                    check(id, "speed", v, 1 + a*n);
+                    check(id, "distance", d, n*(1 + a*n/2));
+                    compare(id, "norm", Math.hypot(i,j,k,r), { kind: "scalar", value: 1, bound: 16*u });
+                    compare(id, "frame chord", [i,j,k,r], { kind: "quaternion", normalize: true,
+                        value: [0,sin,0,cos], bound: (32*n + 16)*u });
+                    const position = (256*n + 32*n*(n-1))*u + Math.abs(a)*t/12;
+                    compare(id, "position (m)", Math.hypot(x-X, y, z-Z), { kind: "scalar", value: 0, bound: position });
+                });
+            }
+        }
+    });
+}
+
 const straightStart: State = { position: [1, 2, 3], rotation: [0, 1, 0, 0], speed: 3, distance: 8 };
 const analytic = (fn: (t: number) => number[]) => Array.from({ length: rate + 1 }, (_, tick) => fn(tick * dt));
 const held = (omega: Input["omega"], a: number) => Array<Input>(rate).fill({ omega, a });
