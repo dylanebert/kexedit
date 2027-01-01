@@ -93,14 +93,10 @@ interaction=$(commit)
 expect 'browser' "$kernel" "$interaction"
 expect "browser $presentation_hosts" --hosted "$kernel" "$interaction"
 expect 'blood-core focus browser' "$docs" "$interaction"
-put benchmarks/rust-core/baseline.jsonl
-put benchmarks/rust-core/notes/results.json
-assets=$(commit)
-expect '' "$interaction" "$assets"
 mkdir -p docs
 git mv tests/resolved-march/targets.check.ts $'docs/old\nk ernel.md'
 rename=$(commit)
-expect 'blood-core focus' "$assets" "$rename"
+expect 'blood-core focus' "$interaction" "$rename"
 git rm -q pkg/saved/lib.blood
 deletion=$(commit)
 shared='blood-core blood-workers native-cli view-wasm application native-presentation gpu browser blender-package runtime-package'

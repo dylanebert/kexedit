@@ -137,7 +137,6 @@ select_checks() {
             checks-plan.sh|tests/check-selection.sh) ;; # contracts are scheduled by checks.sh
             README.md|docs/*.md|CONTRIBUTING.md|AGENTS.md|\
             oracle/rust-core/*.md|tests/driven-policy/README.md|tests/resolved-march/README.md) ;;
-            benchmarks/*) ;; # benchmark data and manual tools do not qualify production code
             oracle/rust-core/view-wasm.check.ts|src/view-scene.check.ts|tests/blood-view.check.ts|\
             oracle/rust-core/*motion-reference.jsonl|oracle/rust-core/saved-ride-release-reference.jsonl) view_wasm=view-wasm ;;
             src/authoring/view-module-headless.ts) application=application; gpu=gpu ;;
