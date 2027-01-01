@@ -51,6 +51,8 @@ Upstream binary and source: https://nodejs.org/dist/v{node_version}/
 def write_native_notices(target, rustc, features):
     if os.environ.get('KEXEDIT_CORE') == 'blood':
         root = Path(shutil.which('blood')).resolve().parent
+        if target.endswith('-windows-msvc'):
+            root = root.parent  # Windows release puts bin/blood.exe below the notices.
         version = command('blood', '--version')
         sys.stdout.buffer.write(f'\nNative build toolchain: {version}; target {target}\n'.encode())
         for name in ('LICENSE', 'THIRD-PARTY-NOTICES.md', 'UNICODE-LICENSE.txt'):

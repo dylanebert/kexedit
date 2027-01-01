@@ -6,6 +6,10 @@ on:
     branches: [main]
   workflow_dispatch:
     inputs:
+      windows_blood_only:
+        description: Qualify the Windows Blood CLI, runtime and editor without uploading
+        type: boolean
+        default: false
       mac_only:
         description: Run only macOS native and presentation checks
         type: boolean
@@ -32,7 +36,7 @@ permissions:
 
 jobs:
   select:
-    if: ${{ !inputs.mac_only && !inputs.windows_runtime_only }}
+    if: ${{ !inputs.mac_only && !inputs.windows_runtime_only && !inputs.windows_blood_only }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
@@ -131,7 +135,7 @@ jobs:
           path: test-results
 
   native-macos:
-    if: inputs.mac_only && !inputs.windows_runtime_only
+    if: inputs.mac_only && !inputs.windows_runtime_only && !inputs.windows_blood_only
     runs-on: macos-15
     timeout-minutes: 10
     steps:
@@ -230,9 +234,9 @@ jobs:
           path: test-results
 
   runtime-windows:
-    if: inputs.windows_runtime_only
+    if: inputs.windows_runtime_only || inputs.windows_blood_only
     runs-on: windows-2025
-    timeout-minutes: 10
+    timeout-minutes: ${{ inputs.windows_blood_only && 30 || 10 }}
     outputs:
       runtime_sha256: ${{ steps.digest.outputs.runtime_sha256 }}
     steps:
@@ -258,7 +262,45 @@ jobs:
           $sdk = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits/10/bin'
           $signtool = Get-ChildItem "$sdk/*/x64/signtool.exe" | Sort-Object FullName -Descending | Select-Object -First 1
           if ($signtool) { $signtool.DirectoryName >> $env:GITHUB_PATH }
+      - name: Qualify Blood on Windows x64
+        if: inputs.windows_blood_only
+        shell: pwsh
+        env:
+          KEXEDIT_CORE: blood
+          KEXEDIT_BROWSER_PREBUILT: '1'
+          KEXEDIT_BROWSER_ADAPTER: warp
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          $zip = Join-Path $env:RUNNER_TEMP blood.zip
+          Invoke-WebRequest 'https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip' -OutFile $zip
+          if ((Get-FileHash $zip).Hash -ne '096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b') {
+            throw 'Blood archive checksum mismatch'
+          }
+          $root = Join-Path $env:RUNNER_TEMP blood
+          Expand-Archive $zip -DestinationPath $root
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $env:PATH = "$root\bin;$env:ProgramFiles\LLVM\bin;$env:ProgramFiles\Git\bin;$env:PATH"
+          Get-Command cl.exe, lld-link.exe, llvm-readobj.exe, wasm-ld.exe
+          clang --version
+          blood --version
+          bun install --frozen-lockfile
+          bash scripts/build-native-cli.sh
+          $binary = (Resolve-Path .artifacts/blood/kexedit.exe).Path
+          bun --no-install tests/cli-contract.ts native --files -- $binary
+          bun test ./tests/native-documents.check.ts
+          $env:CARGO_BIN_EXE_kexedit = $binary
+          rustc --edition=2021 --test --cfg 'feature="cli"' src/authoring/rust/tests/windows_file.rs -o .artifacts/windows-file.exe
+          $result = ./.artifacts/windows-file.exe
+          $result
+          if (!($result -match '^test result: ok\. 2 passed; 0 failed; 0 ignored;')) { throw 'Missing Windows file tests' }
+          python -B scripts/package-runtime.py runtime-windows
+          bun run build
+          bun test ./tests/blood-view.check.ts
+          bunx playwright install chromium
+          bun tests/check-host-browser.ts windows
       - name: Build and smoke the extracted runtime
+        if: ${{ !inputs.windows_blood_only }}
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
@@ -266,12 +308,14 @@ jobs:
           bun install --frozen-lockfile
           python -B scripts/package-runtime.py runtime-windows
       - name: Record runtime ZIP digest before upload
+        if: ${{ !inputs.windows_blood_only }}
         id: digest
         shell: pwsh
         run: |
           $hash = (Get-FileHash -Algorithm SHA256 runtime-windows/kexedit-runtime-windows-x64.zip).Hash.ToLowerInvariant()
           "runtime_sha256=$hash" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v7
+        if: ${{ !inputs.windows_blood_only }}
         with:
           name: kexedit-runtime-windows-x64
           path: runtime-windows/

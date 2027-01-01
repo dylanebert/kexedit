@@ -78,9 +78,11 @@ def package(output, work, package_id, target, label, node, license_file, target_
         # Do not depend on a Visual C++ Redistributable installed on the runner.
         cargo[1] = 'rustc'
         cargo += ['--', '-C', 'target-feature=+crt-static']
-    if os.environ.get('KEXEDIT_CORE') == 'blood':
-        if windows:
-            raise SystemExit('Blood runtime packaging requires Linux x64 or macOS arm64')
+    blood = os.environ.get('KEXEDIT_CORE') == 'blood'
+    if blood and windows:
+        import windows_blood
+        windows_blood.build('solver.main', staging / solve)
+    elif blood:
         env = dict(os.environ, BLOOD_CPU='generic')
         if package_id == 'linux-x64':
             env['BLOOD_MUSL_SYSROOT'] = str(musl_sysroot(work, target))
@@ -144,6 +146,9 @@ def package(output, work, package_id, target, label, node, license_file, target_
             bundle.extractall(extracted)
     if (extracted / notices).read_bytes() != (staging / notices).read_bytes():
         raise SystemExit('Extracted notices differ from the generated notices')
+    if blood and windows:
+        windows_blood.check_imports(extracted / solve)
+        windows_blood.check_notices(extracted / notices)
     if package_id == 'linux-x64':
         elf = subprocess.check_output(['readelf', '-lW', '-d', extracted / solve])
         if b'INTERP' in elf or b'NEEDED' in elf:
