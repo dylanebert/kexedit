@@ -1,0 +1,86 @@
+namespace kexedit
+
+fn configured(key: str) -> str needs { std.sys.Env } fails { Failure } {
+    let value = (try std.os.env(key)).ok() ?? ""
+    if !value.starts_with("/") { fail input("set $key to an absolute path") }
+    value
+}
+
+fn companion() -> std.sys.Command needs { std.sys.Env,std.sys.Fs } fails { Failure,std.sys.IoError } {
+    let cmd = std.sys.command(configured("KEXEDIT_PRESENTATION_BUN")?)
+    let entry = std.sys.Fs.resolve(configured("KEXEDIT_PRESENTATION_COMPANION")?)?
+    if std.sys.Fs.stat(entry)?.kind != .File { fail input("companion must be a regular file") }
+    cmd.cwd = std.path.parent(entry) ?? "/"
+    cmd.args.push(entry)
+    cmd
+}
+
+fn launch(cmd: std.sys.Command,viewer: bool) -> std.sys.IoChild needs { std.sys.Process } fails { Failure } {
+    // The browser launched by the viewer does not belong to the host.
+    let options = std.sys.SpawnOptions {
+        stdin: .Pipe,stdout: .Capture,stderr: if viewer { .Inherit } else { .Capture },
+        own_group: !viewer,reset_sigpipe: true
+    }
+    try { std.sys.spawn_io(cmd,options)? }
+    catch { e => fail input("cannot start companion: ${e.kind.message()}") }
+}
+
+@derive(Copy)
+struct View { no_open: bool,offset: f64 }
+fn parse_view(args: [str]) -> Option<View> fails { Failure } {
+    if args.is_empty() { return .None }
+    let no_open = args.len() >= 2 && args[1] == "--no-open"
+    let rest = args[if no_open { 2 } else { 1 }..]
+    if args[0] != "--view" || !(rest.is_empty() || (rest.len() == 2 && rest[0] == "--offset")) { fail input(usage("host").trim()) }
+    .Some(View { no_open,offset: if rest.is_empty() { 0.0 } else { meters(rest[1])? } })
+}
+
+linear struct Viewer { child: std.sys.IoChild,requested: bool,reply: std.bytes.Bytes,sent: u64 }
+fn start_view(view: View) -> Viewer needs { std.sys.Clock,std.sys.Env,std.sys.Fs,std.sys.Process,std.sys.Stdio } fails { Failure,std.sys.IoError } {
+    let cmd = companion()?
+    cmd.args.push("--host-pipes")
+    cmd.args.push(target(view.offset))
+    if view.no_open { cmd.args.push("--no-open") }
+    let child = launch(cmd,true)?
+    errdefer child.abort()
+    let ready = std.bytes.Bytes.new()
+    let deadline = std.sys.Clock.now()+5000000000
+    let line = 0u64
+    loop {
+        let now = std.sys.Clock.now()
+        if now >= deadline || child.read_stdout_within(mut ready,deadline-now)? == 0 { fail input("companion did not start") }
+        let bytes = ready.view_of()
+        while line < bytes.len() && bytes[line] != 10 { line += 1 }
+        if line < bytes.len() { break }
+    }
+    let url = std.text.from_utf8_lossy(ready.view_range(0,line+1))
+    let tail = ready.view_range(line+1,ready.len())
+    if !url.starts_with("http://127.0.0.1:") || !(tail.is_empty() || std.slice.eq<u8>(tail,"?")) { fail input("invalid companion startup response") }
+    std.sys.Stdio.write_out_no_sigpipe(url)?
+    Viewer { child: move child,requested: !tail.is_empty(),reply: std.bytes.Bytes.new(),sent: 0 }
+}
+
+// The private pipes stay bound to this session even if the public socket moves.
+// Never block the Unix listener on an idle browser or a full snapshot pipe.
+fn service_view(mut v: Viewer,session: Session) fails { Failure,std.sys.IoError,saved.Invalid } {
+    if !v.requested && v.sent == v.reply.len() {
+        let request = std.bytes.Bytes.new()
+        let n = try { v.child.read_stdout_within(mut request,0)? } catch {
+            e => { if e.kind == .TimedOut { return }; fail e }
+        }
+        if n != 1 || !std.slice.eq<u8>(request.view_of(),"?") { fail input("companion disconnected or invalid snapshot request") }
+        v.requested = true
+    }
+    if v.requested {
+        v.requested = false
+        v.reply = std.text.into_bytes(document(session)?)
+        v.reply.push_bytes([0u8])
+        v.sent = 0
+    }
+    while v.sent < v.reply.len() {
+        let n = try { v.child.write_some(v.reply.view_range(v.sent,v.reply.len()))? } catch {
+            e => { if e.kind == .WouldBlock { return }; fail e }
+        }
+        v.sent += n
+    }
+}

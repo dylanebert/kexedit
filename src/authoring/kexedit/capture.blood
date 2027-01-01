@@ -1,0 +1,105 @@
+namespace kexedit
+
+struct Capture { output: str,replace: bool }
+fn parse_capture(args: [str]) -> Capture fails { Failure } {
+    if !(args.len() == 2 || (args.len() == 3 && args[2] == "--replace")) || args[0] != "--output" || !valid_path(args[1]) {
+        fail input(usage("capture").trim())
+    }
+    Capture { output: args[1].clone(),replace: args.len() == 3 }
+}
+
+// Resolve relative to the client, without following a destination symlink.
+fn absolute(c: Capture) -> Capture needs { std.sys.Fs } fails { std.sys.IoError } {
+    let output = if c.output.starts_with("/") { c.output.clone() } else { std.path.join(std.sys.Fs.resolve(".")?,c.output) }
+    Capture { output: std.path.normalize(output),replace: c.replace }
+}
+
+fn capture_file(requested: str,c: Capture) -> str needs { std.os.Libc,std.sys.Fs,std.sys.Process,std.sys.Env } fails { Failure,std.sys.IoError,saved.Invalid,saved.GraphError } {
+    try {
+        let path = std.sys.Fs.resolve(requested)?
+        let ride = std.os.open(path,std.os.O_NONBLOCK | std.os.o_nofollow() | std.os.O_CLOEXEC,0)?
+        defer std.os.close_quiet(move ride)
+        let source = std.sys.stat_meta(ride.fstat()?)
+        if source.kind != .File { fail input("capture: expected a regular ride file") }
+        let bytes = std.bytes.Bytes.new()
+        while std.sys.Fs.read_some(ride,mut bytes)? != 0 {}
+        let (text,_) = saved.ride_text(bytes.view_of())?
+        let _ = saved.open_saved_ride(text)?
+        render(text,source,c) { =>
+            if !follows(path,source) || !follows(requested,source) { fail input("capture: ride changed during capture") }
+        }?
+    } catch { std.os.Errno { code } => fail input("capture: ${std.os.Errno { code }.message()}"), _ => ? }
+}
+
+@derive(std.Json)
+struct Camera { position: Vec<f64>,rotation: Vec<f64>,fov: f64 }
+@derive(std.Json)
+struct Receipt { width: u64,height: u64,camera: Camera }
+
+fn run_capture(snapshot: str,path: str,output: str) -> str needs { std.sys.Fs,std.sys.Env,std.sys.Process } fails { Failure,std.sys.IoError } {
+    let cmd = companion()?
+    cmd.args.push(path.clone())
+    cmd.timeout_ns = 15000000000
+    let child = launch(cmd,false)?
+    try { child.write_all(snapshot)? } catch { e => { child.abort(); fail e } }
+    let result = child.close()?
+    if result.status != (.Code { code: 0 }) { fail input("capture: companion failed: ${result.stderr.trim()}") }
+    let invalid = input("capture: invalid companion receipt")
+    let .Some(r) = frame<Receipt>(result.stdout) else { fail invalid }
+    if r.width == 0 || r.height == 0 || r.camera.position.len() != 3 || r.camera.rotation.len() != 4 { fail invalid }
+    // Preserve the camera's numeric tokens, including integer components.
+    let camera = try { std.text.from_utf8_lossy(std.json.Cursor.new(result.stdout).field("camera")?.raw()?) }
+        catch { std.json.Bad { .. } => fail invalid }
+    "{\"output\":${std.json.encode(output)},\"width\":${r.width},\"height\":${r.height},\"camera\":$camera}\n"
+}
+
+fn exists_error() -> Failure { input("capture: artifact already exists; pass --replace or choose another --output path") }
+
+fn follows(path: str,expected: std.sys.Stat) -> bool needs { std.sys.Fs } {
+    let actual = (try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))).ok()
+    actual is .Some(info) && same(expected,info)
+}
+
+fn check_output(source: std.sys.Stat,parent: std.os.DirFd,resolved: str,c: Capture) needs { std.os.Libc,std.sys.Fs } fails { Failure,std.os.Errno,std.sys.IoError } {
+    let pinned = std.sys.stat_meta(parent.borrow().fstat()?)
+    if !same(pinned,std.sys.Fs.lstat(resolved)?) || !follows(std.path.parent(c.output) ?? "",pinned) { fail input("capture: output directory changed during capture") }
+    let leaf = std.path.file_name(c.output) ?? ""
+    let entry = try { std.sys.stat_meta(parent.fstatat(leaf,std.os.AT_SYMLINK_NOFOLLOW)?) } catch {
+        e => { if e.code == std.os.ENOENT { return }; fail e }
+    }
+    if !c.replace { fail exists_error() }
+    if entry.kind != .File { fail input("capture: can only replace a regular file") }
+    if same(source,entry) { fail input("capture: cannot replace its ride") }
+}
+
+fn render(snapshot: str,source: std.sys.Stat,c: Capture,verify: () -> () fails E) -> str needs { std.os.Libc,std.sys.Fs,std.sys.Env,std.sys.Process } fails { Failure,std.sys.IoError,std.os.Errno,E } {
+    let leaf = std.path.file_name(c.output) ?? ""
+    let folder = std.path.parent(c.output) ?? ""
+    if leaf.is_empty() || folder.is_empty() { fail input("capture: expected an output filename") }
+    let resolved = std.sys.Fs.resolve(folder)?
+    let parent = std.os.DirFd.open_dir_nofollow(resolved)?
+    defer parent.close_quiet()
+    verify()?
+    check_output(source,parent,resolved,c)?
+    let (pid,nonce) = std.sys.Fs.temp_seed("capture")
+    let name = ".kexedit-capture-$pid-$nonce"
+    parent.mkdir_at_bytes(name,0o700)?
+    let id = std.sys.stat_meta(parent.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+    defer remove_owned(parent,name,id,std.os.AT_REMOVEDIR)?
+    let dir = parent.open_dir_at_nofollow(name)?
+    defer dir.close_quiet()
+    if !same(id,std.sys.stat_meta(dir.borrow().fstat()?)) { fail input("capture: staging directory changed") }
+    let png = "capture.png"
+    defer { let _ = (try dir.unlink_at(png,0)).ok() }
+    let receipt = run_capture(snapshot,"$resolved/$name/$png",c.output)?
+    if !in_place(parent,name,dir.borrow())? || std.sys.stat_meta(dir.fstatat(png,std.os.AT_SYMLINK_NOFOLLOW)?).kind != .File {
+        fail input("capture: companion did not stage a regular PNG")
+    }
+    verify()?
+    check_output(source,parent,resolved,c)?
+    if c.replace { dir.rename_at_bytes(png,parent,leaf)? }
+    else {
+        try { dir.link_at_bytes(png,parent,leaf,0)? } catch { e => { if e.code == std.os.EEXIST { fail exists_error() }; fail e } }
+    }
+    receipt
+}

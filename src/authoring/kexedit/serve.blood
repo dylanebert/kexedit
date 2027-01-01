@@ -9,7 +9,7 @@ fn close_peer(move peer: Peer) needs { std.os.Libc } {
     std.os.close_quiet(move socket)
 }
 
-fn respond(w: Writer,mut ride: std.os.Fd,mut session: Session,bytes: [u8]) -> Option<str> needs { std.os.Libc,std.sys.Fs } {
+fn respond(w: Writer,mut ride: std.os.Fd,mut session: Session,bytes: [u8]) -> Option<str> needs { std.os.Libc,std.sys.Fs,std.sys.Env,std.sys.Process } {
     let .Some(words) = frame<Vec<str>>(bytes) else { return .Some(failure(input("invalid host request"))) }
     if words.len() == 1 && words[0] == "stop" { return .None }
     let error = try {
@@ -25,7 +25,7 @@ fn respond(w: Writer,mut ride: std.os.Fd,mut session: Session,bytes: [u8]) -> Op
 
 @derive(Copy)
 enum Progress { Wait,Done,Stop }
-fn advance(mut peer: Peer,w: Writer,mut ride: std.os.Fd,mut session: Session) -> Progress needs { std.os.Libc,std.sys.Fs } fails { std.os.Errno } {
+fn advance(mut peer: Peer,w: Writer,mut ride: std.os.Fd,mut session: Session) -> Progress needs { std.os.Libc,std.sys.Fs,std.sys.Env,std.sys.Process } fails { std.os.Errno } {
     if !peer.writing {
         let buf = [0u8;8192]
         let n = std.os.recv(peer.socket,mut buf)?
@@ -41,7 +41,7 @@ fn advance(mut peer: Peer,w: Writer,mut ride: std.os.Fd,mut session: Session) ->
     .Wait
 }
 
-fn serve(listener: std.os.Fd,w: Writer,mut ride: std.os.Fd,mut session: Session) -> std.os.Fd needs { std.os.Libc,std.sys.Fs,std.sys.Poll } fails { std.sys.IoError,std.os.Errno } {
+fn serve(listener: std.os.Fd,w: Writer,mut ride: std.os.Fd,mut session: Session,mut viewer: Vec<Viewer>) -> std.os.Fd needs { std.os.Libc,std.sys.Fs,std.sys.Poll,std.sys.Env,std.sys.Process } fails { std.sys.IoError,std.os.Errno,Failure,saved.Invalid } {
     let poll = std.sys.Poll.open()?
     defer { let _ = (try std.sys.Poll.close(mut poll)).ok() }
     let events = Vec.new<std.sys.PollEvent>()
@@ -51,7 +51,14 @@ fn serve(listener: std.os.Fd,w: Writer,mut ride: std.os.Fd,mut session: Session)
     std.sys.Poll.register_fd(mut poll,listener.borrow(),std.sys.Token { raw: 0 },read)?
     let serial = 0u64
     loop {
-        let _ = std.sys.Poll.wait(mut poll,mut events,.None)?
+        let timeout: Option<u64> = .None
+        // IoChild owns its poller. Check it between Unix batches, more often
+        // while a snapshot is waiting for pipe space.
+        if viewer.len_linear() != 0 {
+            service_view(mut viewer[0],session)?
+            timeout = .Some(if viewer[0].sent < viewer[0].reply.len() { 1000000 } else { 20000000 })
+        }
+        let _ = std.sys.Poll.wait(mut poll,mut events,timeout)?
         for event in events {
             if event.token.raw == 0 {
                 let socket = try { std.os.accept_nonblocking(listener)? } catch {

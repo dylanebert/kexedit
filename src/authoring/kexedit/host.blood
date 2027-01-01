@@ -7,7 +7,7 @@ fn unlink_endpoint(path: str,id: std.sys.Stat) needs { std.os.Libc } fails { std
     if same(id,std.sys.stat_meta(info)) { std.os.unlink(path)? }
 }
 
-fn listen(path: str,endpoint: str,mut stop: Option<std.os.Fd>) needs { std.os.Libc,std.sys.Fs,std.sys.Poll,std.sys.Stdio } fails { Failure,std.os.Errno,std.sys.IoError,saved.Invalid,saved.GraphError } {
+fn listen(path: str,endpoint: str,view: Option<View>,mut stop: Option<std.os.Fd>) needs { std.sys.Clock,std.sys.Env,std.sys.Process, std.os.Libc,std.sys.Fs,std.sys.Poll,std.sys.Stdio } fails { Failure,std.os.Errno,std.sys.IoError,saved.Invalid,saved.GraphError } {
     if (try std.os.lstat(endpoint)).ok() is .Some(_) { fail input("target already exists: $endpoint") }
     let w = acquire(path)?
     defer release(move w)?
@@ -28,16 +28,26 @@ fn listen(path: str,endpoint: str,mut stop: Option<std.os.Fd>) needs { std.os.Li
     let record = stage(w.lock,"host-target",std.sys.Fs.resolve(endpoint)?,0o600)?
     defer std.os.close_quiet(move record)
     defer remove_owned(w.lock,"host-target",std.sys.stat_meta(record.fstat()?),0)?
+    // A linear slot permits mutable access without moving the child per poll.
+    let viewer = Vec.new_linear<Viewer>()
+    defer Vec.drain_with(move viewer) { move v =>
+        let Viewer { child,.. } = move v
+        child.abort()
+    }
+    if view is .Some(options) {
+        session.offset = .Some(options.offset)
+        viewer.push_linear(start_view(options)?)
+    }
     std.sys.Stdio.eprintln("host listening: $endpoint")
-    let peer = serve(listener,w,mut ride,mut session)?
+    let peer = serve(listener,w,mut ride,mut session,mut viewer)?
     let prior = std.mem.replace(mut stop,.Some(move peer))
     if move prior is .Some(old) { std.os.close_quiet(move old) }
 }
 
-fn host(file: str,endpoint: str) -> str needs { std.os.Libc,std.sys.Fs,std.sys.Poll,std.sys.Stdio } fails { Failure } {
+fn host(file: str,endpoint: str,view: Option<View>) -> str needs { std.sys.Clock,std.sys.Env,std.sys.Process, std.os.Libc,std.sys.Fs,std.sys.Poll,std.sys.Stdio } fails { Failure } {
     let stop: Option<std.os.Fd> = .None
     let error: Option<Failure> = try {
-        listen(file,endpoint,mut stop)?
+        listen(file,endpoint,view,mut stop)?
         .None
     } catch {
         std.os.Errno { code } => .Some(input("$endpoint: ${std.os.Errno { code }.message()}")),

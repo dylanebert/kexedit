@@ -3,5 +3,5 @@ Package {
     entry: "kexedit.main"
     ffi: Ffi {}
     deps: [Dep { name: "codec" }, Dep { name: "decimal" }, Dep { name: "saved" }, Dep { name: "kinematics" }]
-    caps: [.Env, .Fs, .Stdio]
+    caps: [.Clock, .Env, .Fs, .Process, .Stdio]
 }

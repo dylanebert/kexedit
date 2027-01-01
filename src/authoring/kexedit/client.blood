@@ -27,7 +27,12 @@ fn client(verb: str,path: str,args: [str]) -> str needs { std.os.Libc,std.sys.Fs
     let words = Vec.new<str>()
     words.push(verb.clone())
     let read: Option<Read> = .None
-    if verb == "apply" { words.push(ops_text(parse_ops(verb,args)?)?) }
+    if verb == "capture" {
+        let capture = absolute(parse_capture(args)?)?
+        words.push("--output")
+        words.push(capture.output)
+        if capture.replace { words.push("--replace") }
+    } else if verb == "apply" { words.push(ops_text(parse_ops(verb,args)?)?) }
     else if verb == "undo" || verb == "stop" {
         if !args.is_empty() { fail input(usage(verb).trim()) }
     } else {

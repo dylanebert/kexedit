@@ -1,6 +1,11 @@
 namespace kexedit
 
-struct Session { ride: saved.Ride, snapshot: str, history: Vec<str> }
+struct Session { ride: saved.Ride, snapshot: str, history: Vec<str>, offset: Option<f64> = .None }
+
+fn document(session: Session) -> str fails { saved.Invalid } {
+    if session.ride is .Shaped(doc) { return saved.stamped_document(doc) }
+    saved.stamped(saved.envelope(session.snapshot)?)?
+}
 
 fn load(w: Writer,path: str,expected: Option<str>) -> (std.os.Fd,Session,std.sys.Stat) needs { std.os.Libc,std.sys.Fs,std.sys.Stdio } fails { Failure,std.os.Errno,std.sys.IoError,saved.GraphError,saved.Invalid } {
     let ride = w.parent.open_at_bytes(w.leaf,std.os.O_NONBLOCK | std.os.o_nofollow() | std.os.O_CLOEXEC,0)?
@@ -52,11 +57,16 @@ fn edit(w: Writer,mut ride: std.os.Fd,mut session: Session,before: std.sys.Stat,
     receipt
 }
 
-fn request(w: Writer,mut ride: std.os.Fd,mut session: Session,words: [str]) -> str needs { std.os.Libc,std.sys.Fs } fails { Failure,std.os.Errno,std.sys.IoError,saved.Invalid } {
+fn request(w: Writer,mut ride: std.os.Fd,mut session: Session,words: [str]) -> str needs { std.os.Libc,std.sys.Fs,std.sys.Env,std.sys.Process } fails { Failure,std.os.Errno,std.sys.IoError,saved.Invalid } {
     if words.is_empty() { fail input("invalid host request") }
     let verb = words[0]
     let args = words[1..]
     if verb == "describe" && args.is_empty() { return top() }
+    if verb == "capture" {
+        let capture = parse_capture(args)?
+        if !capture.output.starts_with("/") { fail input("expected an absolute output path") }
+        return render(session.snapshot,std.sys.stat_meta(ride.fstat()?),capture) { => verify_owner(w,ride)? }?
+    }
     if verb == "undo" {
         if !args.is_empty() { fail input("host undo takes no inverse argument") }
         let before = std.sys.stat_meta(ride.fstat()?)
@@ -79,10 +89,8 @@ fn request(w: Writer,mut ride: std.os.Fd,mut session: Session,words: [str]) -> s
     }
     if verb == "get" || verb == "sample" || verb == "observe" || verb == "solve" || verb == "trace" {
         let read = parse_read(verb,args)?
-        if read is .Get {
-            if session.ride is .Shaped(doc) { return saved.stamped_document(doc) }
-            return saved.stamped(saved.envelope(session.snapshot)?)?
-        }
+        if read is .Get { return document(session)? }
+        if read is .Observe { tick,offset: .None } { return inspection(session.ride,.Observe { tick,offset: session.offset })? }
         return inspection(session.ride,read)?
     }
     fail input("invalid host request")

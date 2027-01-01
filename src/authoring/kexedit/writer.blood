@@ -58,11 +58,15 @@ fn revision(info: std.sys.Stat) -> str {
     "${info.dev}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}"
 }
 
-fn current(w: Writer, ride: std.os.Fd, expected: str) needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
+fn verify_owner(w: Writer, ride: std.os.Fd) needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
     if !same(std.sys.Fs.stat(w.directory)?,std.sys.stat_meta(w.parent.borrow().fstat()?)) ||
        !in_place(w.parent,w.lock_name,w.lock.borrow())? || !in_place(w.parent,w.leaf,ride.borrow())? {
         fail input("ride ownership changed; stop this host and open the current ride")
     }
+}
+
+fn current(w: Writer, ride: std.os.Fd, expected: str) needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
+    verify_owner(w,ride)?
     if revision(std.sys.stat_meta(ride.fstat()?)) != expected {
         fail input("The ride was saved again; Blender did not apply this edit.")
     }
