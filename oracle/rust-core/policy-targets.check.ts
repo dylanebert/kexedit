@@ -1,7 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { frameQuat, rotate } from "../../src/path/path";
 import type { Intent, State } from "../../src/trajectory/motion-types";
-import { cases, constants, rate, verify } from "../../tests/driven-policy/cases";
+import { cases, constants, rate, straight, verify } from "../../tests/driven-policy/cases";
 import { forceCases } from "../../tests/driven-policy/forces";
 import { freeCases, verifyFree } from "../../tests/driven-policy/free";
 import pinned from "../../tests/driven-policy/free-prefix.json";
@@ -81,6 +81,40 @@ for (const target of targets) {
     // substituting reference output if a target fails to build or load.
     let run: Awaited<ReturnType<typeof loadPolicy>>;
     beforeAll(async () => { run = await loadPolicy(target); }, 30_000);
+    test(`${target}: drag alone follows reciprocal speed and trapezoid distance`, () => {
+        // du/dt = -u²/8 for speed magnitude u, so u = 8/(1+t). In the
+        // discrete work law, cancel travel to get Δu = -dt u0 u1/8:
+        // reciprocal speed is exact in real arithmetic. On [0,1], u'' is
+        // decreasing, so endpoint sums bracket the trapezoid error.
+        for (const dir of [-1, 1]) for (const n of [8, 16, 32]) {
+            const id = `${target} drag direction ${dir} at ${n} Hz`;
+            const trace = run(id, straight(dir * 8), Array(n).fill(freeRates(0)), n, { ...constants, drag: 1, mass: 8 });
+            check(id, "verdict", trace.verdict, "complete");
+            check(id, "ticks", trace.inputs.length, n);
+            // Binary dt, speeds 4..8, no cancellation in the nonzero root.
+            // Allow 64 eps * 8 per step for root, speed and accumulation;
+            // the exact speed map has derivative <= 1 in magnitude.
+            const bound = 64 * Number.EPSILON * 8 * n;
+            const curvature = (i: number) => 16 / (1 + i / n) ** 3;
+            let lo = 0, hi = 0;
+            for (let i = 1; i <= n; i++) {
+                compare(id, `speed ${i}`, trace.states[i].speed, { kind: "scalar", value: dir * 8 / (1 + i / n), bound });
+                lo += curvature(i) / (12 * n ** 3);
+                hi += curvature(i - 1) / (12 * n ** 3);
+            }
+            const error = dir * trace.states[n].distance - 8 * Math.LN2;
+            if (!(error >= lo - bound && error <= hi + bound)) throw new Error(`${id}: distance error ${error} outside [${lo}, ${hi}] m`);
+        }
+    });
+    test(`${target}: overflowing force conversion stops before accepting the tick`, () => {
+        const id = `${target} force overflow`;
+        const trace = run(id, straight(8), [freeRates(0), {
+            shape: { kind: "forces", normal: Number.MAX_VALUE, lateral: 0, roll: 0 }, energy: { kind: "free" },
+        }], rate, constants);
+        check(id, "verdict", trace.verdict, "evaluation-error");
+        check(id, "diagnostic", trace.diagnostic, "forces: nonfinite angular rate");
+        check(id, "accepted ticks", trace.inputs.length, 1);
+    });
     test(`${target}: force floor on a free climb`, () => {
         const id = `${target} force floor`;
         verifyForceFloor(id, run(id, climb, climbIntents, climbRate, climbConstants));

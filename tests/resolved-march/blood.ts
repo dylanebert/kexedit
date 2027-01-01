@@ -3,7 +3,7 @@ import { join } from "node:path";
 
 const cwd = join(import.meta.dir, "../../src/trajectory/kinematics");
 
-export async function bloodTrace(target: "native" | "wasm") {
+export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "policyTrace" = "resolvedTrace") {
     const native = target === "native";
     const path = join(cwd, `trace.${native ? suffix : "wasm"}`);
     const flags = native ? [] : ["--target", "wasm32-unknown-unknown"];
@@ -12,11 +12,11 @@ export async function bloodTrace(target: "native" | "wasm") {
     if (!build.success) throw new Error(`Blood ${target} build failed`);
     if (native) {
         const { symbols } = dlopen(path, {
-            resolvedTrace: { args: ["ptr", "usize", "ptr", "usize"], returns: "u32" },
+            [entry]: { args: ["ptr", "usize", "ptr", "usize"], returns: "u32" } as const,
             blood_last_trap_code: { args: [], returns: "u32" },
         });
         return (src: Float64Array, rows: Float64Array) => {
-            const count = symbols.resolvedTrace(src, src.length, rows, rows.length);
+            const count = symbols[entry](src, src.length, rows, rows.length);
             const trap = symbols.blood_last_trap_code();
             if (trap) throw new Error(`Blood native trap ${trap}`);
             return count;
@@ -28,8 +28,7 @@ export async function bloodTrace(target: "native" | "wasm") {
         __wasm_call_ctors(): void;
         blood_alloc(bytes: number, alignment: number): number;
         blood_free(ptr: number, bytes: number): void;
-        resolvedTrace(src: number, length: number, rows: number, capacity: number): number;
-    };
+    } & Record<typeof entry, (src: number, length: number, rows: number, capacity: number) => number>;
     e.__wasm_call_ctors();
     return (src: Float64Array, rows: Float64Array) => {
         const bytes = src.byteLength + rows.byteLength;
@@ -38,7 +37,7 @@ export async function bloodTrace(target: "native" | "wasm") {
         const out = p + src.byteLength;
         new Float64Array(e.memory.buffer, p, src.length).set(src);
         new Float64Array(e.memory.buffer, out, rows.length).set(rows);
-        const count = e.resolvedTrace(p, src.length, out, rows.length);
+        const count = e[entry](p, src.length, out, rows.length);
         rows.set(new Float64Array(e.memory.buffer, out, rows.length));
         e.blood_free(p, bytes);
         return count;

@@ -82,11 +82,19 @@ function header(initial: State, rate: number, c: RideConstants) {
 }
 
 export async function loadPolicy(target: Target) {
-    const { policyTrace } = await loadTarget(target);
+    const blood = process.env.KEXEDIT_BLOOD === "1"
+        ? await (await import("../../tests/resolved-march/blood")).bloodTrace(target, "policyTrace") : undefined;
+    const rust = blood ? undefined : await loadTarget(target);
     return (id: string, initial: State, intents: readonly Intent[], rate: number, c: RideConstants): PolicyTrace => {
         const source = Float64Array.from([...header(initial, rate, c), ...intentWords(intents)]);
         const output = new Float64Array(14 + intents.length * 13), message = new Uint8Array(256);
-        const length = policyTrace(source, intents.length, output, message);
+        if (blood) {
+            const tag = blood(source, output);
+            const diagnostics = [undefined, "geometry: only driven forward cruise is supported", "forces: nonfinite angular rate"];
+            if (tag >= diagnostics.length) throw new Error(`${id} unknown evaluation tag ${tag}`);
+            return decodeTrace(id, intents.length, output, diagnostics[tag]);
+        }
+        const length = rust!.policyTrace(source, intents.length, output, message);
         return decodeTrace(id, intents.length, output, decodeMessage(id, length, message));
     };
 }

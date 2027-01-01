@@ -1,0 +1,117 @@
+namespace kinematics
+
+@derive(Copy)
+pub struct Constants {
+    pub g: f64
+    pub heart_to_com: f64
+    pub heart_to_rail: f64 = 0.0
+    pub friction: f64
+    pub drag: f64
+    pub mass: f64
+}
+
+@derive(Copy)
+pub enum Shape {
+    Rates { omega: math.DVec3 }, Geometry { per_meter: math.DVec3 },
+    Forces { normal: f64, lateral: f64, roll: f64 }
+}
+
+@derive(Copy)
+pub enum Energy { Free, Driven { target: f64, accel: f64 } }
+
+@derive(Copy)
+pub enum Stop {
+    Energy { tick: u64, need: f64, have: f64 },
+    SpeedMagnitude { tick: u64, need: f64, have: f64 },
+    GeometryCruise, NonfiniteForceRate
+}
+
+fn lift(s: State, g: f64) -> math.DVec3 {
+    rotate(s.rotation.conjugate(), math.DVec3.new(0.0, g, 0.0))
+}
+
+fn sign(x: f64) -> f64 { if x == 0.0 { x } else { x.signum() } }
+fn active(x: f64) -> bool { x != 0.0 && !x.is_nan() }
+
+fn up_y(q: math.DQuat) -> f64 {
+    rotate(q, math.DVec3.new(0.0, 1.0, 0.0)).y
+}
+
+// For signed travel x (m), v1 = 2 rate x - v. Specific energy change
+// plus losses (J/kg) is a x² + b x + height + rolling * rail_length.
+fn coast(s: State, w: math.DVec3, rate: f64, c: Constants, tick: u64) -> f64 fails { Stop } {
+    let probe = step(State {
+        position: math.DVec3.new(0.0, 0.0, 0.0), rotation: s.rotation, speed: 1.0, distance: 0.0
+    }, Input { omega: w, a: 0.0 }, 1.0/rate)
+    let rise = probe.position.y * rate
+    let height = c.g * (c.heart_to_com * (up_y(probe.rotation) - up_y(s.rotation)))
+    let v = s.speed
+    let dir = if v != 0.0 { sign(v) } else { -sign(rise) }
+    if dir == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
+
+    let l = lift(s, c.g)
+    let load = ((v*w.x + l.y)/c.g).hypot((-v*w.y + l.x)/c.g)
+    let rail = active(c.heart_to_rail)
+    let rolling = if rail { c.friction*c.g*load } else { 0.0 }
+    let coulomb = if rail { 0.0 } else { dir*c.friction*c.g*load }
+    let k = c.drag/c.mass
+    let a = 2.0*rate*rate + 2.0*k*v.abs()*rate
+    let b = c.g*rise - 2.0*v*rate + coulomb - dir*k*v*v
+    let disc = b*b - 4.0*a*height
+    if !(disc >= 0.0) { fail .Energy { tick, need: 0.0, have: v } }
+    // Avoid cancellation. A falling COM can put the larger root behind us.
+    let q = -0.5 * (b + if b >= 0.0 { disc.sqrt() } else { -disc.sqrt() })
+    let x = if height < 0.0 && q*dir < 0.0 { height/q } else { q/a }
+    if active(rolling) {
+        // Newton from the no-rail root, on the moving side of the convex minimum.
+        let offset = c.heart_to_rail/rate
+        for i in 0..33 {
+            let forward = x - offset*w.x
+            let length = forward.hypot(offset*w.z)
+            let work = rolling*length
+            let balance = (a*x+b)*x + height + work
+            let scale = (a*x*x).abs() + (b*x).abs() + height.abs() + work.abs()
+            if balance.abs() <= std.f64.EPSILON*scale { break }
+            let slope = 2.0*a*x + b + if active(length) { rolling*forward/length } else { 0.0 }
+            if i == 32 || slope*dir <= 0.0 { fail .Energy { tick, need: 0.0, have: v } }
+            let next = x - balance/slope
+            if next == x { break }
+            x = next
+        }
+    }
+    let end = 2.0*x*rate - v
+    if !(end*dir > 0.0) { fail .Energy { tick, need: 0.0, have: end } }
+    (end-v)*rate
+}
+
+/// Tick-start prescriptions. SI units except normal and lateral in g.
+/// Positive rate, g and mass; nonnegative losses and drive limit.
+pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, tick: u64) -> (Input, State) fails { Stop } {
+    let v = s.speed
+    let omega = match shape {
+        .Rates(w) => w,
+        .Geometry(curvature) => {
+            let .Driven { target, .. } = energy else { fail .GeometryCruise }
+            if !v.is_finite() || v <= 0.0 || target != v { fail .GeometryCruise }
+            curvature.scale(v)
+        },
+        .Forces { normal, lateral, roll } => {
+            if !(v.abs() >= 5.0) { fail .SpeedMagnitude { tick, need: 5.0, have: v.abs() } }
+            // Heart acceleration in local X,Y is (-v yaw, v pitch).
+            let l = lift(s, c.g)
+            let pitch = (c.g*normal - l.y)/v
+            let yaw = (l.x - c.g*lateral)/v
+            if !pitch.is_finite() || !yaw.is_finite() { fail .NonfiniteForceRate }
+            math.DVec3.new(pitch, yaw, roll)
+        }
+    }
+    let a = match energy {
+        .Free => coast(s, omega, rate, c, tick)?,
+        .Driven { target, accel } => {
+            let gap = target-v
+            if shape is .Geometry(_) { 0.0 } else { sign(gap) * (gap.abs()*rate).minimum(accel) }
+        }
+    }
+    let input = Input { omega, a }
+    (input, step(s, input, 1.0/rate))
+}

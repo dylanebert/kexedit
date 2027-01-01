@@ -1,6 +1,6 @@
 Package {
     name: "kinematics"
     version: "0.1.0"
-    ffi: Ffi { symbols: ["resolvedTrace"] }
+    ffi: Ffi { symbols: ["resolvedTrace", "policyTrace"] }
     deps: [Dep { name: "math", source: .Blood }]
 }
