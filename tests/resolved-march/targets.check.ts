@@ -6,9 +6,16 @@ import type { Input, State } from "../../src/trajectory/motion-types";
 import { compareTrace, type Trace } from "./trace";
 
 type Target = typeof targets[number];
-const transfers = {} as Record<Target, Awaited<ReturnType<typeof loadPolicyTransfers<"resolvedTrace">>>>;
+const transfers = {} as Record<Target, (src: Float64Array, rows: Float64Array) => number>;
 beforeAll(async () => {
-    for (const target of targets) transfers[target] = await loadPolicyTransfers(target, ["resolvedTrace"]);
+    for (const target of targets) {
+        if (process.env.KEXEDIT_BLOOD === "1") {
+            transfers[target] = await (await import("./blood")).bloodTrace(target);
+        } else {
+            const { resolvedTrace } = await loadPolicyTransfers(target, ["resolvedTrace"]);
+            transfers[target] = (src, rows) => resolvedTrace(src, rows.length / 9 - 1, rows, new Uint8Array(0));
+        }
+    }
 }, 30_000);
 
 const roundoff = 1e-9;
@@ -18,7 +25,7 @@ function releaseTrace(target: Target, state: State, inputs: readonly Input[], ra
     const source = Float64Array.from([1 / rate, ...flat(state), ...inputs.flatMap(({ omega, a }) => [...omega, a])]);
     // The packed trajectory would hide errors below binary32 precision.
     const rows = new Float64Array(9 * (inputs.length + 1)).fill(NaN);
-    const count = transfers[target].resolvedTrace(source, inputs.length, rows, new Uint8Array(0));
+    const count = transfers[target](source, rows);
     check(target, "trace count", count, inputs.length + 1);
     return Array.from({ length: count }, (_, i) => Array.from(rows.subarray(i * 9, (i + 1) * 9)));
 }

@@ -1,0 +1,27 @@
+namespace kinematics
+
+test "reversing through rest preserves signed travel" {
+    let s = State {
+        position: math.DVec3.new(1.0, 2.0, 3.0), rotation: math.DQuat {}
+        speed: 1.0, distance: 2.0
+    }
+    let end = step(s, Input { omega: math.DVec3.new(0.0, 0.0, 0.0), a: -4.0 }, 1.0)
+    assert end.speed == -3.0
+    assert end.distance == 1.0
+    assert end.position.z == 4.0
+}
+
+test "tiny local yaw survives a half turn around X" {
+    // h = 2^-30 rad: sin(h/2) and (1-cos(h))/h round to h/2
+    // (relative remainders <= h²/12). X flips world Z, not X.
+    let h = 1.0 / 1073741824.0
+    let s = State {
+        position: math.DVec3.new(0.0, 0.0, 0.0)
+        rotation: math.DQuat { x: 1.0, w: 0.0 }
+        speed: 1.0, distance: 0.0
+    }
+    let end = step(s, Input { omega: math.DVec3.new(0.0, h, 0.0), a: 0.0 }, 1.0)
+    assert end.rotation.z == h/2.0
+    assert end.position.x == -h/2.0
+    assert end.position.z == 1.0
+}

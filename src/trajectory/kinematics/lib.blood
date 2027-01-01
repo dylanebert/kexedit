@@ -1,0 +1,57 @@
+namespace kinematics
+
+pub struct State {
+    pub position: math.DVec3
+    pub rotation: math.DQuat
+    pub speed: f64
+    pub distance: f64
+}
+
+@derive(Copy)
+pub struct Input {
+    // Local pitch (+X), yaw (+Y), roll (-Z), rad/s.
+    pub omega: math.DVec3
+    pub a: f64
+}
+
+fn sinc(x: f64) -> f64 {
+    // Half angles are nonnegative. The omitted term is below 1e-16/120.
+    if x < 0.0001 { 1.0 - x*x/6.0 } else { x.sin()/x }
+}
+
+fn turn(r: math.DVec3, half: f64) -> math.DQuat {
+    let v = r.scale(0.5 * sinc(half))
+    math.DQuat { x: v.x, y: v.y, z: v.z, w: half.cos() }
+}
+
+// Unit frame. Unlike mul_vec3, do not implicitly normalize or repair invalid frames.
+fn rotate(q: math.DQuat, v: math.DVec3) -> math.DVec3 {
+    let u = math.DVec3.new(q.x, q.y, q.z)
+    let t = u.cross(v).scale(2.0)
+    v.add(t.scale(q.w)).add(u.cross(t))
+}
+
+/// One resolved hold, SI units, positive dt and unit initial rotation.
+/// Signed travel uses mean speed; the chord integrates direction exactly
+/// in real arithmetic. Their product omits acceleration/turn covariance.
+pub fn step(s: State, input: Input, dt: f64) -> State {
+    let w = input.omega
+    let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
+    let theta = r.length()
+    let forward = math.DVec3.new(0.0, 0.0, -1.0)
+    let mid = rotate(turn(r.scale(0.5), theta * 0.25), forward)
+    let chord = if theta > 0.0 {
+        let axis = math.DVec3.new(r.x/theta, r.y/theta, r.z/theta)
+        let axial = axis.scale(axis.dot(forward))
+        axial.add(mid.sub(axial).scale(sinc(theta * 0.5)))
+    } else { mid }
+    let travel = (s.speed + 0.5 * input.a * dt) * dt
+    let q = s.rotation.mul(turn(r, theta * 0.5))
+    let n = q.length()
+    State {
+        position: s.position.add(rotate(s.rotation, chord).scale(travel))
+        rotation: math.DQuat { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
+        speed: s.speed + input.a * dt
+        distance: s.distance + travel
+    }
+}

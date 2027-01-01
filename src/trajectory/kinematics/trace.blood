@@ -1,0 +1,31 @@
+namespace kinematics
+
+// Test transport only: dt, initial row, then four scalars per hold.
+@export("resolvedTrace")
+pub fn trace(src: [f64], mut rows: [f64]) -> u32 {
+    let dt = src[0]
+    let s = State {
+        position: math.DVec3.new(src[1], src[2], src[3])
+        rotation: math.DQuat { x: src[4], y: src[5], z: src[6], w: src[7] }
+        speed: src[8], distance: src[9]
+    }
+    let count = (src.len() - 10) / 4 + 1
+    for i in 0..count {
+        if i > 0 {
+            let j = 10 + (i-1)*4
+            let w = math.DVec3.new(src[j], src[j+1], src[j+2])
+            s = step(s, Input { omega: w, a: src[j+3] }, dt)
+        }
+        let k = i*9
+        rows[k] = s.position.x
+        rows[k+1] = s.position.y
+        rows[k+2] = s.position.z
+        rows[k+3] = s.rotation.x
+        rows[k+4] = s.rotation.y
+        rows[k+5] = s.rotation.z
+        rows[k+6] = s.rotation.w
+        rows[k+7] = s.speed
+        rows[k+8] = s.distance
+    }
+    count.to_u32()
+}
