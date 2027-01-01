@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/.."
-if [[ ${KEXEDIT_VIEW:-rust} == blood ]]; then
+if [[ ${KEXEDIT_CORE:-${KEXEDIT_VIEW:-rust}} == blood ]]; then
     cd src
     mkdir -p authoring/viewer/target
     exec blood build viewer --target wasm32-unknown-unknown --emit cdylib --release -o authoring/viewer/target/kexedit_view.wasm

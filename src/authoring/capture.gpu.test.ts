@@ -3,6 +3,7 @@ import { lstat, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } fro
 import { join } from "node:path";
 import { PNG } from "pngjs";
 import { poseAt, type Quat, rotate, type Vec3 } from "../path/path";
+import { bloodCore } from "./product";
 import { loadHeadlessRideReader } from "./view-module-headless";
 import { straightRates } from "../testing/sampled-ride";
 
@@ -112,7 +113,8 @@ test("capture shows the tick-zero train, crest and trough without editing or cha
         KEXEDIT_PRESENTATION_COMPANION: join(import.meta.dir, "../../tests/capture-device-companion.ts"),
         KEXEDIT_CAPTURE_DEVICE_LOG: deviceLog,
     } : undefined;
-    const executable = env ? join(import.meta.dir, "rust/target/release/kexedit") : cli;
+    const executable = env ? join(import.meta.dir, bloodCore
+        ? "../../.artifacts/blood/kexedit" : "rust/target/release/kexedit") : cli;
     const host = Bun.spawn([executable, "host", "../ride.kex", "--target", "../sock"], { cwd: hostDir, stderr: "pipe", env });
     const hostStderr = new Response(host.stderr).text();
     const local = (verb: string, ...args: string[]) => run(client, executable, env, verb, ride, ...args);

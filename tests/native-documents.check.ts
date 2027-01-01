@@ -9,7 +9,7 @@ const root = join(import.meta.dir, "..");
 const canonical = (name: string) => join(root, "oracle/rust-core/canonical", `${name}.kex`);
 const text = (file: string) => readFileSync(file, "utf8");
 function run(...args: string[]) {
-    const result = Bun.spawnSync([process.env.KEXEDIT_NATIVE_BINARY ?? cli, ...args]);
+    const result = Bun.spawnSync([cli, ...args]);
     return { code: result.exitCode, stdout: result.stdout.toString(), stderr: result.stderr.toString() };
 }
 const reply = (stdout: string) => ({ code: 0, stdout, stderr: "" });

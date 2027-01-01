@@ -1,7 +1,8 @@
 import { readFile } from "node:fs/promises";
+import { bloodView } from "./product";
 import { createSavedRideReader } from "./view-wasm";
 
-const artifact = new URL(process.env.KEXEDIT_VIEW === "blood"
+const artifact = new URL(bloodView
     ? "./viewer/target/kexedit_view.wasm"
     : "./rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm", import.meta.url);
 

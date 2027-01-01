@@ -80,6 +80,10 @@ case "${1:-}" in
         done
         printf 'plan=%s\nneeds-bun=%s\n' "$output" "$needs_bun"
         ;;
+    blood)
+        [[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || { echo 'Blood Blender checks require Linux x64' >&2; exit 2; }
+        export KEXEDIT_CORE=blood
+        exec bash "$0" run native-cli view-wasm blood-workers native-presentation ;;
     run|run-local)
         mode=$1
         shift
@@ -90,6 +94,12 @@ case "${1:-}" in
         manifest=src/authoring/rust/Cargo.toml
         native=$PWD/bin/kexedit
         binary=$PWD/src/authoring/rust/target/release/kexedit
+        view=src/authoring/rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm
+        if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
+            stage=$PWD/.artifacts/blood
+            binary=$stage/kexedit
+            view=src/authoring/viewer/target/kexedit_view.wasm
+        fi
         build_native() {
             if (( !native_built )); then
                 bash scripts/build-native-cli.sh
@@ -111,6 +121,9 @@ case "${1:-}" in
             if (( !browser_built )); then
                 build_view
                 bunx --no-install vite build
+                if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
+                    cmp "$view" "$stage"/dist/assets/kexedit_view-*.wasm
+                fi
                 browser_built=1
             fi
             KEXEDIT_BROWSER_PREBUILT=1 bunx playwright test --workers=1 "$@"
@@ -151,8 +164,14 @@ case "${1:-}" in
                     cargo test --locked --manifest-path src/authoring/rust/Cargo.toml
                     bun test --timeout 10000 "${authoring_targets[@]}" ;;
                 native-cli)
-                    cargo test --locked --manifest-path "$manifest" --features cli --bin kexedit --test live_socket
-                    build_native
+                    if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
+                        build_native
+                        python -B tests/file-edit.py "$binary"
+                        python -B tests/live-session.py "$binary"
+                    else
+                        cargo test --locked --manifest-path "$manifest" --features cli --bin kexedit --test live_socket
+                        build_native
+                    fi
                     bash tests/native-launcher.sh
                     bun tests/cli-contract.ts native -- "$native"
                     bun test ./tests/native-documents.check.ts ;;
@@ -175,8 +194,17 @@ case "${1:-}" in
                     bun test --path-ignore-patterns '**/*.gpu.test.ts' ;;
                 view-wasm)
                     build_view
-                    KEXEDIT_VIEW_ARTIFACT=src/authoring/rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm \
-                        bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts ;;
+                    KEXEDIT_VIEW_ARTIFACT=$view bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts
+                    if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then KEXEDIT_VIEW_ARTIFACT=$view bun test ./tests/blood-view.check.ts; fi ;;
+                blood-workers)
+                    [[ ${KEXEDIT_CORE:-rust} == blood ]] || { echo 'Use bash checks.sh blood' >&2; exit 2; }
+                    build_native
+                    (cd src && blood build solver.main --release -o "$stage/kexedit-solve")
+                    python -B tests/solve-streams.py "$stage/kexedit-solve"
+                    (cd src && blood build native --emit cdylib --release -o "$stage/libkexedit_authoring.so")
+                    python -B blender/check-native.py "$stage/libkexedit_authoring.so"
+                    cp blender/native.py blender/extension/*.py "$stage/"
+                    python -B blender/check.py "$stage" ;;
                 gpu) capture_checks .gpu.test.ts ;;
                 browser) build_native; browser_checks ;;
                 blender-package) (
@@ -197,5 +225,5 @@ case "${1:-}" in
             fi
         done
         ;;
-    *) echo 'Usage: bash checks.sh plan [--hosted] [BASE HEAD] | plan-local [BASE HEAD] | {run|run-local} [TIER ...]' >&2; exit 2 ;;
+    *) echo 'Usage: bash checks.sh blood | plan [--hosted] [BASE HEAD] | plan-local [BASE HEAD] | {run|run-local} [TIER ...]' >&2; exit 2 ;;
 esac

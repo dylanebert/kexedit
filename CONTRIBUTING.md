@@ -59,30 +59,24 @@ bun run typecheck       # Svelte diagnostics
 kexedit solve src/authoring/first-drop.kex # scene-free motion
 ```
 
-### Try the Blood viewer binding
+### Check the local Blood candidate (Linux x64)
 
-Rust remains the default. With Blood and `wasm-ld` on `PATH` (or `BLOOD_WASM_LD` set to the linker), use `KEXEDIT_VIEW=blood` for `bun run dev`, `bun run build`, or both the viewer build and the headless consumer. The two artifacts are separate.
+Rust remains the default. With the project dependencies, Blood, Clang, `wasm-ld` (or `BLOOD_WASM_LD` set to its path), Python 3, Dawn and Playwright Chromium installed, run `bash checks.sh blood`. This builds and tests the CLI, viewer, headless solver and unpacked Blender worker without packaging or installing them. It also exercises capture and Chromium host follow.
+
+For individual commands select the same core for both build and use:
 
 ```bash
-KEXEDIT_VIEW=blood bun run build:view
-KEXEDIT_VIEW_ARTIFACT=src/authoring/viewer/target/kexedit_view.wasm bun test ./oracle/rust-core/view-wasm.check.ts ./tests/blood-view.check.ts
+export KEXEDIT_CORE=blood
+bun run kexedit solve src/authoring/first-drop.kex
+bun run build                 # or bun run dev
+bash checks.sh run blood-workers
+.artifacts/blood/kexedit-solve --preview < src/authoring/first-drop.kex
+unset KEXEDIT_CORE
 ```
+
+`bin/kexedit` runs the last selected build without rebuilding. The candidate uses `.artifacts/blood/` for native products and the built editor, and `src/authoring/viewer/target/` for WASM. Rebuild after Blood edits. Use a Clang without the 23.1.5 loop-vectorization bug for qualification.
 
 A failed scratch allocation leaves existing rides usable. A WASM trap invalidates every live publication on that reader. Reopen the saved text before querying it again; already copied streams and prepared observations survive.
-
-### Check the Blood Blender reader (Linux x64)
-
-With Blood on `PATH`, stage the worker outside the extension. The CLI still handles edits in Rust. This does not change the packaged library.
-
-```bash
-stage=$PWD/.artifacts/blood-reader
-mkdir -p "$stage"
-(cd src && blood build native --emit cdylib --release -o "$stage/libkexedit_authoring.so")
-python -B blender/check-native.py "$stage/libkexedit_authoring.so"
-cargo build --locked --manifest-path src/authoring/rust/Cargo.toml --features cli --bin kexedit
-cp src/authoring/rust/target/debug/kexedit blender/native.py blender/extension/*.py "$stage/"
-python -B blender/check.py "$stage"
-```
 
 `kex_ride_v1_solve` borrows input only during the call. Each non-null handle owns its JSON and pose bytes, including error responses. Threads may read concurrently. After the last read, call `kex_ride_v1_free` once on any thread.
 
