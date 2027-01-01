@@ -1,0 +1,116 @@
+namespace saved
+
+fn batch(d: Document, text: str) -> Batch fails { BadOps, ComponentError, Invalid } {
+    let ops = read_edit_ops(text)?
+    let .Array(items) = ops.nodes[ops.root] else { fail BadOps { message: "expected list" } }
+    apply_lane_batch(d,ops,items)?
+}
+
+fn artifact(d: Document) -> str {
+    let j = edit_fields(d)
+    codec.render(j,j.root,.Artifact)
+}
+
+test "all insertion gaps: dependent edits invert after serialization; stale suffix commits nothing" {
+    let source = shaped(envelope(straight())?.fields)?
+    let original = artifact(source)
+    for i in 0..4 {
+        for k in 0..5 {
+            let prefix = r#"[{"p":["extensions"],"oi":{"a":[1,2,3]}},{"p":["extensions","a",I],"li":{"x":-0}},{"p":["extensions","a",I,"x"],"od":-0,"oi":null},{"p":["extensions","a",K],"li":true}"#.replace("I","$i").replace("K","$k")
+            let ops = read_edit_ops("$prefix]")?
+            let .Array(items) = ops.nodes[ops.root] else { assert false; return }
+            let applied = apply_lane_batch(source,ops,items)?
+            let .Some(extra) = applied.document.extensions else { assert false; return }
+            let values = Vec.new<str>()
+            let next = 1u64
+            for m in 0..5 {
+                if m == k { values.push("true") }
+                else if m == i + (if k <= i { 1u64 } else { 0u64 }) { values.push(r#"{"x":null}"#) }
+                else { values.push("$next"); next += 1 }
+            }
+            assert codec.render(extra,extra.root,.Artifact) == r#"{"a":[X]}"#.replace("X",std.text.join(values,","))
+            let inverse = serialize_edit_inverse(applied.inverse)
+            assert inverse.ends_with("\n") && inverse.contains("-0")
+            let restored = batch(applied.document,inverse)?
+            assert artifact(restored.document) == original
+            assert serialize_edit_inverse(restored.inverse) == "$prefix]\n"
+            assert serialize_edit_inverse(ops) == "$prefix]\n"
+            let stale = prefix.clone()
+            stale.push(r#",{"p":["length"],"od":-1,"oi":100}]"#)
+            try { let _ = batch(source,stale)?; assert false } catch {
+                ComponentError { index, reason } => {
+                    assert index == 4
+                    let .Stale { expected, found, replacement_matches, .. } = reason else { assert false; return }
+                    assert expected == .Some("-1") && found == .Some("100") && replacement_matches
+                },
+                _ => ?
+            }
+            assert artifact(source) == original
+        }
+    }
+}
+
+fn refused(d: Document, text: str) -> Vec<u16> fails { BadOps } {
+    try { let _ = batch(d,text)? } catch {
+        Invalid { diagnostic } => return diagnostic,
+        ComponentError { index, reason } => return diagnostic(ComponentError { index, reason }),
+        _ => ?
+    }
+    assert false
+    []
+}
+
+test "only the final ride must validate and paths must survive canonical save order" {
+    let a = r#"{"lane":"pitch","quantity":"normalG","start":-0,"end":1,"to":2,"shape":{"id":"bezier","params":[1,2]}}"#
+    let b = a.replace("-0","1").replace("\"end\":1","\"end\":2")
+    let fields = envelope(straight().replace("[]","[$b,$a]"))?.fields
+    let d = shaped(fields)?
+    let canonical = envelope(straight().replace("[]","[$a,$b]"))?.fields
+    let j = edit_fields(d)
+    assert codec.same_value(j,j.root,canonical,canonical.root)
+    let edit = batch(d,r#"[{"p":["length"],"od":100},{"p":["length"],"oi":2},{"p":["transitions",0,"to"],"od":2,"oi":3}]"#)?
+    assert edit.document.length == 2 && edit.document.transitions[0].to == 3.0
+    assert artifact(batch(edit.document,serialize_edit_inverse(edit.inverse))?.document) == artifact(d)
+    let swap = r#"[{"p":["transitions",0],"ld":A},{"p":["transitions",1],"li":A}]"#.replace("A",a)
+    assert refused(d,swap)? == std.utf16.utf8_to_utf16("invalid result: noncanonical transition order")
+    assert refused(d,r#"[{"p":["length"],"od":100,"oi":0}]"#)? == std.utf16.utf8_to_utf16("invalid result: ride document length: expected a positive tick length")
+    assert refused(d,r#"[{"p":["kex"],"oi":1}]"#)? == std.utf16.utf8_to_utf16("invalid result: ride document root.kex: unknown member")
+}
+
+test "undo restores object values, not insertion order, through a second batch" {
+    let fields = envelope(straight().replace(r#""kex":1"#,r#""extensions":{"a":1,"b":2},"style":{"tie":[0,0.5,1]}"#))?.fields
+    let source = shaped(fields)?
+    let edit = batch(source,r#"[{"p":["extensions","a"],"od":1},{"p":["style"],"od":{"tie":[0,0.5,1]}},{"p":["energy"],"od":{"kind":"free"},"oi":{"kind":"driven","target":9,"accel":2}}]"#)?
+    let saved = edit_fields(edit.document)
+    assert member(saved,saved.root,"style").is_none()
+    assert edit.document.energy is .Driven { target, accel } && target == 9.0 && accel == 2.0
+    let restored = edit_fields(batch(shaped(saved)?,serialize_edit_inverse(edit.inverse))?.document)
+    assert codec.same_value(fields,fields.root,restored,restored.root)
+}
+
+test "path, shape, missing and stale refusals remain distinct" {
+    let d = shaped(envelope(straight())?.fields)?
+    assert refused(d,r#"[{"p":[0,"prototype"],"li":0,"ld":0}]"#)? == std.utf16.utf8_to_utf16("op 0: reserved path segment prototype")
+    assert refused(d,r#"[{"p":["transitions",0],"li":0,"ld":0}]"#)? == std.utf16.utf8_to_utf16("op 0: invalid op shape")
+    for part in ["-1","0.5","3","1e400",r#""0""#] {
+        let path = r#"["initial","position",X]"#.replace("X",part)
+        let rendered = path.replace("1e400","null")
+        assert refused(d,r#"[{"p":P,"ld":0}]"#.replace("P",path))? == std.utf16.utf8_to_utf16("op 0: bad path $rendered")
+    }
+    assert refused(d,r#"[{"p":["style"],"od":null}]"#)? == std.utf16.utf8_to_utf16(r#"op 0: stale old value at ["style"]"#)
+    assert refused(d,r#"[{"p":["initialLanes","yaw","value"],"od":-0}]"#)? == std.utf16.utf8_to_utf16(r#"op 0: stale old value at ["initialLanes","yaw","value"]"#)
+}
+
+test "root deletion is absence, not null; raw op parsing rejects duplicate keys and empty batches" {
+    let texts = ["[]","null",r#"[{"p":[],"p":[]}]"#,"["]
+    let list = "ops: expected a nonempty JSON list"
+    let errors = [list.clone(),list,r#"ops: duplicate JSON member "p""#,"ops: malformed JSON at line 1, column 1"]
+    for i in 0..texts.len() {
+        try { let _ = read_edit_ops(texts[i])?; assert false } catch { BadOps { message } => assert message == errors[i] }
+    }
+    let ops = read_edit_ops(r#"[{"p":[],"od":null},{"p":[],"oi":false}]"#)?
+    let .Array(items) = ops.nodes[ops.root] else { assert false; return }
+    assert apply_components(codec.parse("null")?,ops,items[0..1])? is .None
+    let .Some(result) = apply_components(codec.parse("null")?,ops,items)? else { assert false; return }
+    assert codec.render(result,result.root,.Artifact) == "false"
+}

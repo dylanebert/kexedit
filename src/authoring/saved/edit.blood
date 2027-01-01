@@ -1,0 +1,184 @@
+namespace saved
+
+pub struct BadOps { pub message: str }
+pub enum Refusal {
+    InvalidOp(str),
+    Stale { path: str, path_node: u64, expected: Option<str>, found: Option<str>, replacement_matches: bool }
+}
+pub struct ComponentError { pub index: u64, pub reason: Refusal }
+
+pub fn diagnostic(error: ComponentError) -> Vec<u16> {
+    let reason = match error.reason {
+        .InvalidOp(s) => s.clone(),
+        .Stale { path, .. } => "stale old value at $path"
+    }
+    std.utf16.utf8_to_utf16("op ${error.index}: $reason")
+}
+
+pub fn read_edit_ops(text: str) -> codec.Json fails { BadOps } {
+    let ops = try { codec.parse(text)? } catch {
+        codec.Malformed { line, column } => fail BadOps { message: "ops: malformed JSON at line $line, column $column" },
+        codec.Duplicate { name, .. } => fail BadOps { message: "ops: duplicate JSON member ${codec.quote(name)}" }
+    }
+    if ops.nodes[ops.root] is .Array(items) && !items.is_empty() { return ops }
+    fail BadOps { message: "ops: expected a nonempty JSON list" }
+}
+
+pub fn serialize_edit_inverse(ops: codec.Json) -> str { "${codec.render(ops,ops.root,.Artifact)}\n" }
+
+struct Op { path: u64, object: bool, old: Option<u64>, new: Option<u64> }
+
+fn decode(ops: codec.Json, n: u64) -> Op fails { Refusal } {
+    let .Object(entries) = ops.nodes[n] else { fail .InvalidOp("invalid op shape") }
+    let .Some(path) = member(ops,n,"p") else { fail .InvalidOp("invalid op shape") }
+    let .Array(parts) = ops.nodes[path] else { fail .InvalidOp("invalid op shape") }
+    for p in parts {
+        if ops.nodes[p] is .Text(key) {
+            let s = std.utf16.utf16_to_utf8_lossy(key)
+            if s == "__proto__" || s == "constructor" || s == "prototype" { fail .InvalidOp("reserved path segment $s") }
+        }
+    }
+    let object = member(ops,n,"oi") is .Some(_) || member(ops,n,"od") is .Some(_)
+    let old = member(ops,n,if object { "od" } else { "ld" })
+    let new = member(ops,n,if object { "oi" } else { "li" })
+    let count = if old is .Some(_) && new is .Some(_) { 2u64 } else { 1u64 }
+    if entries.len() != count+1 || (!object && old.is_none() == new.is_none()) { fail .InvalidOp("invalid op shape") }
+    Op { path, object, old, new }
+}
+
+fn display(j: codec.Json, n: Option<u64>) -> Option<str> {
+    if n is .Some(i) { return .Some(codec.render(j,i,.Diagnostic)) }
+    .None
+}
+
+fn check_old(j: codec.Json, actual: Option<u64>, ops: codec.Json, op: Op) fails { Refusal } {
+    if actual.is_none() && op.old.is_none() { return }
+    if actual is .Some(a) && op.old is .Some(b) && codec.same_value(j,a,ops,b) { return }
+    let matches = false
+    if op.old is .Some(_) && actual is .Some(a) && op.new is .Some(b) { matches = codec.same_value(j,a,ops,b) }
+    fail .Stale { path: codec.render(ops,op.path,.Path), path_node: op.path, expected: display(ops,op.old), found: display(j,actual), replacement_matches: matches }
+}
+
+fn bad_path(ops: codec.Json, op: Op) -> Refusal { .InvalidOp("bad path ${codec.render(ops,op.path,.Path)}") }
+
+fn index(key: codec.Value, length: u64) -> Option<u64> {
+    if key is .Number(x) && x >= 0.0 && x <= length.to_f64() && x.floor() == x { return .Some(x.to_u64()) }
+    .None
+}
+
+fn lookup(j: codec.Json, parent: u64, key: codec.Value) -> Option<u64> {
+    match (j.nodes[parent],key) {
+        (.Object(entries),.Text(s)) => { for e in entries { if e.key == s { return .Some(e.child) } } },
+        (.Array(items),_) => { if index(key,items.len()) is .Some(i) && i < items.len() { return .Some(items[i]) } },
+        _ => {}
+    }
+    .None
+}
+
+// Only the private working tree changes. Removed subtrees remain reachable by
+// their arena index until copied; inserted values are frozen in the ops tree.
+fn apply(mut j: codec.Json, mut root: Option<u64>, ops: codec.Json, op: Op) -> Option<u64> fails { Refusal } {
+    let .Array(parts) = ops.nodes[op.path] else { fail bad_path(ops,op) }
+    let inserted: Option<u64> = .None
+    if op.new is .Some(n) { inserted = .Some(codec.copy_from(mut j,ops,n)) }
+    if parts.is_empty() {
+        if !op.object { fail bad_path(ops,op) }
+        let old = root.clone()
+        check_old(j,old,ops,op)?
+        root = inserted
+        return old
+    }
+    let .Some(start) = root else { fail bad_path(ops,op) }
+    let parent = start
+    for k in 0..(parts.len()-1) {
+        let .Some(next) = lookup(j,parent,ops.nodes[parts[k]]) else { fail bad_path(ops,op) }
+        parent = next
+    }
+    let key = ops.nodes[parts[parts.len()-1]]
+    if op.object {
+        let .Text(s) = key else { fail bad_path(ops,op) }
+        let .Object(entries) = j.nodes[parent] else { fail bad_path(ops,op) }
+        let old = lookup(j,parent,key)
+        check_old(j,old,ops,op)?
+        let out = Vec.new<codec.Field>()
+        for e in entries {
+            if e.key != s { out.push(e.clone()) }
+            else if inserted is .Some(n) { out.push(codec.Field { key: s.clone(), child: n }) }
+        }
+        if old.is_none() && inserted is .Some(n) { out.push(codec.Field { key: s.clone(), child: n }) }
+        j.nodes[parent] = .Object(out)
+        return old
+    }
+    let .Array(items) = j.nodes[parent] else { fail bad_path(ops,op) }
+    let .Some(i) = index(key,items.len()) else { fail bad_path(ops,op) }
+    let old: Option<u64> = .None
+    let out = items.slice(0,i)
+    if inserted is .Some(n) { out.push(n) }
+    else {
+        if i == items.len() { fail bad_path(ops,op) }
+        old = .Some(items[i])
+        check_old(j,old,ops,op)?
+    }
+    for k in i..items.len() { if k != i || inserted is .Some(_) { out.push(items[k]) } }
+    j.nodes[parent] = .Array(out)
+    old
+}
+
+fn snapshot(mut undo: codec.Json, ops: codec.Json, op: Op, j: codec.Json, old: Option<u64>) -> u64 {
+    let n = node(mut undo,.Object([]))
+    let path = codec.copy_from(mut undo,ops,op.path)
+    let _ = attach(mut undo,n,"p",path)
+    if op.new is .Some(v) {
+        let child = codec.copy_from(mut undo,ops,v)
+        let _ = attach(mut undo,n,if op.object { "od" } else { "ld" },child)
+    }
+    if old is .Some(v) {
+        let child = codec.copy_from(mut undo,j,v)
+        let _ = attach(mut undo,n,if op.object { "oi" } else { "li" },child)
+    }
+    n
+}
+
+fn run(move j: codec.Json, ops: codec.Json, components: [u64], mut undo: codec.Json, record: bool) -> Option<codec.Json> fails { ComponentError } {
+    let root: Option<u64> = .Some(j.root)
+    let inverse = Vec.filled<u64>(if record { components.len() } else { 0 },0)
+    for i in 0..components.len() {
+        try {
+            let op = decode(ops,components[i])?
+            let old = apply(mut j,mut root,ops,op)?
+            if record { inverse[components.len()-1-i] = snapshot(mut undo,ops,op,j,old) }
+        } catch { reason => fail ComponentError { index: i, reason } }
+    }
+    if record { undo.nodes[0] = .Array(inverse) }
+    let .Some(n) = root else { return .None }
+    j.root = n
+    .Some(j)
+}
+
+pub fn apply_components(move j: codec.Json, ops: codec.Json, components: [u64]) -> Option<codec.Json> fails { ComponentError } {
+    let unused = codec.Json { nodes: [], root: 0 }
+    run(move j,ops,components,mut unused,false)?
+}
+
+pub struct Batch { pub document: Document, pub inverse: codec.Json }
+
+// Undo is another batch over the saved result. Never sort that result here:
+// changing a list index would invalidate the inverse's path.
+pub fn apply_lane_batch(d: Document, ops: codec.Json, components: [u64]) -> Batch fails { ComponentError, Invalid } {
+    let inverse = codec.Json { nodes: [.Array([])], root: 0 }
+    let edited = run(edit_fields(d),ops,components,mut inverse,true)?
+    let document = try {
+        let .Some(j) = edited else { fail invalid("root","expected an object") }
+        shaped(j)?
+    } catch {
+        Invalid { diagnostic } => {
+            let message = std.utf16.utf8_to_utf16("invalid result: ")
+            for u in diagnostic { message.push(u) }
+            fail Invalid { diagnostic: message }
+        }
+    }
+    for i in 0..document.order.len() {
+        if document.order[i] != i { fail Invalid { diagnostic: std.utf16.utf8_to_utf16("invalid result: noncanonical transition order") } }
+    }
+    Batch { document, inverse }
+}

@@ -1,0 +1,91 @@
+namespace saved
+
+// Build the unmarked v5 tree in save order. Paths index canonical transitions,
+// not the submission order retained for source diagnostics.
+fn node(mut j: codec.Json, move value: codec.Value) -> u64 {
+    let n = j.nodes.len()
+    j.nodes.push(move value)
+    n
+}
+
+fn put(mut j: codec.Json, at: u64, key: str, move value: codec.Value) -> u64 {
+    let child = node(mut j,move value)
+    attach(mut j,at,key,child)
+}
+
+fn attach(mut j: codec.Json, at: u64, key: str, child: u64) -> u64 {
+    let .Object(entries) = std.mem.replace(mut j.nodes[at],codec.Value.Null) else { assert false; return child }
+    entries.push(codec.Field { key: std.utf16.utf8_to_utf16(key), child })
+    j.nodes[at] = .Object(entries)
+    child
+}
+
+fn label(s: str) -> codec.Value { .Text(std.utf16.utf8_to_utf16(s)) }
+
+fn numbers(mut j: codec.Json, at: u64, key: str, values: [f64]) {
+    let items = Vec.new<u64>()
+    for x in values { items.push(node(mut j,.Number(x))) }
+    let _ = put(mut j,at,key,.Array(items))
+}
+
+pub fn edit_fields(d: Document) -> codec.Json {
+    let j = codec.Json { nodes: [.Object([])], root: 0 }
+    let _ = put(mut j,0,"version",.Number(5.0))
+    let i = put(mut j,0,"initial",.Object([]))
+    let p = d.state.initial.position
+    let q = d.state.initial.rotation
+    numbers(mut j,i,"position",[p.x,p.y,p.z])
+    numbers(mut j,i,"rotation",[q.x,q.y,q.z,q.w])
+    let _ = put(mut j,i,"speed",.Number(d.state.initial.speed))
+    let c = d.state.constants
+    let k = put(mut j,0,"constants",.Object([]))
+    let _ = put(mut j,k,"g",.Number(c.g))
+    let _ = put(mut j,k,"heartToCom",.Number(c.heart_to_com))
+    let _ = put(mut j,k,"mass",.Number(c.mass))
+    let _ = put(mut j,k,"friction",.Number(c.friction))
+    let _ = put(mut j,k,"drag",.Number(c.drag))
+    if c.heart_to_rail is .Some(x) { let _ = put(mut j,k,"heartToRail",.Number(x)) }
+    let _ = put(mut j,0,"length",.Number(d.length.to_f64()))
+    let lanes = put(mut j,0,"initialLanes",.Object([]))
+    let names = ["pitch","yaw","roll","speed"]
+    for a in 0..4 {
+        let s = d.seeds[a]
+        if s.quantity == "none" { continue }
+        let n = put(mut j,lanes,names[a],.Object([]))
+        let _ = put(mut j,n,"quantity",label(s.quantity))
+        let _ = put(mut j,n,"value",.Number(s.value))
+    }
+    let items = Vec.new<u64>()
+    for index in d.order {
+        let t = d.transitions[index]
+        let n = node(mut j,.Object([]))
+        items.push(n)
+        let lane = match t.lane { .Pitch => "pitch", .Yaw => "yaw", .Roll => "roll", .Speed => "speed" }
+        let _ = put(mut j,n,"lane",label(lane))
+        let _ = put(mut j,n,"quantity",label(t.quantity))
+        let _ = put(mut j,n,"start",.Number(t.start))
+        let _ = put(mut j,n,"end",.Number(t.end))
+        let _ = put(mut j,n,"to",.Number(t.to))
+        let shape = put(mut j,n,"shape",.Object([]))
+        let _ = put(mut j,shape,"id",label(t.id))
+        if t.params is .Pair { first, second } { numbers(mut j,shape,"params",[first,second]) }
+        else { let _ = put(mut j,shape,"params",.Null) }
+    }
+    let _ = put(mut j,0,"transitions",.Array(items))
+    let e = put(mut j,0,"energy",.Object([]))
+    if d.energy is .Driven { target, accel } {
+        let _ = put(mut j,e,"kind",label("driven"))
+        let _ = put(mut j,e,"target",.Number(target))
+        let _ = put(mut j,e,"accel",.Number(accel))
+    } else { let _ = put(mut j,e,"kind",label("free")) }
+    if d.style is .Some(colors) {
+        let style = put(mut j,0,"style",.Object([]))
+        let slots = ["rail","spine","tie"]
+        for a in 0..3 { if colors[a] is .Some(rgb) { numbers(mut j,style,slots[a],rgb) } }
+    }
+    if d.extensions is .Some(extra) {
+        let child = codec.copy_from(mut j,extra,extra.root)
+        let _ = attach(mut j,0,"extensions",child)
+    }
+    j
+}
