@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { createSavedRideReader } from "./view-wasm";
 
-export const viewerArtifact = new URL("./viewer/target/kexedit_view.wasm", import.meta.url);
+export const viewerArtifact = new URL("../../pkg/viewer/target/kexedit_view.wasm", import.meta.url);
 
 export async function loadHeadlessRideReader() {
     const bytes = await readFile(viewerArtifact).catch(error => {

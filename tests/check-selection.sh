@@ -32,7 +32,7 @@ expect() {
 
 put docs/notes.md
 put tests/resolved-march/targets.check.ts
-put src/authoring/saved/lib.blood
+put pkg/saved/lib.blood
 base=$(commit)
 full='selection blood-core blood-workers native-cli view-wasm application native-presentation gpu browser blender-package'
 expect '' "$base" HEAD
@@ -101,7 +101,7 @@ mkdir -p docs
 git mv tests/resolved-march/targets.check.ts $'docs/old\nk ernel.md'
 rename=$(commit)
 expect 'blood-core focus' "$assets" "$rename"
-git rm -q src/authoring/saved/lib.blood
+git rm -q pkg/saved/lib.blood
 deletion=$(commit)
 shared='blood-core blood-workers native-cli view-wasm application native-presentation gpu browser blender-package runtime-package'
 expect "$shared" "$rename" "$deletion"
@@ -111,7 +111,7 @@ expect 'view-wasm' "$deletion" "$sampled"
 put oracle/rust-core/v1-v4-motion-reference.jsonl
 saved=$(commit)
 expect 'view-wasm' "$sampled" "$saved"
-put src/trajectory/kinematics/march.blood
+put pkg/kinematics/march.blood
 native=$(commit)
 expect "$shared" "$saved" "$native"
 expect "$shared native-windows presentation-windows blender-viewport" --hosted "$saved" "$native"
@@ -159,7 +159,7 @@ expect "$hosted_full" --hosted "$mixed" "$unknown"
 put tests/check-selection.sh
 selector_test=$(commit)
 expect 'selection' "$unknown" "$selector_test"
-put src/trajectory/kinematics/lib.blood
+put pkg/kinematics/lib.blood
 selector_kernel=$(commit)
 expect "selection $shared" "$unknown" "$selector_kernel"
 
@@ -170,7 +170,7 @@ tee "$tmp/mutant/checks-plan.sh" >/dev/null <<'EOF'
 select_checks() {
     local path
     while IFS= read -r -d '' path; do
-        if [[ $path == src/trajectory/kinematics/lib.blood ]]; then echo blood-core; fi
+        if [[ $path == pkg/kinematics/lib.blood ]]; then echo blood-core; fi
     done
 }
 EOF
@@ -286,9 +286,9 @@ host_input src/authoring/flat-turn.kex blood-core ''
 expect_local blood-core "$previous^" "$previous"
 host_input src/authoring/shuttle.kex blood-workers ''
 expect_local blood-workers "$previous^" "$previous"
-host_input src/authoring/solver/main.blood 'blood-core blood-workers runtime-package' ''
-host_input src/authoring/native/lib.blood 'blood-core blood-workers blender-package' ''
-host_input src/authoring/kexedit/windows.blood 'blood-core blood-workers native-cli native-presentation browser blender-package' 'native-windows blender-viewport'
+host_input pkg/solver/main.blood 'blood-core blood-workers runtime-package' ''
+host_input pkg/native/lib.blood 'blood-core blood-workers blender-package' ''
+host_input pkg/kexedit/windows.blood 'blood-core blood-workers native-cli native-presentation browser blender-package' 'native-windows blender-viewport'
 expect_local native-cli "$previous^" "$previous"
 file_edit_presentation=$previous
 for manifest in workspace.blood package.lock; do
@@ -298,7 +298,7 @@ done
 [[ $(bash "$runner" plan --hosted "$previous^" "$previous" | bash "$runner" ci-outputs) == \
     $'plan=|blood-core|blood-workers|native-cli|view-wasm|application|native-presentation|gpu|browser|blender-package|runtime-package|native-windows|presentation-windows|blender-viewport|\nneeds-bun=true' ]]
 view_base=$previous
-host_input src/authoring/viewer/lib.blood 'blood-core view-wasm application gpu browser' presentation-windows
+host_input pkg/viewer/lib.blood 'blood-core view-wasm application gpu browser' presentation-windows
 expect_local view-wasm "$previous^" "$previous"
 view_source=$previous
 put src/authoring/view-wasm.ts

@@ -1,4 +1,4 @@
-import wasmUrl from "./viewer/target/kexedit_view.wasm?url&no-inline";
+import wasmUrl from "../../pkg/viewer/target/kexedit_view.wasm?url&no-inline";
 import { createSavedRideReader } from "./view-wasm";
 
 let compiled: Promise<WebAssembly.Module> | undefined;

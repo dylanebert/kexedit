@@ -90,7 +90,7 @@ case "${1:-}" in
         native=$PWD/bin/kexedit
         stage=$PWD/.artifacts/blood
         binary=$stage/kexedit
-        view=src/authoring/viewer/target/kexedit_view.wasm
+        view=pkg/viewer/target/kexedit_view.wasm
         build_native() {
             if (( !native_built )); then
                 bash scripts/build-native-cli.sh

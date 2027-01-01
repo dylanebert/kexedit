@@ -237,7 +237,7 @@ hold zero on their selected lanes. A hold is a time rate, not a distance
 profile. The next transition, if any, must keep its original incoming rate.
 Exit error is measured at the crossing and suffix error includes motion
 under the post-crossing hold. Keep custom profiles in code using the
-[distance API](../src/authoring/saved/distance.blood).
+[distance API](../pkg/saved/distance.blood).
 
 A recipe refusal (for example, no crossing by the limit) exits 1. A native
 physical refusal prints the native verdict and refusal details and does not

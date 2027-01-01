@@ -6,11 +6,11 @@ select_local_checks() {
         case "$path" in
             checks-plan.sh|tests/check-selection.sh) ;;
             README.md|CONTRIBUTING.md|AGENTS.md|docs/*.md|*/README.md) ;;
-            src/authoring/kexedit/*.blood) cli=native-cli ;;
+            pkg/kexedit/*.blood) cli=native-cli ;;
             src/authoring/view-wasm.ts|src/view-scene.check.ts) view=view-wasm; static=static ;;
-            src/authoring/viewer/*.blood) view=view-wasm ;;
-            src/authoring/solver/*.blood|src/authoring/native/*.blood|tests/solve-streams.py|src/authoring/shuttle.kex) workers=blood-workers ;;
-            workspace.blood|package.lock|src/*/*.blood|src/authoring/flat-turn.kex|tests/resolved-march/*|tests/driven-policy/*) core=blood-core ;;
+            pkg/viewer/*.blood) view=view-wasm ;;
+            pkg/solver/*.blood|pkg/native/*.blood|tests/solve-streams.py|src/authoring/shuttle.kex) workers=blood-workers ;;
+            workspace.blood|package.lock|pkg/*/*.blood|src/authoring/flat-turn.kex|tests/resolved-march/*|tests/driven-policy/*) core=blood-core ;;
             docs/driven-preview.kex|src/authoring/pullout.kex|scripts/build-native-cli.sh|bin/kexedit|tests/file-edit.py|tests/live-session.py) cli=native-cli ;;
             scripts/build-view-wasm.sh|tests/blood-view.check.ts|oracle/rust-core/view-wasm.check.ts|oracle/rust-core/*motion-reference.jsonl|oracle/rust-core/saved-ride-release-reference.jsonl) view=view-wasm ;;
             oracle/rust-core/canonical/*) cli=native-cli ;;
@@ -69,19 +69,19 @@ select_checks() {
         fi
         # Only shared Blood sources feed every consumer. Keep leaf checks separate.
         case "$path" in
-            src/trajectory/traces/*.blood|src/*_tests.blood|src/authoring/flat-turn.kex) core=blood-core; continue ;;
-            src/authoring/kexedit/*.blood)
+            pkg/traces/*.blood|pkg/*_tests.blood|src/authoring/flat-turn.kex) core=blood-core; continue ;;
+            pkg/kexedit/*.blood)
                 core=blood-core; native_cli=native-cli; native_presentation=native-presentation
                 workers=blood-workers; browser=browser; blender_package=blender-package
                 if [[ $hosted == true ]]; then windows=native-windows; blender_viewport=blender-viewport; fi
                 continue ;;
-            src/authoring/viewer/*.blood)
+            pkg/viewer/*.blood)
                 core=blood-core; view_wasm=view-wasm; application=application; gpu=gpu; browser=browser
                 if [[ $hosted == true ]]; then windows_presentation=presentation-windows; fi
                 continue ;;
-            src/authoring/solver/*.blood) core=blood-core; workers=blood-workers; runtime_package=runtime-package; continue ;;
-            src/authoring/native/*.blood) core=blood-core; workers=blood-workers; blender_package=blender-package; continue ;;
-            workspace.blood|package.lock|src/*/*.blood)
+            pkg/solver/*.blood) core=blood-core; workers=blood-workers; runtime_package=runtime-package; continue ;;
+            pkg/native/*.blood) core=blood-core; workers=blood-workers; blender_package=blender-package; continue ;;
+            workspace.blood|package.lock|pkg/*/*.blood)
                 core=blood-core; workers=blood-workers; native_cli=native-cli; view_wasm=view-wasm
                 application=application; native_presentation=native-presentation; gpu=gpu; browser=browser
                 blender_package=blender-package; runtime_package=runtime-package

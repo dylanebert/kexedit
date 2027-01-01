@@ -13,10 +13,10 @@ For new, imported and reconstructed rides, check the saved controls before judgi
 
 | Change | Start here |
 | --- | --- |
-| Motion and placement | [Kinematics](src/trajectory/kinematics), [solver checks](docs/solver-correctness.md) |
-| Saved rides and commands | [Saved rides](src/authoring/saved), [CLI](src/authoring/kexedit), [contract examples](docs/cli-contract.md) |
+| Motion and placement | [Kinematics](pkg/kinematics), [solver checks](docs/solver-correctness.md) |
+| Saved rides and commands | [Saved rides](pkg/saved), [CLI](pkg/kexedit), [contract examples](docs/cli-contract.md) |
 | Track assembly | [Blitz](src/track/blitz.ts) |
-| Headless runtime | [Solve](src/authoring/solver), [track](src/track/kexedit-blitz.ts), [package](#headless-runtime) |
+| Headless runtime | [Solve](pkg/solver), [track](src/track/kexedit-blitz.ts), [package](#headless-runtime) |
 | Browser viewer | [App](src/App.svelte), [scene](src/world.ts), [timeline](src/timeline) |
 | Blender Path | [Extension and checks](blender/README.md) |
 

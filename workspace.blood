@@ -1,1 +1,1 @@
-Workspace { members: ["src/decimal", "src/trajectory/kinematics", "src/trajectory/traces", "src/authoring/codec", "src/authoring/saved", "src/authoring/solver", "src/authoring/viewer", "src/authoring/native", "src/authoring/kexedit"] }
+Workspace { members: ["pkg/*"] }
