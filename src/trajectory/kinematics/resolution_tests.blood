@@ -1,0 +1,114 @@
+namespace kinematics
+
+// Three possible cuts per lane. Encode each region by its right endpoint
+// and each sample by its distance from that endpoint. The oracle scans right
+// from the query, independent of the resolver's advancing left cursors.
+fn right(mask: u64, tick: u64) -> u64 {
+    for i in tick..3 { if (mask >> i)%2 == 1 { return i+1 } }
+    4
+}
+
+fn encoded(end: u64, tick: u64) -> f64 { (10*end+(end-tick)).to_f64() }
+
+fn block(start: u64, end: u64) -> Samples {
+    let values = Vec.new<f64>()
+    for t in start..end { values.push(encoded(end, t)) }
+    .PerTick(values)
+}
+
+fn angular_blocks(mask: u64, quantity: str) -> Vec<Region<Angular>> {
+    let result = Vec.new<Region<Angular>>()
+    let start: u64 = 0
+    for end in 1..5 {
+        if end == 4 || (mask >> (end-1))%2 == 1 {
+            result.push(Region<Angular> { start, end, prescription: Angular { quantity: quantity.clone(), samples: block(start, end) } })
+            start = end
+        }
+    }
+    result
+}
+
+fn speed_blocks(mask: u64) -> Vec<Region<Speed>> {
+    let result = Vec.new<Region<Speed>>()
+    let start: u64 = 0
+    for end in 1..5 {
+        if end == 4 || (mask >> (end-1))%2 == 1 {
+            let prescription: Speed = if end%2 == 1 { .Free } else { .Driven { target: .Scalar(end.to_f64()), accel: block(start, end) } }
+            result.push(Region<Speed> { start, end, prescription })
+            start = end
+        }
+    }
+    result
+}
+
+test "all four-tick partitions resolve independent geometry and drive offsets" {
+    for word in 0..4096 {
+        let p = word%8
+        let y = word/8%8
+        let r = word/64%8
+        let s = word/512
+        let lanes = Lanes { pitch: angular_blocks(p, "pitchRadPerMeter"), yaw: angular_blocks(y, "yawRadPerMeter"), roll: angular_blocks(r, "rollRadPerMeter"), speed: speed_blocks(s) }
+        let intents = resolve(4, lanes)?
+        for t in 0..4 {
+            let .Geometry(v) = intents[t].shape else { assert false; return }
+            assert v.x == encoded(right(p, t), t)
+            assert v.y == encoded(right(y, t), t)
+            assert v.z == encoded(right(r, t), t)
+            let end = right(s, t)
+            match intents[t].energy {
+                .Free => { assert end%2 == 1 },
+                .Driven { target, accel } => { assert end%2 == 0 && target == end.to_f64() && accel == encoded(end, t) }
+            }
+        }
+    }
+}
+
+// Only matching pitch/yaw families are meaningful. Roll remains a time
+// rate for force control, but geometry requires all three per distance.
+test "normalized and shaped lanes admit different unit and energy combinations" {
+    let pitch = ["normalG", "pitchRadPerSecond", "pitchRadPerMeter"]
+    let yaw = ["lateralG", "yawRadPerSecond", "yawRadPerMeter"]
+    let roll = ["rollRadPerSecond", "rollRadPerMeter"]
+    let accepted: u64 = 0
+    let shaped: u64 = 0
+    for word in 0..72 {
+        let p = word%3
+        let y = word/3%3
+        let r = word/9%2
+        let timed = word/18%2 == 1
+        let driven = word >= 36
+        let energy: Energy = if driven { .Driven { target: 6.0, accel: 1.0 } } else { .Free }
+        let compatible = p == y && (p == 2) == (r == 1)
+        let seeds = [Seed { quantity: pitch[p].clone() }, Seed { quantity: yaw[y].clone() }, Seed { quantity: roll[r].clone() }, if timed { Seed { quantity: "speedMps" } } else { Seed {} }]
+        let want = compatible && ((p == 0 && !timed) || (p == 1 && driven))
+        let built = try { shaped_regions(1, seeds, [], energy)?; true } catch { PrescriptionError { diagnostic } => { assert diagnostic.starts_with("tick 0: unsupported lane combination"); false } }
+        assert built == want
+        if built { shaped = shaped+1 }
+        if timed { continue }
+        let lanes = Lanes { pitch: angular_blocks(0, pitch[p]), yaw: angular_blocks(0, yaw[y]), roll: angular_blocks(0, roll[r]), speed: speed_blocks(if driven { 0 } else { 1 }) }
+        let valid = try { resolve(1, lanes)?; true } catch { PrescriptionError { diagnostic } => { assert diagnostic.starts_with("tick 0: unsupported lane combination"); false } }
+        assert valid == compatible
+        if valid { accepted = accepted+1 }
+    }
+    assert accepted == 6 && shaped == 4
+}
+
+test "first missing lane precedes incompatible units at the same tick" {
+    let names = ["pitch", "yaw", "roll", "speed"]
+    for i in 0..5 {
+        let lanes = Lanes { pitch: angular_blocks(2, "normalG"), yaw: angular_blocks(2, "lateralG"), roll: angular_blocks(2, "rollRadPerSecond"), speed: speed_blocks(2) }
+        lanes.yaw[1].prescription.quantity = "yawRadPerSecond"
+        if i == 0 { lanes.pitch[1].start = 3 }
+        if i <= 1 { lanes.yaw[1].start = 3 }
+        if i <= 2 { lanes.roll[1].start = 3 }
+        if i <= 3 { lanes.speed[1].start = 3 }
+        let _result = try { resolve(4, lanes)? } catch {
+            PrescriptionError { diagnostic } => {
+                if i == 4 { assert diagnostic == "tick 2: unsupported lane combination (normalG, yawRadPerSecond, rollRadPerSecond)" }
+                else { assert diagnostic == "tick 2: missing ${names[i]} prescription" }
+                continue
+            }
+        }
+        assert false
+    }
+}

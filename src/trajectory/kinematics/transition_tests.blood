@@ -1,0 +1,66 @@
+namespace kinematics
+
+fn rejected(length: u64, seeds: [Seed; 4], spans: [Transition], energy: Energy, expected: str) {
+    let _lanes = try { shaped_regions(length, seeds, spans, energy)? } catch {
+        PrescriptionError { diagnostic } => { assert diagnostic == expected; return }
+    }
+    assert false
+}
+
+test "stable overlap index precedes seed compatibility and shape validation" {
+    let seeds = rates_seeds()
+    let spans = [Transition { lane: .Roll, start: 1, end: 2, id: "?", to: 1.0 },
+        Transition { lane: .Pitch, start: 1, end: 3, id: "?", to: 2.0 },
+        Transition { lane: .Roll, start: 0, end: 2, id: "?", to: 3.0 },
+        Transition { lane: .Pitch, start: 1, end: 2, id: "?", to: 4.0 }]
+    rejected(3, seeds, spans, .Free, "ride document transitions[3].start: overlapping transitions in the same lane")
+    rejected(3, seeds, spans[0..3], .Free, "ride document transitions[0].start: overlapping transitions in the same lane")
+    rejected(3, seeds, spans[0..2], .Free, "tick 0: unsupported lane combination (pitchRadPerSecond, yawRadPerSecond, rollRadPerSecond, speedMps)")
+    let driven: Energy = .Driven { target: 2.0, accel: 1.0 }
+    rejected(3, seeds, spans[0..2], driven, "pitch [1, 3): unknown shape ?")
+    spans[1].id = "linear"
+    spans[1].params = .Other
+    rejected(3, seeds, spans[0..2], driven, "pitch [1, 3): shape linear: linear expects null parameters")
+    spans[1].id = "bezier"
+    for p in [ShapeParams.Null, ShapeParams.Other, ShapeParams.Pair { first: std.f64.NAN, second: 0.0 }, ShapeParams.Pair { first: 1.0, second: std.f64.INFINITY }] {
+        spans[1].params = p
+        rejected(3, seeds, spans[0..2], driven, "pitch [1, 3): shape bezier: bezier expects two finite absolute controls")
+    }
+}
+
+test "intent and aggregate transition budgets reject before expansion" {
+    let seeds = rates_seeds()
+    let driven: Energy = .Driven { target: 2.0, accel: 1.0 }
+    check_intent_capacity(2472959)?
+    let spans = Vec.new<Transition>()
+    for lane in [Lane.Pitch, Lane.Yaw, Lane.Roll, Lane.Speed] {
+        spans.push(Transition { lane, start: 0, end: 2472959, id: "?", to: 0.0 })
+    }
+    rejected(2472960, seeds, spans, driven, "ride intents: cannot materialize 2472960 ticks")
+    rejected(2472959, seeds, spans[0..3], driven, "pitch [0, 2472959): unknown shape ?")
+    spans[3].end = 1
+    rejected(2472959, seeds, spans, driven, "ride samples: cannot materialize shaped transitions")
+}
+
+// Real smootherstep stays inside [0,1]. At u=176007/176008 the final
+// polynomial rounds above one; the largest finite destination overflows.
+test "a nonfinite midpoint reports its absolute tick rather than clamping" {
+    rejected(88007, rates_seeds(), [Transition { lane: .Pitch, start: 3, end: 88007, to: std.f64.MAX, id: "smootherstep" }],
+        .Driven { target: 2.0, accel: 1.0 }, "pitch [3, 88007): shape smootherstep is non-finite at tick 88006")
+}
+
+test "force seeds retain ride-wide energy through the march" {
+    let seeds = [Seed { quantity: "normalG", value: 1.0 }, Seed { quantity: "lateralG" }, Seed { quantity: "rollRadPerSecond" }, Seed {}]
+    let initial = State { position: math.DVec3.new(0.0, 0.0, 0.0), rotation: math.DQuat {}, speed: 10.0, distance: 0.0 }
+    let c = Constants { g: 10.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0, mass: 1.0 }
+    for energy in [Energy.Free, Energy.Driven { target: 11.0, accel: 2.0 }] {
+        let lanes = shaped_regions(1, seeds, [], energy)?
+        let intents = resolve(1, lanes)?
+        let .Forces { normal, lateral, roll } = intents[0].shape else { assert false; return }
+        assert normal == 1.0 && lateral == 0.0 && roll == 0.0
+        let prefix = evaluate_prefix(1.0, initial, intents, 1.0, c)?
+        assert prefix.accepted.len() == 1
+        let want = if energy is .Free { 10.0 } else { 11.0 }
+        assert prefix.accepted[0].end.speed == want
+    }
+}

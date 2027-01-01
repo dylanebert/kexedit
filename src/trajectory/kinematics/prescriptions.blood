@@ -1,0 +1,80 @@
+namespace kinematics
+
+pub struct PrescriptionError { pub diagnostic: str }
+// Two pose chunks, tick zero and whole tick chunks in the publication budget.
+const MAX_AUTHORED: u64 = ((268435456-1049152-2*1024*32-16)/(1024*108+72))*1024-1
+
+pub fn check_intent_capacity(length: u64) fails { PrescriptionError } {
+    if length > MAX_AUTHORED {
+        fail PrescriptionError { diagnostic: "ride intents: cannot materialize $length ticks" }
+    }
+}
+
+pub enum Samples { Scalar { value: f64 }, PerTick { values: Vec<f64> } }
+pub struct Region<T> { pub start: u64, pub end: u64, pub prescription: T }
+pub struct Angular { pub quantity: str, pub samples: Samples }
+pub enum Speed { Free, Driven { target: Samples, accel: Samples } }
+pub struct Lanes {
+    pub pitch: Vec<Region<Angular>>
+    pub yaw: Vec<Region<Angular>>
+    pub roll: Vec<Region<Angular>>
+    pub speed: Vec<Region<Speed>>
+}
+
+// Normalized regions are ordered and have one sample per owned tick or a scalar.
+pub fn sample_at(samples: Samples, offset: u64) -> f64 {
+    match samples { .Scalar(v) => v, .PerTick(values) => values[offset] }
+}
+
+fn owner<T>(regions: [Region<T>], i: u64, tick: u64, lane: str) -> u64 fails { PrescriptionError } {
+    let j = if i < regions.len() && regions[i].end == tick { i+1 } else { i }
+    if j >= regions.len() || regions[j].start > tick || tick >= regions[j].end {
+        fail PrescriptionError { diagnostic: "tick $tick: missing $lane prescription" }
+    }
+    j
+}
+
+fn angular_at(r: Region<Angular>, tick: u64) -> f64 { sample_at(r.prescription.samples, tick-r.start) }
+
+enum Units { Forces, Rates, Geometry, Incompatible }
+
+fn units(a: str, b: str, c: str) -> Units {
+    if c == "rollRadPerSecond" {
+        if a == "normalG" && b == "lateralG" { return .Forces }
+        if a == "pitchRadPerSecond" && b == "yawRadPerSecond" { return .Rates }
+    }
+    if a == "pitchRadPerMeter" && b == "yawRadPerMeter" && c == "rollRadPerMeter" { return .Geometry }
+    .Incompatible
+}
+
+pub fn resolve(length: u64, lanes: Lanes) -> Vec<Intent> fails { PrescriptionError } {
+    check_intent_capacity(length)?
+    let intents = Vec.with_capacity<Intent>(length)
+    let p: u64 = 0
+    let y: u64 = 0
+    let r: u64 = 0
+    let s: u64 = 0
+    for tick in 0..length {
+        p = owner(lanes.pitch, p, tick, "pitch")?
+        y = owner(lanes.yaw, y, tick, "yaw")?
+        r = owner(lanes.roll, r, tick, "roll")?
+        s = owner(lanes.speed, s, tick, "speed")?
+        let a = lanes.pitch[p].prescription.quantity
+        let b = lanes.yaw[y].prescription.quantity
+        let c = lanes.roll[r].prescription.quantity
+        let v = math.DVec3.new(angular_at(lanes.pitch[p], tick), angular_at(lanes.yaw[y], tick), angular_at(lanes.roll[r], tick))
+        let shape: Shape = match units(a, b, c) {
+            .Forces => .Forces { normal: v.x, lateral: v.y, roll: v.z },
+            .Rates => .Rates(v),
+            .Geometry => .Geometry(v),
+            .Incompatible => { fail PrescriptionError { diagnostic: "tick $tick: unsupported lane combination ($a, $b, $c)" } }
+        }
+        let offset = tick-lanes.speed[s].start
+        let energy: Energy = match lanes.speed[s].prescription {
+            .Free => .Free,
+            .Driven { target, accel } => .Driven { target: sample_at(target, offset), accel: sample_at(accel, offset) }
+        }
+        intents.push(Intent { shape, energy })
+    }
+    intents
+}

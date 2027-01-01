@@ -1,0 +1,91 @@
+namespace kinematics
+
+// Bernstein basis: zero endpoint velocity repeats endpoints twice, zero
+// acceleration three times. With integer controls and denominator 16 even
+// degree five fits exactly in 53 bits. Sine references are cos(k*pi/16)
+// rounded to nearest (successive half angles). On [-1,1], pi rounding and
+// multiplication contribute <= 2^-51 radians, cosine <= 1 ulp, reference
+// <= 2^-53 and the affine map <= 3*2^-53: allow 12*2^-53 absolute.
+test "transition endpoints and independent Bernstein and half-angle samples" {
+    let cosines = [1.0f64, 0.9807852804032304, 0.9238795325112867, 0.8314696123025452, 0.7071067811865476, 0.5555702330196022, 0.3826834323650898, 0.19509032201612828, 0.0]
+    let ids = ["linear", "quadIn", "quadOut", "smoothstep", "smootherstep", "bezier", "sineInOut"]
+    for k in 0..ids.len() {
+        let params: ShapeParams = if k == 5 { .Pair { first: 11.0, second: -7.0 } } else { .Null }
+        let kind = curve(ids[k], params, "")?
+        for a in [-3.0f64, 0.0, 5.0] {
+            for b in [-4.0f64, 0.0, 5.0] {
+                assert interpolate(kind, a, b, 0.0) == a
+                assert interpolate(kind, a, b, 1.0) == b
+                for i in 1..16 {
+                    let u = i.to_f64()/16.0
+                    let v = 1.0-u
+                    if k == 6 {
+                        let want = if i <= 8 { -cosines[i] } else { cosines[16-i] }
+                        assert (interpolate(kind, -1.0, 1.0, u)-want).abs() <= 12.0/9007199254740992.0
+                        continue
+                    }
+                    let w = [u, u*u, u*u+2.0*u*v, u*u*u+3.0*u*u*v, u*u*u*(u*u+5.0*u*v+10.0*v*v)]
+                    let want = if k == 5 { a*v*v*v+33.0*v*v*u-21.0*v*u*u+b*u*u*u } else { a+(b-a)*w[k] }
+                    assert interpolate(kind, a, b, u) == want
+                }
+            }
+        }
+    }
+}
+
+fn rates_seeds() -> [Seed; 4] {
+    [Seed { quantity: "pitchRadPerSecond" }, Seed { quantity: "yawRadPerSecond", value: 2.0 }, Seed { quantity: "rollRadPerSecond", value: 3.0 }, Seed { quantity: "speedMps", value: 4.0 }]
+}
+
+// Each tick is a hold, a new ramp or a continuation. A ramp adds 24
+// units/tick, so all midpoints and destinations are exact through four ticks.
+test "all short shaped words inherit destinations across holds and seams" {
+    let count: u64 = 0
+    for word in 0..81 {
+        let digits = word
+        let valid = true
+        let moving = false
+        let ends = Vec.new<u64>()
+        let starts = Vec.new<u64>()
+        let expected = Vec.new<f64>()
+        let x = 0.0
+        for tick in 0..4 {
+            let d = digits%3
+            digits = digits/3
+            if d == 2 && !moving { valid = false; break }
+            if moving && d != 2 { ends.push(tick) }
+            if d == 1 { starts.push(tick) }
+            moving = d != 0
+            expected.push(if moving { x+12.0 } else { x })
+            if moving { x = x+24.0 }
+        }
+        if !valid { continue }
+        if moving { ends.push(4) }
+        let spans = Vec.new<Transition>()
+        for j in 0..ends.len() {
+            let i = ends.len()-1-j
+            let end = ends[i]
+            let to = expected[end-1]+12.0
+            spans.push(Transition { lane: .Speed, start: starts[i], end, to: to+4.0, id: "linear" })
+            spans.push(Transition { lane: .Pitch, start: starts[i], end, to, id: "linear" })
+        }
+        let lanes = shaped_regions(4, rates_seeds(), spans, .Driven { target: -1.0, accel: 7.0 })?
+        let intents = resolve(4, lanes)?
+        assert intents.len() == 4
+        for t in 0..4 {
+            let .Rates(v) = intents[t].shape else { assert false; return }
+            // Thirds: division error <= 2^-54, complement <= 2^-53,
+            // two products and addition <= 3*2^-47 for values <= 100.
+            assert (v.x-expected[t]).abs() <= 5e-14
+            assert v.y == 2.0 && v.z == 3.0
+            let .Driven { target, accel } = intents[t].energy else { assert false; return }
+            assert (target-expected[t]-4.0).abs() <= 5e-14 && accel == 7.0
+        }
+        for r in lanes.pitch {
+            if r.prescription.samples is .Scalar(_) { assert expected[r.start]%24.0 == 0.0 }
+            else { assert expected[r.start]%24.0 == 12.0 }
+        }
+        count = count+1
+    }
+    assert count == 34
+}

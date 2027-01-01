@@ -1,0 +1,44 @@
+namespace kinematics
+
+@derive(Copy)
+pub enum ShapeParams { Null, Pair { first: f64, second: f64 }, Other }
+@derive(Copy)
+enum Curve { Linear, Smooth, Sine, In, Out, Smoother, Bezier { first: f64, second: f64 } }
+
+fn curve(id: str, params: ShapeParams, span: str) -> Curve fails { PrescriptionError } {
+    if id == "bezier" {
+        match params {
+            .Pair { first, second } => {
+                if first.is_finite() && second.is_finite() { return .Bezier { first, second } }
+            },
+            _ => {}
+        }
+        fail PrescriptionError { diagnostic: "$span: shape bezier: bezier expects two finite absolute controls" }
+    }
+    let kind: Curve = match id {
+        "linear" => .Linear, "smoothstep" => .Smooth, "sineInOut" => .Sine,
+        "quadIn" => .In, "quadOut" => .Out, "smootherstep" => .Smoother,
+        _ => { fail PrescriptionError { diagnostic: "$span: unknown shape $id" } }
+    }
+    let .Null = params else { fail PrescriptionError { diagnostic: "$span: shape $id: $id expects null parameters" } }
+    kind
+}
+
+fn mix(a: f64, b: f64, u: f64) -> f64 { (1.0-u)*a+u*b }
+
+// u is elapsed time / duration. Bezier controls carry lane units, not fractions.
+fn interpolate(kind: Curve, a: f64, b: f64, u: f64) -> f64 {
+    let p = match kind {
+        .Linear => u,
+        .Smooth => u*u*(3.0-2.0*u),
+        .Sine => (1.0-(3.141592653589793*u).cos())/2.0,
+        .In => u*u,
+        .Out => 1.0-(1.0-u)*(1.0-u),
+        .Smoother => u*u*u*(10.0+u*(-15.0+6.0*u)),
+        .Bezier { first, second } => {
+            let middle = mix(first, second, u)
+            return mix(mix(mix(a, first, u), middle, u), mix(middle, mix(second, b, u), u), u)
+        }
+    }
+    mix(a, b, p)
+}

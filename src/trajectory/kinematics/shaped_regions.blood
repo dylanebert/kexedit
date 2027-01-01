@@ -1,0 +1,109 @@
+namespace kinematics
+
+@derive(Copy)
+pub enum Lane { Pitch, Yaw, Roll, Speed }
+pub struct Seed { pub quantity: str = "none", pub value: f64 = 0.0 }
+pub struct Transition {
+    pub lane: Lane
+    pub start: u64
+    pub end: u64
+    pub to: f64
+    pub id: str
+    pub params: ShapeParams = .Null
+}
+
+fn ordinal(lane: Lane) -> u64 { match lane { .Pitch => 0, .Yaw => 1, .Roll => 2, .Speed => 3 } }
+
+fn expand(length: u64, lane: u64, seed: Seed, spans: [Transition], order: [u64]) -> Vec<Region<Angular>> fails { PrescriptionError } {
+    let names = ["pitch", "yaw", "roll", "speed"]
+    let regions = Vec.new<Region<Angular>>()
+    let cursor: u64 = 0
+    let a = seed.value
+    for i in order {
+        if ordinal(spans[i].lane) != lane { continue }
+        let start = spans[i].start
+        let end = spans[i].end
+        let b = spans[i].to
+        let id = spans[i].id
+        let span = "${names[lane]} [$start, $end)"
+        let kind = curve(id, spans[i].params, span)?
+        if !((interpolate(kind, a, b, 0.0)-a).abs() <= 1e-12) {
+            fail PrescriptionError { diagnostic: "$span: shape $id violates incoming endpoint" }
+        }
+        if !((interpolate(kind, a, b, 1.0)-b).abs() <= 1e-12) {
+            fail PrescriptionError { diagnostic: "$span: shape $id violates destination endpoint" }
+        }
+        if cursor < start {
+            regions.push(Region<Angular> { start: cursor, end: start, prescription: Angular { quantity: seed.quantity.clone(), samples: .Scalar(a) } })
+        }
+        let values = Vec.with_capacity<f64>(end-start)
+        for tick in start..end {
+            let u = ((tick-start).to_f64()+0.5)/(end-start).to_f64()
+            let value = interpolate(kind, a, b, u)
+            if !value.is_finite() {
+                fail PrescriptionError { diagnostic: "$span: shape $id is non-finite at tick $tick" }
+            }
+            values.push(value)
+        }
+        regions.push(Region<Angular> { start, end, prescription: Angular { quantity: seed.quantity.clone(), samples: .PerTick(values) } })
+        cursor = end
+        a = b
+    }
+    if cursor < length {
+        regions.push(Region<Angular> { start: cursor, end: length, prescription: Angular { quantity: seed.quantity.clone(), samples: .Scalar(a) } })
+    }
+    regions
+}
+
+// Decoded finite seeds in pitch/yaw/roll/speed order; positive length and
+// nonempty, in-range spans matching their seed. Stable ties retain file order.
+pub fn shaped_regions(length: u64, seeds: [Seed; 4], spans: [Transition], energy: Energy) -> Lanes fails { PrescriptionError } {
+    check_intent_capacity(length)?
+    let order = Vec.with_capacity<u64>(spans.len())
+    for i in 0..spans.len() { order.push(i) }
+    order.sort_by { i, j => (4*spans[i].start+ordinal(spans[i].lane)).cmp(4*spans[j].start+ordinal(spans[j].lane)) }
+    let ends: [u64; 4] = [0, 0, 0, 0]
+    for i in order {
+        let k = ordinal(spans[i].lane)
+        if spans[i].start < ends[k] {
+            fail PrescriptionError { diagnostic: "ride document transitions[$i].start: overlapping transitions in the same lane" }
+        }
+        ends[k] = spans[i].end
+    }
+    let a = seeds[0].quantity
+    let b = seeds[1].quantity
+    let c = seeds[2].quantity
+    let d = seeds[3].quantity
+    let supported = match units(a, b, c) {
+        .Forces => d == "none",
+        .Rates => (d == "none" || d == "speedMps") && !(energy is .Free),
+        .Geometry | .Incompatible => false
+    }
+    if !supported {
+        fail PrescriptionError { diagnostic: "tick 0: unsupported lane combination ($a, $b, $c, $d)" }
+    }
+    let remaining = 3*MAX_AUTHORED
+    for span in spans {
+        let n = span.end-span.start
+        if n > remaining { fail PrescriptionError { diagnostic: "ride samples: cannot materialize shaped transitions" } }
+        remaining = remaining-n
+    }
+    let pitch = expand(length, 0, seeds[0], spans, order)?
+    let yaw = expand(length, 1, seeds[1], spans, order)?
+    let roll = expand(length, 2, seeds[2], spans, order)?
+    let speed = Vec.new<Region<Speed>>()
+    match energy {
+        .Free => { speed.push(Region<Speed> { start: 0, end: length, prescription: .Free }) },
+        .Driven { target, accel } => {
+            if d == "none" {
+                speed.push(Region<Speed> { start: 0, end: length, prescription: .Driven { target: .Scalar(target), accel: .Scalar(accel) } })
+            } else {
+                let targets = expand(length, 3, seeds[3], spans, order)?
+                for t in move targets {
+                    speed.push(Region<Speed> { start: t.start, end: t.end, prescription: .Driven { target: move t.prescription.samples, accel: .Scalar(accel) } })
+                }
+            }
+        }
+    }
+    Lanes { pitch, yaw, roll, speed }
+}
