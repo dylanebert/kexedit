@@ -201,7 +201,7 @@ case "${1:-}" in
                     (cd src && blood test --release --engine native)
                     # Rust mutation controls can replace the producer or narrow the corpus.
                     unset KEXEDIT_OBSERVATION_MUTANT KEXEDIT_OBSERVATION_NATIVE_BINARY
-                    KEXEDIT_BLOOD=1 bun test ./tests/resolved-march/{targets,path}.check.ts \
+                    KEXEDIT_BLOOD=1 bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
                         ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
                 blood-workers)
                     [[ ${KEXEDIT_CORE:-rust} == blood ]] || { echo 'Use bash checks.sh blood' >&2; exit 2; }

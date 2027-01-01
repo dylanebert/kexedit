@@ -6,7 +6,7 @@ const cwd = join(import.meta.dir, "../../src");
 let directory: string;
 const built = new Set<string>();
 
-export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "policyTrace" | "publicationTrace" | "validateTrace" | "observationTrace" | "pathTrace" = "resolvedTrace") {
+export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "policyTrace" | "publicationTrace" | "validateTrace" | "observationTrace" | "pathTrace" | "rideTrace" = "resolvedTrace") {
     const native = target === "native";
     if (!directory) {
         const root = join(cwd, "../.artifacts");

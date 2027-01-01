@@ -34,6 +34,19 @@ for (const target of ["native", "wasm"] as const) {
         near(solve([row(0), row(1)], [], Infinity).pose(0), [0, 0, -1, 0, ...identity]);
     });
 
+    test(`${target}: stationary pose validation straddles both packed unit-frame limits`, () => {
+        // Axis-aligned norm is exact. Walk adjacent binary32 values on
+        // either side of 1, where the ulp doubles.
+        for (const sign of [-1, 1]) {
+            const ulp = sign < 0 ? 2 ** -24 : 2 ** -23;
+            const inside = 1 + sign * Math.floor(0.0001 / ulp) * ulp;
+            const outside = inside + sign * ulp;
+            const stationary = (w: number) => solve([row(0, [0, 0, 0, w]), row(0)]);
+            assert.equal(stationary(inside).pose(0)[7], inside);
+            assert.throws(() => stationary(outside), /path rotation: pose 0 quaternion norm .* is not unit/);
+        }
+    });
+
     test(`${target}: holds select moving endpoints and the interior departure; order survives rollback`, () => {
         const path = solve([row(0, bank), row(0), row(-1), row(-1, bank), row(0.25, bank), row(0.25)],
             [[0, -1, 0, 0, 0, 0], [2, 0, 0, 1, 2, 3], [4, 1, 0, 0, 0, 0], [3, 1.125, 0, 0, 0, 0]]);

@@ -1,5 +1,5 @@
 Package {
     name: "traces"
-    ffi: Ffi { symbols: ["resolvedTrace", "policyTrace", "publicationTrace", "validateTrace", "observationTrace", "pathTrace"] }
-    deps: [Dep { name: "math", source: .Blood }, Dep { name: "kinematics" }]
+    ffi: Ffi { symbols: ["resolvedTrace", "policyTrace", "publicationTrace", "validateTrace", "observationTrace", "pathTrace", "rideTrace"] }
+    deps: [Dep { name: "saved" }, Dep { name: "math", source: .Blood }, Dep { name: "kinematics" }]
 }

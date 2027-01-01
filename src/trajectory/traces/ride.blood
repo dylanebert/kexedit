@@ -1,0 +1,75 @@
+namespace traces
+
+fn text(src: [f64]) -> str {
+    let bytes = Vec.new<u8>()
+    for n in src { bytes.push(n.to_u64().to_u8()) }
+    std.text.from_utf8_lossy(bytes)
+}
+
+fn units(mut out: [f64], value: [u16]) -> u32 {
+    for i in 0..value.len() { out[i] = value[i].to_u64().to_f64() }
+    value.len().to_u32()
+}
+
+// UTF-8 document followed by optional operations. Return UTF-16 diagnostics
+// or artifacts, or the materialized inputs followed by the two packed streams.
+@export("rideTrace")
+pub fn ride_trace(src: [f64], mut out: [f64]) -> u32 {
+    let split = 1+src[0].to_u64()
+    let message = try {
+        let ride = saved.open_saved_ride(text(src[1..split]))?
+        if split < src.len() {
+            let .Shaped(d) = ride else { return 0 }
+            let ops = saved.read_edit_ops(text(src[split..src.len()]))?
+            let .Array(items) = ops.nodes[ops.root] else { return 0 }
+            let b = saved.apply_lane_batch(d,ops,items)?
+            let inverse = saved.serialize_edit_inverse(b.inverse)
+            let document = saved.stamped_document(b.document)
+            return units(mut out,std.utf16.utf8_to_utf16("$inverse$document"))
+        }
+        let p = saved.solve_ride(ride)?
+        let ticks = Vec.filled<f32>(16*(p.accepted.len()+1),0.0)
+        let h = kinematics.publish(p,.Bits32,mut ticks)?
+        let path = kinematics.spatial_path(p.length,ticks)?
+        // Observe the entire prescription separately: the solved prefix
+        // deliberately discards unconsumed inputs.
+        let inputs = saved.resolve(ride)?
+        out[0] = inputs.len().to_f64()
+        out[1] = h.count.to_f64()
+        out[2] = match p.verdict {
+            .Complete => -1.0,
+            .Stalled { tick,.. } => tick.to_f64(),
+            .UnsatisfiableSpeedMagnitude { tick,.. } => tick.to_f64()
+        }
+        out[3] = 0.0
+        let k = 4u64
+        for intent in inputs {
+            let row: [f64; 4] = match intent.shape {
+                .Rates(v) => [0.0,v.x,v.y,v.z],
+                .Forces { normal,lateral,roll } => [1.0,normal,lateral,roll],
+                .Geometry(v) => [2.0,v.x,v.y,v.z]
+            }
+            for x in row { out[k] = x; k += 1 }
+            // Acceleration limits are nonnegative, including on a zero target.
+            if intent.energy is .Driven { target,accel } { out[k] = target; out[k+1] = accel }
+            else { out[k+1] = -1.0 }
+            k += 2
+        }
+        for x in ticks { out[k] = x.to_f64(); k += 1 }
+        if path is .Some(q) {
+            kinematics.validate_path(q)?
+            out[3] = q.generation.to_f64()
+            for pose in q.poses { for x in pose { out[k] = x.to_f64(); k += 1 } }
+        }
+        return k.to_u32()
+    } catch {
+        saved.Invalid { diagnostic } => return units(mut out,diagnostic),
+        saved.BadOps { message } => message,
+        saved.ComponentError { index,reason } => return units(mut out,saved.diagnostic(saved.ComponentError { index,reason })),
+        kinematics.PrescriptionError { diagnostic } => diagnostic,
+        kinematics.CapacityError { diagnostic } => diagnostic,
+        kinematics.PublicationError { diagnostic } => diagnostic,
+        _ => "unexpected evaluation failure"
+    }
+    units(mut out,std.utf16.utf8_to_utf16(message))
+}
