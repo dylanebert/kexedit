@@ -1,0 +1,126 @@
+namespace saved
+
+@derive(Copy)
+pub struct Window { pub start: u64, pub end: u64 }
+
+fn identical(a: Transition,b: Transition) -> bool {
+    if a.start.to_bits() != b.start.to_bits() || a.end.to_bits() != b.end.to_bits() || a.to.to_bits() != b.to.to_bits() || a.id != b.id { return false }
+    if a.params is .Pair { first,second } {
+        let .Pair { first: x,second: y } = b.params else { return false }
+        return first.to_bits() == x.to_bits() && second.to_bits() == y.to_bits()
+    }
+    b.params is .Null
+}
+
+struct Cursor { indices: Vec<u64>, index: u64, incoming: u64 }
+fn cursor(d: Document,a: u64) -> Cursor {
+    Cursor { indices: commands(d,a), index: 0, incoming: d.seeds[a].value.to_bits() }
+}
+fn run_at(d: Document,mut c: Cursor,at: u64) -> (u64,Option<u64>) {
+    while c.index < c.indices.len() {
+        let i = c.indices[c.index]
+        let t = d.transitions[i]
+        if t.start.to_u64() > at { return (t.start.to_u64(),.None) }
+        if t.end.to_u64() > at { return (t.end.to_u64(),.Some(i)) }
+        c.incoming = t.to.to_bits()
+        c.index += 1
+    }
+    (d.length,.None)
+}
+
+// A changed target propagates through the following hold and transition.
+// Compare authored identity, even if the sampled functions happen to agree.
+pub fn affected(a: Document,b: Document,lane: kinematics.Lane) -> Vec<Window> {
+    let left = cursor(a,axis(lane))
+    let right = cursor(b,axis(lane))
+    let out = Vec.new<Window>()
+    let at: u64 = 0
+    while at < a.length && at < b.length {
+        let (x,i) = run_at(a,mut left,at)
+        let (y,j) = run_at(b,mut right,at)
+        let end = if x < y { x } else { y }
+        let same = match (i,j) {
+            (.None,.None) => true,
+            (.Some(l),.Some(r)) => identical(a.transitions[l],b.transitions[r]),
+            _ => false
+        }
+        if !same || left.incoming != right.incoming {
+            let n = out.len()
+            if n > 0 && out[n-1].end == at { out[n-1].end = end }
+            else { out.push(Window { start: at,end }) }
+        }
+        at = end
+    }
+    out
+}
+
+@derive(Copy)
+pub struct FreeTarget { pub lane: kinematics.Lane, pub start: u64, pub bounds: Bounds }
+@derive(Copy)
+pub struct Timing { pub lane: kinematics.Lane, pub start: u64, pub low: u64, pub high: u64 }
+pub struct Request {
+    pub exit: u64, pub limits: PoseError, pub matching: Matching, pub targets: Vec<FreeTarget>, pub timing: Option<Timing>
+}
+@derive(Copy)
+pub enum ScopeError {
+    NotTransitions, InvalidExit, ChangedSuffix(kinematics.Lane), MissingTransition, OutsideBounds,
+    AffectsSuffix, InvalidTiming, InvalidLimits, InvalidTargets, Budget, Incomplete(kinematics.Verdict)
+}
+struct Controls { indices: Vec<u64>, seed: Vec<f64>, bounds: Vec<Bounds>, timing: Option<u64>, ends: Vec<u64> }
+
+fn header_text(d: Document) -> str {
+    let copy = d.clone()
+    copy.order.clear()
+    artifact(copy)
+}
+fn selected(d: Document,lane: kinematics.Lane,start: u64) -> (u64,Option<u64>) fails { ScopeError } {
+    let ids = commands(d,axis(lane))
+    for k in 0..ids.len() {
+        if d.transitions[ids[k]].start == start.to_f64() {
+            if k+1 < ids.len() { return (ids[k],.Some(ids[k+1])) }
+            return (ids[k],.None)
+        }
+    }
+    fail .MissingTransition
+}
+
+fn select_controls(original: Document,hand: Document,r: Request) -> Controls fails { ScopeError } {
+    if header_text(original) != header_text(hand) { fail .NotTransitions }
+    if r.exit == 0 || r.exit > hand.length { fail .InvalidExit }
+    for x in [r.limits.meters,r.limits.radians,r.limits.mps] { if !x.is_finite() || x < 0.0 { fail .InvalidLimits } }
+    for lane in [kinematics.Lane.Pitch,.Yaw,.Roll,.Speed] {
+        for w in affected(original,hand,lane) { if w.end > r.exit { fail .ChangedSuffix(lane) } }
+    }
+    if r.targets.len() > 4 || (r.targets.len() == 0 && r.timing is .None) { fail .InvalidTargets }
+    let c = Controls { indices: [],seed: [],bounds: [],timing: .None,ends: [] }
+    let varying: u64 = 0
+    for f in r.targets {
+        let (i,next) = selected(hand,f.lane,f.start)?
+        for j in c.indices { if i == j { fail .InvalidTargets } }
+        let t = hand.transitions[i]
+        let b = f.bounds
+        if !(b.low <= t.to && t.to <= b.high && (b.high-b.low).is_finite()) { fail .OutsideBounds }
+        if t.end > r.exit.to_f64() { fail .AffectsSuffix }
+        if b.low != b.high {
+            varying += 1
+            if r.exit < hand.length {
+                let .Some(j) = next else { fail .AffectsSuffix }
+                if hand.transitions[j].end > r.exit.to_f64() { fail .AffectsSuffix }
+            }
+        }
+        c.indices.push(i)
+        c.seed.push(t.to)
+        c.bounds.push(b)
+    }
+    if r.timing is .Some(t) {
+        let (i,next) = selected(hand,t.lane,t.start)?
+        let seed = hand.transitions[i].end.to_u64()
+        if t.low <= t.start || t.low > seed || seed > t.high || t.high > r.exit || t.high-t.low >= 16 { fail .InvalidTiming }
+        if next is .Some(j) && t.high > hand.transitions[j].start.to_u64() { fail .InvalidTiming }
+        c.timing = .Some(i)
+        c.ends.push(seed)
+        for x in t.low..t.high+1 { if x != seed { c.ends.push(x) } }
+    } else { c.ends.push(0) }
+    if hand.length > 32000000/(2+c.ends.len()*(1+2*varying*POLLS)) { fail .Budget }
+    c
+}

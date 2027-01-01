@@ -1,0 +1,163 @@
+namespace saved
+
+fn artifact(d: Document) -> str {
+    let j = edit_fields(d)
+    codec.render(j,j.root,.Artifact)
+}
+
+// Only schema fields are indented. Keep opaque extension JSON compact,
+// including escaped lone UTF-16 units outside the standard formatter's domain.
+fn unmarked(d: Document) -> str fails { Invalid } {
+    let fields = d.clone()
+    fields.extensions = .None
+    let text = try { std.json.format_pretty_with(artifact(fields),std.json.PrettyOptions { max_output: std.u64.MAX })? } catch {
+        _ => fail invalid("proposal","cannot format v5 document")
+    }
+    if d.extensions is .Some(extra) {
+        let raw = codec.render(extra,extra.root,.Artifact)
+        return text.replace("\n}",",\n  \"extensions\": $raw\n}")
+    }
+    text
+}
+
+// A preview replaces the entire unmarked document, so stale unrelated
+// changes also refuse the edit. Publication belongs to the caller.
+pub fn replacement_ops(original: Document,proposed: Document) -> str fails { Invalid } {
+    let old = unmarked(original)?
+    let next = unmarked(proposed)?
+    "[{\"p\":[],\"od\":$old,\"oi\":$next}]\n"
+}
+
+// Compare what was published, not the unrounded integration states. Keep
+// binary64 inputs and refusal evidence for the preview of a partial solve.
+pub struct Replay { pub prefix: kinematics.Prefix, ticks: Vec<f32> }
+pub enum ReplayError { Prescription(str), Evaluation(kinematics.EvaluationError), Publication(str) }
+
+pub fn preview(d: Document) -> Replay fails { ReplayError } {
+    let prefix = try { solve(d)? } catch {
+        kinematics.PrescriptionError { diagnostic } => fail .Prescription(diagnostic),
+        e => fail .Evaluation(e)
+    }
+    let ticks = Vec.filled<f32>((prefix.accepted.len()+1)*16,0.0)
+    try { let _ = kinematics.publish(prefix,.Bits32,mut ticks)? } catch {
+        kinematics.PublicationError { diagnostic } => fail .Publication(diagnostic)
+    }
+    Replay { prefix,ticks }
+}
+
+// Build with the caller's own failure type, then measure only on success.
+// A refused candidate still owns its entire last good prefix.
+pub struct Refused { pub replay: Replay }
+pub fn evaluate_candidate(d: Document) -> Replay fails { ReplayError,Refused } {
+    let r = preview(d)?
+    if !(r.prefix.verdict is .Complete) { fail Refused { replay: r } }
+    r
+}
+
+@derive(Copy)
+pub struct Pose { pub position: math.DVec3, pub rotation: math.DQuat, pub speed: f64 }
+@derive(Copy)
+pub struct PoseError { pub meters: f64, pub radians: f64, pub mps: f64 }
+
+fn row_pose(r: Replay, i: u64) -> Pose {
+    let s = r.ticks[i*16..i*16+9]
+    Pose { position: math.DVec3.new(s[0].to_f64(),s[1].to_f64(),s[2].to_f64()),
+        rotation: math.DQuat { x: s[4].to_f64(),y: s[5].to_f64(),z: s[6].to_f64(),w: s[7].to_f64() },speed: s[8].to_f64() }
+}
+
+pub fn pose_at(r: Replay, tick: u64) -> Option<Pose> {
+    if tick > r.prefix.accepted.len() { return .None }
+    .Some(row_pose(r,tick))
+}
+
+fn norm4(v: [f64;4]) -> f64 {
+    v[0].hypot(v[1]).hypot(v[2]).hypot(v[3])
+}
+
+fn normalized(q: math.DQuat) -> [f64;4] {
+    let v = [q.x,q.y,q.z,q.w]
+    let scale: f64 = 0.0
+    for x in v { if x.abs() > scale { scale = x.abs() } }
+    for i in 0..4 { v[i] /= scale }
+    let n = norm4(v)
+    for i in 0..4 { v[i] /= n }
+    v
+}
+
+pub fn pose_error(a: Pose,b: Pose) -> PoseError {
+    let p = a.position.sub(b.position)
+    let x = normalized(a.rotation)
+    let y = normalized(b.rotation)
+    let diff = norm4([x[0]-y[0],x[1]-y[1],x[2]-y[2],x[3]-y[3]])
+    let sum = norm4([x[0]+y[0],x[1]+y[1],x[2]+y[2],x[3]+y[3]])
+    let half = if diff < sum { diff.atan2(sum) } else { sum.atan2(diff) }
+    PoseError { meters: p.x.hypot(p.y).hypot(p.z),radians: 4.0*half,mps: (a.speed-b.speed).abs() }
+}
+
+pub fn within(e: PoseError,limits: PoseError) -> bool {
+    e.meters <= limits.meters && e.radians <= limits.radians && e.mps <= limits.mps
+}
+
+@derive(Copy)
+pub struct Comparison { pub exit: PoseError, pub maximum: PoseError, pub last: u64 }
+pub fn compare_suffix(a: Replay,b: Replay,exit: u64) -> Option<Comparison> {
+    let last = std.num.min(a.prefix.accepted.len(),b.prefix.accepted.len())
+    if last < exit { return .None }
+    let e = pose_error(row_pose(a,exit),row_pose(b,exit))
+    let maximum = e
+    for i in exit+1..last+1 {
+        let x = pose_error(row_pose(a,i),row_pose(b,i))
+        maximum.meters = maximum.meters.max(x.meters)
+        maximum.radians = maximum.radians.max(x.radians)
+        maximum.mps = maximum.mps.max(x.mps)
+    }
+    .Some(Comparison { exit: e,maximum,last })
+}
+
+fn distance_at(r: Replay,i: u64) -> f64 { r.ticks[16*i+9].to_f64() }
+fn station(r: Replay,i: u64) -> f64 { distance_at(r,i)-distance_at(r,0) }
+fn coordinate(r: Replay,i: u64,time: bool) -> f64 {
+    if time { i.to_f64()/r.prefix.rate } else { station(r,i) }
+}
+
+// Linear row interpolation with shortest-hemisphere nlerp. This is not
+// the Hermite spatial artifact used for placement.
+fn interpolate_pose(r: Replay,end: u64,x: f64,time: bool) -> Option<Pose> {
+    if !(0.0 <= x && x <= coordinate(r,end,time)) { return .None }
+    let lo: u64 = 0
+    let hi = end
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if coordinate(r,mid,time) < x { lo = mid+1 } else { hi = mid }
+    }
+    let b = row_pose(r,hi)
+    if hi == 0 || coordinate(r,hi,time) == x { return .Some(b) }
+    let a = row_pose(r,hi-1)
+    let start = coordinate(r,hi-1,time)
+    let u = (x-start)/(coordinate(r,hi,time)-start)
+    let p = a.rotation
+    let q = b.rotation
+    let w = if p.dot(q) < 0.0 { -u } else { u }
+    let v = 1.0-u
+    let h = math.DQuat { x: v*p.x+w*q.x,y: v*p.y+w*q.y,z: v*p.z+w*q.z,w: v*p.w+w*q.w }
+    let n = h.length()
+    .Some(Pose { position: a.position.scale(v).add(b.position.scale(u)),speed: mix_value(a.speed,b.speed,u),
+        rotation: math.DQuat { x: h.x/n,y: h.y/n,z: h.z/n,w: h.w/n } })
+}
+
+fn readable(r: Replay) -> bool { r.prefix.accepted.len() > 0 || r.prefix.verdict is .Complete }
+pub fn at_time(r: Replay,seconds: f64) -> Option<Pose> {
+    if !readable(r) { return .None }
+    interpolate_pose(r,r.prefix.accepted.len(),seconds,true)
+}
+
+@derive(Copy)
+pub enum StationError { NoRetainedPath, NonIncreasingDistance, ShortCandidate }
+fn check_stations(r: Replay,end: u64) fails { StationError } {
+    if !readable(r) || end > r.prefix.accepted.len() { fail .NoRetainedPath }
+    for i in 0..end { if distance_at(r,i) >= distance_at(r,i+1) { fail .NonIncreasingDistance } }
+}
+pub fn at_station(r: Replay,end: u64,meters: f64) -> Option<Pose> fails { StationError } {
+    check_stations(r,end)?
+    interpolate_pose(r,end,meters,false)
+}

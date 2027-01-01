@@ -1,0 +1,101 @@
+namespace saved
+
+const POLLS: u64 = 32
+@derive(Copy)
+pub enum Matching { Exit, Time, Distance }
+@derive(Copy)
+pub struct Score { pub exit: PoseError, pub preference: f64 }
+
+fn component(x: f64,limit: f64) -> f64 { x/(x+(if limit == 0.0 { 1.0 } else { limit })) }
+fn penalty(e: PoseError,l: PoseError,speed: bool) -> f64 {
+    let pose_cost = component(e.meters,l.meters)+component(e.radians,l.radians)
+    if speed { (pose_cost+component(e.mps,l.mps))/3.0 } else { pose_cost/2.0 }
+}
+
+pub fn objective(score: Score,l: PoseError) -> f64 {
+    let e = score.exit
+    if within(e,l) { return score.preference }
+    let excess = PoseError { meters: (e.meters-l.meters).max(0.0),radians: (e.radians-l.radians).max(0.0),mps: (e.mps-l.mps).max(0.0) }
+    2.0+penalty(excess,l,true)
+}
+
+// Even distance matching has a fixed-time exit and a speed requirement.
+fn measure_fit(reference: Replay,actual: Replay,r: Request) -> Score fails { StationError } {
+    let exit = pose_error(row_pose(reference,r.exit),row_pose(actual,r.exit))
+    if r.matching is .Exit { return Score { exit,preference: penalty(exit,r.limits,true) } }
+    let distance = r.matching is .Distance
+    if distance {
+        check_stations(actual,r.exit)?
+        if station(actual,r.exit) < station(reference,r.exit) { fail .ShortCandidate }
+    }
+    let sum: f64 = 0.0
+    for i in 0..r.exit+1 {
+        let b = if distance {
+            let .Some(p) = interpolate_pose(actual,r.exit,station(reference,i),false) else { fail .ShortCandidate }
+            p
+        } else { row_pose(actual,i) }
+        sum += penalty(pose_error(row_pose(reference,i),b),r.limits,!distance)
+    }
+    Score { exit,preference: sum/(r.exit+1).to_f64() }
+}
+
+pub struct Fitted { pub document: Document, pub score: Score, pub replay: Replay }
+pub struct Rejections<E> { pub count: u64, pub first: Option<(u64,Vec<f64>,E)> }
+pub struct Refit {
+    pub best: Option<Fitted>, pub accepted: bool, pub hand: Option<Score>, pub trials: u64, pub limited: u64,
+    pub refused: Rejections<kinematics.Verdict>, pub failed: Rejections<ReplayError>, pub unmatched: Rejections<StationError>
+}
+pub fn fitted_ops(original: Document,result: Refit) -> Option<str> fails { Invalid } {
+    if result.accepted && result.best is .Some(best) { return .Some(replacement_ops(original,best.document)?) }
+    .None
+}
+
+fn reject<E>(mut log: Rejections<E>,end: u64,values: Vec<f64>,move e: E) -> Trial<Fitted,()> {
+    log.count += 1
+    if log.count == 1 { log.first = .Some((end,values.clone(),e)) }
+    .Rejected(())
+}
+
+fn poll_fit(mut log: Refit,reference: Replay,hand: Document,initial: Replay,r: Request,c: Controls,end: u64,values: Vec<f64>) -> Trial<Fitted,()> {
+    let document = hand.clone()
+    for i in 0..values.len() { document.transitions[c.indices[i]].to = values[i] }
+    if c.timing is .Some(j) { document.transitions[j].end = end.to_f64() }
+    let replay = if log.trials == 0 { initial.clone() } else {
+        try { evaluate_candidate(document)? } catch {
+            Refused { replay } => return reject(mut log.refused,end,values,replay.prefix.verdict),
+            e => return reject(mut log.failed,end,values,e)
+        }
+    }
+    let score = try { measure_fit(reference,replay,r)? } catch {
+        e => return reject(mut log.unmatched,end,values,e)
+    }
+    if log.trials == 0 { log.hand = .Some(score) }
+    .Measured { cost: objective(score,r.limits),value: Fitted { document,score,replay } }
+}
+
+pub fn refit(original: Document,hand: Document,r: Request) -> Refit fails { ScopeError,ReplayError,StationError,SearchError } {
+    let c = select_controls(original,hand,r)?
+    let reference = preview(original)?
+    if !(reference.prefix.verdict is .Complete) { fail .Incomplete(reference.prefix.verdict) }
+    let initial = preview(hand)?
+    if !(initial.prefix.verdict is .Complete) { fail .Incomplete(initial.prefix.verdict) }
+    if r.matching is .Distance { check_stations(reference,r.exit)? }
+    let log = Refit { best: .None,accepted: false,hand: .None,trials: 0,limited: 0,
+        refused: Rejections<kinematics.Verdict> { count: 0,first: .None },failed: Rejections<ReplayError> { count: 0,first: .None },
+        unmatched: Rejections<StationError> { count: 0,first: .None } }
+    let cost: f64 = 4.0
+    for end in c.ends {
+        let result = search<Fitted,()>(c.bounds,c.seed,1e-5,POLLS,{ values =>
+            let sample = poll_fit(mut log,reference,hand,initial,r,c,end,values)
+            log.trials += 1
+            sample
+        })?
+        if result.limited { log.limited += 1 }
+        if result.best is .Some(best) && best.cost < cost {
+            cost = best.cost
+            log.accepted = within(best.value.score.exit,r.limits)
+            log.best = .Some(best.value)
+        }
+    }
+    log
+}

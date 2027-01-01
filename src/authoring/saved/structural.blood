@@ -1,0 +1,150 @@
+namespace saved
+
+pub enum ProposalError {
+    InvalidSelection, UnsupportedShape, NonFiniteControl, NotLateral, NonzeroBoundary,
+    NotTwoNormalRises, InvalidPeak, InvalidDocument(Invalid)
+}
+
+fn axis(lane: kinematics.Lane) -> u64 {
+    match lane { .Pitch => 0, .Yaw => 1, .Roll => 2, .Speed => 3 }
+}
+
+fn commands(d: Document, a: u64) -> Vec<u64> {
+    let out = Vec.new<u64>()
+    for i in d.order { if axis(d.transitions[i].lane) == a { out.push(i) } }
+    out
+}
+
+// Edits invalidate the submission permutation. Validate the proposed fields
+// before using them as a prescription, including overlaps and tick bounds.
+fn proposal(move d: Document) -> Document fails { ProposalError } {
+    d.order.clear()
+    for i in 0..d.transitions.len() {
+        let t = d.transitions[i]
+        if !t.to.is_finite() { fail .NonFiniteControl }
+        if t.params is .Pair { first,second } && (!first.is_finite() || !second.is_finite()) { fail .NonFiniteControl }
+        d.order.push(i)
+    }
+    try { shaped(edit_fields(d))? } catch { Invalid { diagnostic } => fail .InvalidDocument(Invalid { diagnostic }) }
+}
+
+fn mix_value(a: f64,b: f64,u: f64) -> f64 { (1.0-u)*a+u*b }
+fn ordinates(t: Transition, a: f64) -> (f64,f64) fails { ProposalError } {
+    let b = t.to
+    if t.params is .Pair { first,second } { return (first,second) }
+    if t.id == "linear" { return (mix_value(a,b,1.0/3.0),mix_value(a,b,2.0/3.0)) }
+    if t.id == "smoothstep" { return (a,b) }
+    if t.id == "quadIn" { return (a,mix_value(a,b,1.0/3.0)) }
+    if t.id == "quadOut" { return (mix_value(a,b,2.0/3.0),b) }
+    if a == b && (t.id == "sineInOut" || t.id == "smootherstep") { return (a,b) }
+    fail .UnsupportedShape
+}
+
+fn handles(mut t: Transition, first: f64, second: f64) {
+    t.id = "bezier"
+    t.params = .Pair { first,second }
+}
+
+pub fn split_transition(d: Document, lane: kinematics.Lane, tick: u64) -> Document fails { ProposalError } {
+    let x = tick.to_f64()
+    let from = d.seeds[axis(lane)].value
+    for i in commands(d,axis(lane)) {
+        let t = d.transitions[i]
+        if t.start < x && x < t.end {
+            let (p,q) = ordinates(t,from)?
+            let u = (x-t.start)/(t.end-t.start)
+            let a = mix_value(from,p,u)
+            let b = mix_value(p,q,u)
+            let c = mix_value(q,t.to,u)
+            let l = mix_value(a,b,u)
+            let r = mix_value(b,c,u)
+            let out = d.clone()
+            out.transitions[i].end = x
+            out.transitions[i].to = mix_value(l,r,u)
+            handles(mut out.transitions[i],a,l)
+            let right = t.clone()
+            right.start = x
+            handles(mut right,r,c)
+            out.transitions.push(right)
+            return proposal(move out)?
+        }
+        from = t.to
+    }
+    fail .InvalidSelection
+}
+
+pub fn smooth_join(d: Document, lane: kinematics.Lane, tick: u64) -> Document fails { ProposalError } {
+    let indices = commands(d,axis(lane))
+    let from = d.seeds[axis(lane)].value
+    for k in 1..indices.len() {
+        let i = indices[k-1]
+        let j = indices[k]
+        let left = d.transitions[i]
+        let right = d.transitions[j]
+        if left.end == tick.to_f64() && right.start == left.end {
+            let (a,b) = ordinates(left,from)?
+            let (c,e) = ordinates(right,left.to)?
+            let l = left.end-left.start
+            let r = right.end-right.start
+            let slope = 0.5*((left.to-b)/l)+0.5*((c-left.to)/r)
+            let out = d.clone()
+            handles(mut out.transitions[i],a,left.to-slope*l)
+            handles(mut out.transitions[j],left.to+slope*r,e)
+            return proposal(move out)?
+        }
+        from = left.to
+    }
+    fail .InvalidSelection
+}
+
+struct Interval { from: f64, to: f64, following: bool, kept: Vec<Transition> }
+fn outside(d: Document, a: u64, start: u64, end: u64) -> Option<Interval> {
+    let seed = d.seeds[a].value
+    let out = Interval { from: seed,to: seed,following: false,kept: [] }
+    for i in d.order {
+        let t = d.transitions[i]
+        if axis(t.lane) == a {
+            if t.end <= start.to_f64() { out.from = t.to; out.to = t.to }
+            else if t.start >= end.to_f64() { out.following = true }
+            else if t.start < start.to_f64() || t.end > end.to_f64() { return .None }
+            else { out.to = t.to; continue }
+        }
+        out.kept.push(t.clone())
+    }
+    .Some(out)
+}
+
+pub fn zero_lateral_hold(d: Document, start: u64, end: u64) -> Document fails { ProposalError } {
+    if start >= end || end > d.length { fail .InvalidSelection }
+    if d.seeds[1].quantity != "lateralG" { fail .NotLateral }
+    let .Some(span) = outside(d,1,start,end) else { fail .InvalidSelection }
+    if span.from != 0.0 || span.to != 0.0 { fail .NonzeroBoundary }
+    let out = d.clone()
+    out.transitions = span.kept
+    proposal(move out)?
+}
+
+pub fn merge_normal_rises(d: Document, start: u64, peak_tick: u64, peak: f64) -> Document fails { ProposalError } {
+    if d.seeds[0].quantity != "normalG" { fail .NotTwoNormalRises }
+    let indices = commands(d,0)
+    let from = d.seeds[0].value
+    for k in 1..indices.len() {
+        let i = indices[k-1]
+        let t = d.transitions[i]
+        if t.start == start.to_f64() {
+            if !(from < t.to && t.to < d.transitions[indices[k]].to) { fail .NotTwoNormalRises }
+            if !peak.is_finite() || peak <= from { fail .InvalidPeak }
+            let out = d.clone()
+            out.transitions.clear()
+            for j in d.order {
+                if j == indices[k] { continue }
+                let next = d.transitions[j].clone()
+                if j == i { next.end = peak_tick.to_f64(); next.to = peak; next.id = "linear"; next.params = .Null }
+                out.transitions.push(next)
+            }
+            return proposal(move out)?
+        }
+        from = t.to
+    }
+    fail .NotTwoNormalRises
+}

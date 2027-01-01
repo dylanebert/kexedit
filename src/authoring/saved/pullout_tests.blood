@@ -1,0 +1,46 @@
+namespace saved
+
+// Two 35-tick rises of 1.25 g each are one affine command, independently
+// of the motion solver. Supply them out of time order. The final transition
+// consumes the peak, so an exit in the intervening hold is too early.
+test "preview recovers an affine pullout and protects the inherited suffix" {
+    let text = straight().replace(r#""length":100"#,r#""length":140"#)
+        .replace("[1,2,3]","[0,0,0]").replace("12.5","20").replace(r#""g":10"#,r#""g":9.81"#)
+        .replace(r#""kex":1"#,r#""kex":1,"extensions":{"opaque":[-0,"\ud800"]}"#)
+        .replace(r#""value":1"#,r#""value":0.5"#).replace("[]",r#"[
+        {"lane":"pitch","quantity":"normalG","start":50,"end":85,"to":3,"shape":{"id":"linear","params":null}},
+        {"lane":"pitch","quantity":"normalG","start":105,"end":125,"to":2.5,"shape":{"id":"smoothstep","params":null}},
+        {"lane":"pitch","quantity":"normalG","start":15,"end":50,"to":1.75,"shape":{"id":"linear","params":null}}]"#)
+    let d = shaped(envelope(text)?.fields)?
+    let hand = merge_normal_rises(d,15,95,3.25)?
+    let limits = PoseError { meters: 0.0,radians: 0.0,mps: 0.0 }
+    let r = Request { exit: 125,limits,matching: .Exit,timing: .None,
+        targets: [FreeTarget { lane: .Pitch,start: 15,bounds: Bounds { low: 2.5,high: 3.5 } }] }
+    assert fitted_ops(d,refit(d,hand,r)?)? is .None
+    r.exit = 105
+    let refused = try { let _ = select_controls(d,hand,r)?; false } catch { ScopeError.ChangedSuffix(_) => true, _ => ? }
+    assert refused
+    r.exit = 125
+    r.timing = .Some(Timing { lane: .Pitch,start: 15,low: 80,high: 95 })
+    for mode in [Matching.Exit,.Time,.Distance] {
+        r.matching = mode
+        let result = refit(d,hand,r)?
+        assert result.accepted
+        let .Some(best) = result.best else { assert false; return }
+        let .Some(ops) = fitted_ops(d,result)? else { assert false; return }
+        assert ops.starts_with("[{\"p\":[],\"od\":{\n  \"version\": 5,")
+        assert ops.contains(r#""extensions": {"opaque":[-0,"\ud800"]}"#)
+        let reopened = batch(d,ops)?.document
+        let peak = reopened.transitions[0]
+        assert peak.start == 15.0 && peak.end == 85.0 && peak.to == 3.0 && peak.id == "linear"
+        assert best.score.preference == 0.0
+        let restored = reopened.clone()
+        restored.transitions[0].end = 95.0
+        restored.transitions[0].to = 3.25
+        assert artifact(restored) == artifact(hand)
+        let b = preview(reopened)?
+        assert b.prefix.verdict is .Complete
+        let .Some(errors) = compare_suffix(preview(d)?,b,125) else { assert false; return }
+        assert errors.last == 140 && within(errors.maximum,limits)
+    }
+}

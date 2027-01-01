@@ -6,11 +6,6 @@ fn batch(d: Document, text: str) -> Batch fails { BadOps, ComponentError, Invali
     apply_lane_batch(d,ops,items)?
 }
 
-fn artifact(d: Document) -> str {
-    let j = edit_fields(d)
-    codec.render(j,j.root,.Artifact)
-}
-
 test "all insertion gaps: dependent edits invert after serialization; stale suffix commits nothing" {
     let source = shaped(envelope(straight())?.fields)?
     let original = artifact(source)

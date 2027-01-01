@@ -1,0 +1,92 @@
+namespace saved
+
+@derive(Copy)
+pub enum DistanceError {
+    InvalidScope, InvalidDistance, InvalidProfile, UnsupportedMotion, NoCrossing, CoupledRotation,
+    NotUpright, StraddlingTransition, WouldChangeFollowingTransition, NonFiniteControl,
+    AngleMismatch { end: u64, requested: f64, actual: f64 }, Refused(kinematics.Verdict)
+}
+@derive(Copy)
+pub struct Crossing { pub end: u64, pub requested: f64, pub before: f64, pub meters: f64 }
+pub fn crossing(r: Replay,start: u64,limit: u64,meters: f64) -> Crossing fails { DistanceError } {
+    if start >= limit || limit > r.prefix.accepted.len() { fail .InvalidScope }
+    if !meters.is_finite() || meters <= 0.0 { fail .InvalidDistance }
+    let origin = distance_at(r,start)
+    let before: f64 = 0.0
+    for i in start+1..limit+1 {
+        let x = distance_at(r,i)-origin
+        if x >= meters { return Crossing { end: i,requested: meters,before,meters: x } }
+        before = x
+    }
+    fail .NoCrossing
+}
+
+@derive(Copy)
+pub enum Recipe { YawRamp(f64), Level, TaperedArc { lane: kinematics.Lane, radians: f64 } }
+pub struct DrivenEdit { pub document: Document, pub crossing: Crossing, pub transition: Transition }
+
+fn leveling(q: math.DQuat) -> f64 fails { DistanceError } {
+    let right_y = 2.0*(q.x*q.y+q.z*q.w)
+    let up_y = q.w*q.w+q.y*q.y-q.x*q.x-q.z*q.z
+    let x = -2.0*(q.x*q.z+q.y*q.w)
+    let z = q.x*q.x+q.y*q.y-q.z*q.z-q.w*q.w
+    let horizontal = x.hypot(z)
+    if horizontal <= 1e-6 || up_y <= 0.0 || right_y.abs() > 1e-6*horizontal { fail .NotUpright }
+    -(2.0*(q.x*q.w-q.y*q.z)).atan2(horizontal)
+}
+
+// Average Bernstein weights on the n tick midpoints, not the continuous
+// integral. The two inner ordinates carry the variable part of a taper.
+fn driven_controls(from: f64,n: f64,radians: f64,profile: [f64;2],ramp: bool) -> (f64,f64,f64) fails { DistanceError } {
+    let p = profile[0]
+    let q = profile[1]
+    if !(p >= 0.0 && p <= 1.0 && q >= 0.0 && q <= 1.0) || (!ramp && p == 0.0 && q == 0.0) { fail .InvalidProfile }
+    let edge = 0.25-0.125/(n*n)
+    let mid = 0.5-edge
+    let tail = if ramp { from } else { 0.0 }
+    let weight = if ramp { 1.0 } else { 0.0 }
+    let base = edge*from+mid*from+mid*tail+edge*tail
+    let scale = (radians/(n/100.0)-base)/(mid*p+mid*q+edge*weight)
+    let first = from+scale*p
+    let second = tail+scale*q
+    let to = tail+scale*weight
+    if !first.is_finite() || !second.is_finite() || !to.is_finite() { fail .NonFiniteControl }
+    (first,second,to)
+}
+
+fn complete(d: Document) -> Replay fails { ReplayError,DistanceError } {
+    try { evaluate_candidate(d)? } catch { Refused { replay } => fail .Refused(replay.prefix.verdict), _ => ? }
+}
+
+pub fn driven_edit(d: Document,start: u64,limit: u64,meters: f64,recipe: Recipe,profile: [f64;2]) -> DrivenEdit fails { DistanceError,ReplayError,ProposalError } {
+    let lane: kinematics.Lane = match recipe { .YawRamp(_) => .Yaw, .Level => .Pitch, .TaperedArc { lane,.. } => lane }
+    let a = axis(lane)
+    if a > 1 || !(d.energy is .Driven { .. }) || d.seeds[0].quantity != "pitchRadPerSecond" ||
+        d.seeds[1].quantity != "yawRadPerSecond" || d.seeds[2].quantity != "rollRadPerSecond" { fail .UnsupportedMotion }
+    if start >= limit || limit > d.length { fail .InvalidScope }
+    let r = complete(d)?
+    let end = crossing(r,start,limit,meters)?.end
+    for i in start..end+1 { if row_pose(r,i).speed < 0.0 { fail .UnsupportedMotion } }
+    for i in start..end {
+        let w = r.prefix.accepted[i].input.omega
+        if w.z != 0.0 || (a != 0 && w.x != 0.0) || (a != 1 && w.y != 0.0) { fail .CoupledRotation }
+    }
+    let .Some(span) = outside(d,a,start,end) else { fail .StraddlingTransition }
+    let requested = match recipe { .YawRamp(x) => x, .Level => leveling(row_pose(r,start).rotation)?, .TaperedArc { radians,.. } => radians }
+    let (first,second,to) = driven_controls(span.from,(end-start).to_f64(),requested,profile,recipe is .YawRamp(_))?
+    if span.following && to != span.to { fail .WouldChangeFollowingTransition }
+    let transition = Transition { lane,quantity: d.seeds[a].quantity.clone(),start: start.to_f64(),end: end.to_f64(),to,
+        id: "bezier",params: .Pair { first,second } }
+    let out = d.clone()
+    out.transitions = span.kept
+    out.transitions.push(transition.clone())
+    let document = proposal(move out)?
+    let after = complete(document)?
+    let actual: f64 = 0.0
+    for i in start..end {
+        let w = after.prefix.accepted[i].input.omega
+        actual += (if a == 0 { w.x } else { w.y })/100.0
+    }
+    if !actual.is_finite() || (actual-requested).abs() > 1e-10+1e-12*requested.abs() { fail .AngleMismatch { end,requested,actual } }
+    DrivenEdit { document,transition,crossing: crossing(after,start,limit,meters)? }
+}

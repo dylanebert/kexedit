@@ -1,0 +1,63 @@
+namespace saved
+
+@derive(Copy)
+pub struct Bounds { pub low: f64, pub high: f64 }
+@derive(Copy)
+pub enum SearchError { InvalidSearch, NonFiniteCost }
+pub enum Trial<T,E> { Measured { cost: f64,value: T }, Rejected(E) }
+pub struct Best<T> { pub values: Vec<f64>, pub cost: f64, pub value: T }
+pub struct Search<T,E> {
+    pub best: Option<Best<T>>, pub limited: bool, pub evaluations: u64, pub rejected: u64,
+    pub first_rejection: Option<(Vec<f64>,E)>
+}
+
+fn record_trial<T,E>(mut result: Search<T,E>,values: Vec<f64>,move trial: Trial<T,E>) -> bool fails { SearchError } {
+    result.evaluations += 1
+    match trial {
+        .Rejected(reason) => {
+            result.rejected += 1
+            if result.rejected == 1 { result.first_rejection = .Some((values.clone(),reason)) }
+            false
+        },
+        .Measured { cost,value } => {
+            if !cost.is_finite() { fail .NonFiniteCost }
+            if result.best is .Some(old) && cost >= old.cost { return false }
+            result.best = .Some(Best<T> { values: values.clone(),cost,value })
+            true
+        }
+    }
+}
+
+// Every direction in a poll is relative to the same center. Ties retain
+// the first measurement, including the hand edit if already optimal.
+pub fn search<T,E>(bounds: [Bounds],seed: Vec<f64>,resolution: f64,polls: u64,
+    measure: Vec<f64> -> Trial<T,E>) -> Search<T,E> fails { SearchError } {
+    if seed.len() != bounds.len() || !(resolution > 0.0 && resolution <= 0.25) || polls == 0 { fail .InvalidSearch }
+    for i in 0..seed.len() {
+        let b = bounds[i]
+        if !(b.low <= seed[i] && seed[i] <= b.high && (b.high-b.low).is_finite()) { fail .InvalidSearch }
+    }
+    let result = Search<T,E> { best: .None,limited: false,evaluations: 0,rejected: 0,first_rejection: .None }
+    let _ = record_trial(mut result,seed,measure(seed))?
+    let center = seed.clone()
+    let step: f64 = 0.25
+    for _ in 0..polls {
+        let next = center.clone()
+        let values = center.clone()
+        let improved = false
+        for i in 0..bounds.len() {
+            let b = bounds[i]
+            for direction in [-step,step] {
+                values[i] = (center[i]+direction*(b.high-b.low)).max(b.low).min(b.high)
+                if values[i] == center[i] { continue }
+                if record_trial(mut result,values,measure(values))? { next = values.clone(); improved = true }
+            }
+            values[i] = center[i]
+        }
+        if improved { center = next }
+        else if step <= resolution { return result }
+        else { step = (step*0.5).max(resolution) }
+    }
+    result.limited = true
+    result
+}
