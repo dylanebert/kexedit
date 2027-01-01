@@ -8,11 +8,12 @@ import { parseObserve, parseSample, parseSolve } from "../scripts/native-inspect
 const [mode, ...options] = Bun.argv.slice(2);
 const probe = options[0] === "--probe";
 const readOnly = options[0] === "--read-only";
-const filesOnly = readOnly || options[0] === "--files";
+const edits = options[0] === "--edits";
+const filesOnly = readOnly || edits || options[0] === "--files";
 if (probe || filesOnly) options.shift();
 const [separator, ...command] = options;
 assert(mode === "native" && separator === "--" && command.length,
-    "Usage: bun tests/cli-contract.ts native [--probe|--read-only|--files] -- EXECUTABLE [ARG...]");
+    "Usage: bun tests/cli-contract.ts native [--probe|--read-only|--edits|--files] -- EXECUTABLE [ARG...]");
 assert(probe || filesOnly || process.platform !== "win32",
     "The full contract requires Unix sockets; use --files for the file contract only");
 const root = join(import.meta.dir, "..");
@@ -865,6 +866,10 @@ async function checkContract() {
         const fileTraces = checkTraceEdit(file, false);
         editStyle(file[0], file, false);
         checkListInsertion(file[0], file, false);
+        if (edits) {
+            assert(!existsSync(fileLock), "file writer lock remains after undo");
+            return;
+        }
         previewEdit(file[0], file, false);
         previewRefusals();
         const driven = readFileSync(join(root, "docs/driven-preview.kex"));
@@ -960,6 +965,6 @@ try {
     rmSync(cwd, { recursive: true, force: true });
     assert(!existsSync(cwd), `temporary session remains: ${cwd}`);
 }
-const cases = readOnly ? "read-only files and help" : probe ? "boundary, displaced observation and exact sample probe" : filesOnly ? "file cases only (Unix sockets not run)" :
+const cases = edits ? "file reads and edits" : readOnly ? "read-only files and help" : probe ? "boundary, displaced observation and exact sample probe" : filesOnly ? "file cases only (Unix sockets not run)" :
     "file and Unix socket cases; host stopped, socket and locks removed";
 console.log(`${mode} (${process.platform}): ${cases}; temporary directory removed`);

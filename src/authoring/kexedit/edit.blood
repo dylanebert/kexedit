@@ -1,0 +1,89 @@
+namespace kexedit
+
+enum Ops { Inline(str), File(str) }
+
+fn dotted(ops: codec.Json, node: u64) -> Option<(str,str)> {
+    let .Array(parts) = ops.nodes[node] else { return .None }
+    let path = ""
+    let field = ""
+    for part in parts {
+        let .Text(key) = ops.nodes[part] else { return .None }
+        if key.is_empty() { return .None }
+        for i in 0..key.len() {
+            let c = key[i]
+            if !(c == 95 || (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || (i > 0 && c >= 48 && c <= 57)) { return .None }
+        }
+        field = std.utf16.utf16_to_utf8_lossy(key)
+        if !path.is_empty() { path.push(".") }
+        path.push(field)
+    }
+    if path.is_empty() { return .None }
+    .Some((path,field))
+}
+
+fn refusal(e: saved.ComponentError, ops: codec.Json, count: u64) -> Failure {
+    let .Stale { path,path_node,expected,found,replacement_matches } = e.reason else {
+        return input(std.utf16.utf16_to_utf8_lossy(saved.diagnostic(e)))
+    }
+    let old = expected.clone() ?? "an absent value"
+    let actual = found.clone() ?? "an absent value"
+    let advice = "Read the ride again and review the edit before retrying."
+    if path == "[]" && old.starts_with("{") {
+        return input("Edit refused (op ${e.index}): stale ride snapshot.\nNo changes written. $advice")
+    }
+    let at = path.clone()
+    if dotted(ops,path_node) is .Some((name,field)) {
+        at = name.clone()
+        if count == 1 && replacement_matches { advice = "The requested $field is already set." }
+    }
+    input("Edit refused at $at (op ${e.index}): expected $old, found $actual.\nNo changes written. $advice")
+}
+
+fn prepare(ride: saved.Ride, verb: str, source: Ops) -> saved.Batch needs { std.sys.Fs } fails { Failure, saved.Invalid, std.sys.IoError } {
+    let .Shaped(doc) = ride else { fail input("$verb requires a version 5 ride") }
+    let text = match source {
+        .Inline(s) => s.clone(),
+        .File(p) => try { std.sys.Fs.read_text(p)? } catch { std.Malformed { .. } => fail input("$p: expected UTF-8"), _ => ? }
+    }
+    let ops = try { saved.read_edit_ops(text)? } catch { saved.BadOps { message } => fail input(message) }
+    let .Array(items) = ops.nodes[ops.root] else { fail input("expected ops array") }
+    try { saved.apply_lane_batch(doc,ops,items)? } catch {
+        saved.ComponentError { index,reason } => fail refusal(saved.ComponentError { index,reason },ops,items.len()),
+        _ => ?
+    }
+}
+
+fn commit(path: str, verb: str, source: Ops, expected: Option<str>) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError, saved.GraphError, saved.Invalid } {
+    try {
+        let w = acquire(path)?
+        defer {
+            try { release(move w)? } catch {
+                e => fail input("$path: ride replaced, but cannot release ride lock: ${e.message()}")
+            }
+        }
+        let ride = w.parent.open_at_bytes(w.leaf,std.os.O_NONBLOCK | std.os.o_nofollow() | std.os.O_CLOEXEC,0)?
+        defer std.os.close_quiet(move ride)
+        let before = std.sys.stat_meta(ride.fstat()?)
+        if before.kind != .File { fail input("$path: expected a regular ride file") }
+        if expected is .Some(_) && path != w.path { fail input("writer owns a different ride") }
+        current(w,ride,expected.clone() ?? revision(before))?
+        let bytes = std.bytes.Bytes.new()
+        while std.sys.Fs.read_some(ride,mut bytes)? != 0 {}
+        let (text,warning) = saved.ride_text(bytes.view_of())?
+        if warning is .Some(message) { std.sys.Stdio.eprintln(message) }
+        let batch = prepare(saved.open_saved_ride(text)?,verb,source)?
+        let output = saved.stamped_document(batch.document)
+        let next = try { publish(w,ride,before,output)? } catch {
+            std.os.Errno { code } => fail input("$path: cannot replace ride: ${std.os.Errno { code }.message()}\nNo changes written."),
+            _ => ?
+        }
+        defer std.os.close_quiet(move next)
+        try { w.parent.sync()? } catch { e => fail input("$path: ride replaced, but could not sync its directory: ${e.message()}\nDurability is unconfirmed. Read the ride before taking further action.") }
+        if expected is .Some(_) {
+            let info = try { next.fstat()? } catch { e => fail input("Edit saved; cannot read its revision: ${e.message()}") }
+            return "\"${revision(std.sys.stat_meta(info))}\""
+        }
+        if verb == "undo" { return output }
+        saved.serialize_edit_inverse(batch.inverse)
+    } catch { std.os.Errno { code } => fail input("$path: ${std.os.Errno { code }.message()}"), _ => ? }
+}

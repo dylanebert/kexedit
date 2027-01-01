@@ -60,10 +60,15 @@ fn pretty(mut out: str, j: codec.Json, n: u64, name: str, depth: u64, ordered: b
 }
 
 pub fn stamped(file: Envelope) -> str fails { Invalid } {
-    let ride = open_envelope(file)?
+    if open_envelope(file)? is .Shaped(doc) { return stamped_document(doc) }
+    format_file(file.fields,false)
+}
+
+pub fn stamped_document(doc: Document) -> str { format_file(edit_fields(doc),true) }
+
+fn format_file(fields: codec.Json, ordered: bool) -> str {
     let out = ""
-    if ride is .Shaped(doc) { pretty(mut out,edit_fields(doc),0,"",0,true) }
-    else { pretty(mut out,file.fields,file.fields.root,"",0,false) }
+    pretty(mut out,fields,fields.root,"",0,ordered)
     out.push("\n")
     out
 }

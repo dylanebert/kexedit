@@ -1,0 +1,98 @@
+namespace kexedit
+
+// Keep the directory handles open across validation, publication and cleanup.
+// Path-based AtomicFile would resolve a replacement parent at commit time.
+linear struct Writer {
+    path: str, directory: str, leaf: str, lock_name: str
+    parent: std.os.DirFd, lock: std.os.DirFd
+}
+
+fn same(a: std.sys.Stat, b: std.sys.Stat) -> bool {
+    a.file_id() is .Some(id) && b.file_id() == .Some(id)
+}
+
+fn in_place(parent: std.os.DirFd, leaf: str, pinned: std.os.BorrowedFd) -> bool needs { std.os.Libc } fails { std.os.Errno } {
+    same(std.sys.stat_meta(parent.fstatat(leaf,std.os.AT_SYMLINK_NOFOLLOW)?),std.sys.stat_meta(pinned.fstat()?))
+}
+
+fn remove_owned(parent: std.os.DirFd, name: str, identity: std.sys.Stat, flags: i32) needs { std.os.Libc } fails { std.os.Errno } {
+    if same(identity,std.sys.stat_meta(parent.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)) {
+        parent.unlink_at(name,flags)?
+    }
+}
+
+fn release(move w: Writer) needs { std.os.Libc } fails { std.os.Errno } {
+    let Writer { parent,lock,lock_name,.. } = move w
+    defer parent.close_quiet()
+    defer lock.close_quiet()
+    remove_owned(parent,lock_name,std.sys.stat_meta(lock.borrow().fstat()?),std.os.AT_REMOVEDIR)?
+}
+
+fn acquire(path: str) -> Writer needs { std.os.Libc, std.sys.Fs } fails { Failure, std.sys.IoError, std.os.Errno } {
+    let file = std.sys.Fs.resolve(path)?
+    let directory = std.path.parent(file) ?? ""
+    let leaf = std.path.file_name(file) ?? ""
+    if leaf.is_empty() { fail input("$path: expected a ride filename") }
+    let lock_name = "$leaf.kexedit-lock"
+    let parent = std.os.DirFd.open_dir_nofollow(directory)?
+    errdefer parent.close_quiet()
+    try { parent.mkdir_at_bytes(lock_name,0o700)? } catch {
+        e => {
+            if e.code == std.os.EEXIST { fail input("$path: ride is locked by another writer. Stop the host or wait for the edit to finish.") }
+            fail input("$path: cannot lock ride: ${e.message()}")
+        }
+    }
+    let identity = std.sys.stat_meta(parent.fstatat(lock_name,std.os.AT_SYMLINK_NOFOLLOW)?)
+    let lock = try { parent.open_dir_at_nofollow(lock_name)? } catch {
+        e => {
+            remove_owned(parent,lock_name,identity,std.os.AT_REMOVEDIR)?
+            fail e
+        }
+    }
+    errdefer lock.close_quiet()
+    if !same(identity,std.sys.stat_meta(lock.borrow().fstat()?)) { fail input("new directory marker was replaced") }
+    Writer { path: file, directory, leaf, lock_name, parent: move parent, lock: move lock }
+}
+
+fn revision(info: std.sys.Stat) -> str {
+    "${info.dev}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}"
+}
+
+fn current(w: Writer, ride: std.os.Fd, expected: str) needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
+    if !same(std.sys.Fs.stat(w.directory)?,std.sys.stat_meta(w.parent.borrow().fstat()?)) ||
+       !in_place(w.parent,w.lock_name,w.lock.borrow())? || !in_place(w.parent,w.leaf,ride.borrow())? {
+        fail input("ride ownership changed; stop this host and open the current ride")
+    }
+    if revision(std.sys.stat_meta(ride.fstat()?)) != expected {
+        fail input("The ride was saved again; Blender did not apply this edit.")
+    }
+}
+
+fn discard_stage(dir: std.os.DirFd, leaf: str, next: std.os.Fd) needs { std.os.Libc } {
+    // Unwinding a failed publication: preserve its original diagnostic.
+    try { remove_owned(dir,leaf,std.sys.stat_meta(next.fstat()?),0)? } catch { std.os.Errno { .. } => return }
+}
+
+fn stage(dir: std.os.DirFd, leaf: str, text: str, mode: u32) -> std.os.Fd needs { std.os.Libc } fails { std.os.Errno } {
+    let next = dir.open_at_bytes(leaf,std.os.O_RDWR | std.os.O_CREAT | std.os.O_EXCL | std.os.O_CLOEXEC,0o600)?
+    errdefer std.os.close_quiet(move next)
+    errdefer discard_stage(dir,leaf,next)
+    std.os.write_all(next,text)?
+    std.os.fchmod(next.borrow().raw_fd(),mode)?
+    std.os.sync(next)?
+    move next
+}
+
+// Stage inside the private lock. Return the new pin at rename, before sync:
+// a session must advance its snapshot even if durability is unconfirmed.
+fn publish(w: Writer, ride: std.os.Fd, before: std.sys.Stat, text: str) -> std.os.Fd needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
+    current(w,ride,revision(before))?
+    let next = stage(w.lock,"ride",text,before.mode.to_u32() & 0o7777)?
+    errdefer std.os.close_quiet(move next)
+    errdefer discard_stage(w.lock,"ride",next)
+    if !in_place(w.lock,"ride",next.borrow())? { fail input("staged ride changed") }
+    // An uncooperative external writer can still race this final check.
+    current(w,ride,revision(before))?
+    w.lock.rename_at_bytes("ride",w.parent,w.leaf)?
+    move next
+}
