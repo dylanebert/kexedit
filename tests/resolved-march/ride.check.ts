@@ -35,6 +35,33 @@ for (const target of ["native", "wasm"] as const) {
     }
     const text = (doc: string, ops?: string) => String.fromCharCode(...run(doc, ops));
 
+    test(`${target}: saved straight drive uses the normalized frame before packing`, () => {
+        for (const [rotation, direction] of [
+            [[0, 1, 0, 0], [0, 0, 1]],
+            [[0, 1.00009, 0, 0], [0, 0, 1]],
+            [[0.50004, 0.50004, 0.50004, 0.50004], [-1, 0, 0]],
+        ]) {
+            const rows = run(JSON.stringify({ version: 6, length: 1, constants,
+                initial: { position: [0, 0, 0], rotation, speed: 6 }, lanes: {
+                    pitch: [region(0, "pitchRadPerSecond", 0)], yaw: [region(0, "yawRadPerSecond", 0)],
+                    roll: [region(0, "rollRadPerSecond", 0)],
+                    speed: [{ ...region(0, "speedMps", 6), accelerationLimit: 1 }],
+                } }));
+            assert.deepEqual(rows.slice(0, 3), [1, 2, -1]);
+            const expected = direction.map(x => 0.06*x);
+            assert.deepEqual(rows.slice(-3), expected);
+            assert.deepEqual(rows.slice(26, 29), expected.map(Math.fround));
+        }
+    });
+
+    test(`${target}: entry force resolution uses the normalized frame`, () => {
+        // World up is local X. At v=g, one normal g and zero lateral g require pitch=yaw=1.
+        const rotation = [0.50004, 0.50004, 0.50004, 0.50004];
+        const rows = run(JSON.stringify({ ...shaped, initial: { ...initial(10), rotation } }));
+        const first = 4 + 6*shaped.length;
+        assert.deepEqual(rows.slice(first + 10, first + 12), [1, 1]);
+    });
+
     test(`${target}: first document fault follows validation order, not JSON key order`, () => {
         const badSpan = { start: 1, end: 0, definition: "?", parameters: {} };
         const common = { initial: initial(8), constants, energy: null };
@@ -113,7 +140,7 @@ for (const target of ["native", "wasm"] as const) {
         const rows = run(JSON.stringify(brake()));
         // At 100 Hz the holds travel 1 and 0.5 m. Roll about -Z leaves
         // forward fixed. The interior knot bisects the first rotation.
-        const ticks = rows.slice(34, 82), poses = rows.slice(82);
+        const ticks = rows.slice(34, 82), poses = rows.slice(82, -3);
         assert.equal(poses.length, 4 * 8);
         function frame(row: number[], distance: number, angle: number) {
             assert.deepEqual(row.slice(0, 4), [1, 2, 3 - distance, 0]);
@@ -152,7 +179,7 @@ for (const target of ["native", "wasm"] as const) {
     });
 
     test(`${target}: replaying serialized inverse restores document and motion after dependent edits`, () => {
-        const original = JSON.stringify(shaped).replace('"speed":0', '"speed":-0');
+        const original = JSON.stringify({ ...shaped, initial: { ...initial(0), rotation: [0, 1.00009, 0, 0] } }).replace('"speed":0', '"speed":-0');
         const p = ["initial", "speed"];
         const ops = '[{"p":["initial","speed"],"od":-0,"oi":2},{"p":["initial","speed"],"od":2,"oi":8}]';
         const apply = (ride: string, batch: string) => {
@@ -164,6 +191,7 @@ for (const target of ["native", "wasm"] as const) {
         const [inverse, edited] = apply(original, ops);
         assert.deepEqual(JSON.parse(inverse), [{ p, od: 8, oi: 2 }, { p, od: 2, oi: -0 }]);
         assert.equal(JSON.parse(edited).initial.speed, 8);
+        assert.deepEqual(JSON.parse(edited).initial.rotation, JSON.parse(original).initial.rotation);
         assert.deepEqual(run(edited).slice(0, 4), [6, 7, -1, 1]);
         const [redo, restored] = apply(edited, inverse);
         assert.deepEqual(JSON.parse(redo), JSON.parse(ops));

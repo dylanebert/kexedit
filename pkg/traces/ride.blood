@@ -12,7 +12,8 @@ fn units(mut out: [f64], value: [u16]) -> u32 {
 }
 
 // UTF-8 document followed by optional operations. Return UTF-16 diagnostics
-// or artifacts, or the materialized inputs followed by the two packed streams.
+// or artifacts, or the inputs, both packed streams and (if accepted) the
+// first binary64 endpoint position to distinguish march from packing error.
 @export("rideTrace")
 pub fn ride_trace(src: [f64], mut out: [f64]) -> u32 {
     let split = 1+src[0].to_u64()
@@ -60,6 +61,10 @@ pub fn ride_trace(src: [f64], mut out: [f64]) -> u32 {
             kinematics.validate_path(q)?
             out[3] = q.generation.to_f64()
             for pose in q.poses { for x in pose { out[k] = x.to_f64(); k += 1 } }
+        }
+        if p.accepted.len() > 0 {
+            let v = p.accepted[0].end.position
+            for x in [v.x,v.y,v.z] { out[k] = x; k += 1 }
         }
         return k.to_u32()
     } catch {

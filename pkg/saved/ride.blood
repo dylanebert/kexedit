@@ -62,7 +62,12 @@ pub fn solve_ride(ride: Ride) -> kinematics.Prefix fails { kinematics.Prescripti
 }
 
 fn evaluate(length: u64, s: State, intents: [kinematics.Intent]) -> kinematics.Prefix fails { kinematics.EvaluationError } {
-    kinematics.evaluate_prefix(length.to_f64(),s.initial,intents,100.0,s.constants)?
+    // Validation bounds the norm near one. Keep the authored components for edits.
+    let initial = s.initial.clone()
+    let q = initial.rotation
+    let n = q.length_sq().sqrt()
+    initial.rotation = math.DQuat { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
+    kinematics.evaluate_prefix(length.to_f64(),initial,intents,100.0,s.constants)?
 }
 
 pub struct Sample { pub pitch: kinematics.Seed, pub yaw: kinematics.Seed, pub roll: kinematics.Seed, pub speed: kinematics.Energy }
