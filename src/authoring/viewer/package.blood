@@ -1,5 +1,5 @@
 Package {
     name: "viewer"
     deps: [Dep { name: "saved" }, Dep { name: "kinematics" }, Dep { name: "math", source: .Blood }]
-    ffi: Ffi { symbols: ["view_*", "blood_alloc", "blood_free"], common: Link { c_sources: ["span.c"] } }
+    ffi: Ffi { symbols: ["view_*", "blood_alloc", "blood_free"] }
 }

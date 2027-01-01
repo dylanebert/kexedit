@@ -1,6 +1,8 @@
 """Focused ownership checks, or end-to-end checks given a release library."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
 import ctypes
 import gzip
 import json
@@ -120,7 +122,68 @@ def compare_export(reader, path, reference):
     return result
 
 
+def live_handles(reader):
+    documents = [straight([0, 0, 0, 1]), straight([.5] * 4), b'\xff', b'']
+    ready = Barrier(len(documents))
+
+    def solve(document):
+        data = ctypes.create_string_buffer(document) if document else None
+        ready.wait()
+        handle = reader._solve(data, len(document))
+        assert handle
+        if data is not None:
+            ctypes.memset(data, 0, len(document))
+        return handle
+
+    def borrow(handle, stream):
+        size = ctypes.c_size_t(-1)
+        ptr = reader._bytes(handle, stream, ctypes.byref(size))
+        assert bool(ptr) == bool(size.value), (stream, ptr, size.value)
+        return ptr, ctypes.string_at(ptr, size.value) if ptr else b''
+
+    with ThreadPoolExecutor(len(documents)) as pool:
+        handles = list(pool.map(solve, documents))
+    # The allocating threads and input buffers are gone. Hold both borrows
+    # through concurrent reads, unrelated frees and a replacement solve.
+    assert len(set(handles)) == len(handles)
+    good, rotated, invalid, empty = handles
+    assert 'UTF-8' in json.loads(reader._copy(invalid, 0))['error']
+    assert json.loads(reader._copy(empty, 0))['error']
+    assert borrow(empty, 1) == borrow(good, 2**32 - 1) == (None, b'')
+    before = [borrow(good, i) for i in (0, 1)]
+    assert len(before[1][1]) == 3 * 32 and before[1][1] != reader._copy(rotated, 1)
+    with ThreadPoolExecutor(4) as pool:
+        reads = [pool.submit(borrow, good, i % 2) for i in range(32)]
+        for h in (invalid, rotated, None, empty):
+            reader._free(h)
+        reader.read(documents[1])
+        assert [r.result() for r in reads] == before * 16
+    for i, (ptr, data) in enumerate(before):
+        assert ctypes.string_at(ptr, len(data)) == data and borrow(good, i) == (ptr, data)
+    reader._free(good)
+
+
+def clipped(reader):
+    # Level coast: friction*g = 1 m/s². At 100 Hz the entry speed first
+    # falls below the 5 m/s force-policy minimum at tick 13 (4.995 m/s).
+    ride = json.loads((SAVED / 'first-drop.kex').read_bytes())
+    ride['initial']['speed'] = 5.125
+    ride['constants'].update(g=10, friction=.1)
+    ride['initialLanes']['pitch']['value'] = 1
+    for t in ride['transitions']:
+        t.update(to=1, shape=dict(id='bezier', params=[1, 1]))
+    ride['transitions'].reverse()
+    result = reader.read(json.dumps(ride).encode())
+    assert (result['endReason'], result['endTick']) == ('unsatisfiable', 13), result
+    assert result['refusal']['quantity'] == 'speed magnitude'
+    first, second = result['transitions']
+    assert first['start'] == 0 and first['travel'] == [0, result['path']['length']]
+    assert second['start'] == 325 and second['travel'] is None
+
+
 def wide(reader):
+    live_handles(reader)
+    clipped(reader)
     analytic(reader)
     paths = sorted(CANONICAL.glob('*.kex'))
     assert {json.loads(path.read_bytes())['version'] for path in paths} == set(range(1, 7))

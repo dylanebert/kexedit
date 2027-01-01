@@ -70,6 +70,22 @@ KEXEDIT_VIEW_ARTIFACT=src/authoring/viewer/target/kexedit_view.wasm bun test ./o
 
 A failed scratch allocation leaves existing rides usable. A WASM trap invalidates every live publication on that reader. Reopen the saved text before querying it again; already copied streams and prepared observations survive.
 
+### Check the Blood Blender reader (Linux x64)
+
+With Blood on `PATH`, stage the worker outside the extension. The CLI still handles edits in Rust. This does not change the packaged library.
+
+```bash
+stage=$PWD/.artifacts/blood-reader
+mkdir -p "$stage"
+(cd src && blood build native --emit cdylib --release -o "$stage/libkexedit_authoring.so")
+python -B blender/check-native.py "$stage/libkexedit_authoring.so"
+cargo build --locked --manifest-path src/authoring/rust/Cargo.toml --features cli --bin kexedit
+cp src/authoring/rust/target/debug/kexedit blender/native.py blender/extension/*.py "$stage/"
+python -B blender/check.py "$stage"
+```
+
+`kex_ride_v1_solve` borrows input only during the call. Each non-null handle owns its JSON and pose bytes, including error responses. Threads may read concurrently. After the last read, call `kex_ride_v1_free` once on any thread.
+
 ### Edit a ride
 
 With the [native CLI](#native-cli) on your `PATH`, use `kexedit --help` to list commands and `kexedit apply --help` for edit syntax. In modern `.kex` files, the optional `"kex": 1` marks the file revision. `version` selects the motion schema (1–6). Only v5 supports `apply` and `undo`.

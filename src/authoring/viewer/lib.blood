@@ -1,7 +1,11 @@
 namespace viewer
 
-// JS owns aligned scratch until release. view_address only borrows storage
-// owned by the live box; JS copies each span before freeing that handle.
+// @ptr lowers a slice to its wasm32 address. Bind that ABI locally: no
+// dereference or copy. The box owns the backing storage until JS frees it.
+@export("view_address") pub fn address(p: Option<std.ffi.Ptr<u8>>) -> u32 {
+    match p { .Some(data) => data.raw().to_u32(), .None => 0 }
+}
+
 extern service Memory {
     fn alloc(n: u32, alignment: u32) -> u32 = "blood_alloc"
     fn free(p: u32, n: u32) = "blood_free"

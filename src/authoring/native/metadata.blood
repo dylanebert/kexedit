@@ -1,0 +1,68 @@
+namespace native
+
+fn number(value: f64) -> str {
+    let out = ""
+    std.text.push_f64_shortest(mut out,value)
+    out
+}
+
+fn refusal(lane: str, tick: u64, need: f64, have: f64) -> str {
+    "{\"tick\":$tick,\"need\":\"${number(need)}\",\"have\":\"${number(have)}\",\"lane\":$lane}"
+}
+
+fn transitions(ride: saved.Ride, end_tick: u64, path: Option<kinematics.Path>) -> str {
+    let .Shaped(d) = ride else { return "null" }
+    let out = "["
+    for i in d.order {
+        let t = d.transitions[i]
+        let lane = match t.lane { .Pitch => "pitch", .Yaw => "yaw", .Roll => "roll", .Speed => "speed" }
+        let start = t.start.to_u64()
+        let end = t.end.to_u64()
+        if out.len() > 1 { out.push(",") }
+        out.push("{\"lane\":\"$lane\",\"quantity\":\"${t.quantity}\",\"start\":$start,\"end\":$end,\"to\":${number(t.to)},\"travel\":")
+        // Stations accumulate absolute travel in meters from packed tick distances.
+        if start >= end_tick { out.push("null") }
+        else if path is .Some(p) {
+            let stop = if end < end_tick { end } else { end_tick }
+            out.push("[${number(p.stations[start])},${number(p.stations[stop])}]")
+        } else { out.push("[0,0]") }
+        out.push("}")
+    }
+    out.push("]")
+    out
+}
+
+fn publish(input: [u8]) -> (str,Option<kinematics.Path>) {
+    let error = try {
+        let (text,warning) = saved.ride_text(input)?
+        let ride = saved.open_saved_ride(text)?
+        let prefix = saved.solve_ride(ride)?
+        let n = prefix.accepted.len()
+        let rows = Vec.filled<f32>(16*(n+1),0.0)
+        let _ = kinematics.publish(prefix,.Bits64,mut rows)?
+        let path = kinematics.spatial_path(prefix.length,rows)?
+        let (reason,why) = match prefix.verdict {
+            .Complete => ("complete","null"),
+            .Stalled { tick,need,have } => ("stalled",refusal("\"energy\"",tick,need,have)),
+            .UnsatisfiableSpeedMagnitude { tick,need,have } => ("unsatisfiable",refusal("\"forces\",\"quantity\":\"speed magnitude\"",tick,need,have))
+        }
+        let message = match warning { .Some(w) => std.json.encode(w), .None => "null" }
+        let info = match path {
+            .Some(p) => "{\"spacing\":${number(p.spacing)},\"length\":${number(p.length)}}",
+            .None => "null"
+        }
+        let spans = transitions(ride,n,path)
+        return ("{\"warning\":$message,\"endReason\":\"$reason\",\"endTick\":$n,\"refusal\":$why,\"path\":$info,\"transitions\":$spans}",path)
+    } catch {
+        saved.GraphError { diagnostic } => diagnostic,
+        saved.Invalid { diagnostic } => std.utf16.utf16_to_utf8_lossy(diagnostic),
+        kinematics.PrescriptionError { diagnostic } => diagnostic,
+        kinematics.PublicationError { diagnostic } => diagnostic,
+        kinematics.CapacityError { diagnostic } => diagnostic,
+        kinematics.EvaluationError.Length => "ride source: expected one intent per authored tick and a positive integer length",
+        kinematics.EvaluationError.Rate => "ride source: expected finite positive rate",
+        kinematics.EvaluationError.GeometryCruise => "geometry: only driven forward cruise is supported",
+        kinematics.EvaluationError.NonfiniteForceRate => "forces: nonfinite angular rate"
+    }
+    ("{\"error\":${std.json.encode(error)}}",.None)
+}

@@ -1,0 +1,42 @@
+namespace native
+
+// Linux x64 v1: byte counts (JSON, poses), aligned native f32 poses, UTF-8.
+// One immutable allocation: no Blood borrows or thread-local state escape solve.
+extern service Heap {
+    fn alloc(size: std.ffi.CSize) -> Option<std.ffi.MutPtr<u64>> = "malloc"
+    fn release(p: Option<std.ffi.MutPtr<u64>>) = "free"
+}
+
+fn store(text: str, path: Option<kinematics.Path>) -> Option<std.ffi.MutPtr<u64>> needs { Heap, std.Unsafe } {
+    let size = match path { .Some(p) => 32*p.poses.len(), .None => 0u64 }
+    let total = std.ffi.CSize.from_u64(16+size+text.len())
+    let .Some(base) = Heap.alloc(total) else { return .None }
+    base.write(text.len())
+    base.write_at(1,size)
+    if path is .Some(p) {
+        let poses = std.ffi.MutPtr.from_raw<f32>(base.raw()+16)
+        for i in 0..p.poses.len() {
+            for j in 0..8 { poses.write_at(8*i+j,p.poses[i][j]) }
+        }
+    }
+    let bytes = std.ffi.MutPtr.from_raw<u8>(base.raw()+16+size)
+    for i in 0..text.len() { bytes.write_at(i,text.byte(i)) }
+    .Some(base)
+}
+
+@export("kex_ride_v1_solve") pub fn solve(input: [u8]) -> Option<std.ffi.MutPtr<u64>> {
+    let (text,path) = publish(input)
+    provide { std.Unsafe, Heap } { return store(text,path) }
+}
+
+// The caller keeps the handle live until all readers finish.
+@export("kex_ride_v1_bytes") pub fn stream(base: std.ffi.Ptr<u64>, index: u32, mut size: u64) -> Option<std.ffi.Ptr<u8>> {
+    provide { std.Unsafe } {
+        size = if index < 2 { base.read_at(index.to_u64()) } else { 0 }
+        if size == 0 { return .None }
+        let offset = if index == 0 { base.read_at(1) } else { 0 }
+        return .Some(std.ffi.Ptr.from_raw<u8>(base.raw()+16+offset))
+    }
+}
+
+@export("kex_ride_v1_free") pub fn release(base: Option<std.ffi.MutPtr<u64>>) needs { Heap } { Heap.release(base) }
