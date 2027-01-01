@@ -61,7 +61,9 @@ kexedit solve src/authoring/first-drop.kex # scene-free motion
 
 ### Check the local Blood candidate (Linux x64)
 
-Rust remains the default. With the project dependencies, Blood, Clang, `wasm-ld` (or `BLOOD_WASM_LD` set to its path), Python 3, Dawn and Playwright Chromium installed, run `bash checks.sh blood`. This builds and tests the CLI, viewer, headless solver and unpacked Blender worker without packaging or installing them. It also exercises capture and Chromium host follow.
+Rust remains the default. With the project dependencies, Blood, Clang and `wasm-ld` (or `BLOOD_WASM_LD` set to its path), run `bash checks.sh run blood-core` for native Blood workspace tests and [native and WASM physics checks](docs/solver-correctness.md).
+
+With Python 3, Dawn and Playwright Chromium installed, `bash checks.sh blood` runs those checks first, then tests the CLI, viewer, headless solver, unpacked Blender worker, capture and Chromium host follow without packaging or installing them.
 
 For individual commands select the same core for both build and use:
 
@@ -86,9 +88,6 @@ export BLOOD_WASM_LD=$(rustc +1.98.1 --print sysroot)/lib/rustlib/x86_64-unknown
 export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}
 export XDG_CACHE_HOME=$(mktemp -d "$PWD/.artifacts/qualification.XXXXXX")
 export BLOOD_OBJ_CACHE=0 BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_CC=clang
-(cd src && blood test --release --engine native)
-KEXEDIT_BLOOD=1 bun test ./tests/resolved-march/{targets,path}.check.ts \
-  ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts
 bash checks.sh blood
 ```
 

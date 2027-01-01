@@ -1,15 +1,27 @@
 import { dlopen, suffix } from "bun:ffi";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
-const cwd = join(import.meta.dir, "../../src/trajectory/kinematics");
+const cwd = join(import.meta.dir, "../../src");
+let directory: string;
+const built = new Set<string>();
 
 export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "policyTrace" | "publicationTrace" | "validateTrace" | "observationTrace" | "pathTrace" = "resolvedTrace") {
     const native = target === "native";
-    const path = join(cwd, `trace.${native ? suffix : "wasm"}`);
-    const flags = native ? [] : ["--target", "wasm32-unknown-unknown"];
-    const build = Bun.spawnSync(["blood", "build", "--release", "--emit", "cdylib", ...flags, "-o", path],
-        { cwd, stderr: "inherit" });
-    if (!build.success) throw new Error(`Blood ${target} build failed`);
+    if (!directory) {
+        const root = join(cwd, "../.artifacts");
+        mkdirSync(root, { recursive: true });
+        directory = mkdtempSync(join(root, "traces-"));
+        process.on("exit", () => rmSync(directory, { recursive: true, force: true }));
+    }
+    const path = join(directory, `trace.${native ? suffix : "wasm"}`);
+    if (!built.has(target)) {
+        const flags = native ? [] : ["--target", "wasm32-unknown-unknown"];
+        const build = Bun.spawnSync(["blood", "build", "traces", "--release", "--emit", "cdylib", ...flags, "-o", path],
+            { cwd, stderr: "inherit" });
+        if (!build.success) throw new Error(`Blood ${target} build failed`);
+        built.add(target);
+    }
     if (native) {
         const { symbols } = dlopen(path, {
             [entry]: { args: ["ptr", "usize", "ptr", "usize"], returns: "u32" } as const,

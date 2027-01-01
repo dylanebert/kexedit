@@ -1,11 +1,11 @@
-namespace kinematics
+namespace traces
 
 // Test transport: one binary64 word per packed lane; diagnostic bytes follow results.
 @export("observationTrace")
 pub fn observation_trace(src: [f64], mut out: [f64]) -> u32 {
     let n = src[0].to_u64()
     let end = n-1
-    let verdict: Verdict = if src[1] == 0.0 { .Complete }
+    let verdict: kinematics.Verdict = if src[1] == 0.0 { .Complete }
         else if src[1] == 1.0 { .Stalled { tick: end, need: 0.0, have: 0.0 } }
         else { .UnsatisfiableSpeedMagnitude { tick: end, need: 0.0, have: 0.0 } }
     let g = src[2]
@@ -19,21 +19,21 @@ pub fn observation_trace(src: [f64], mut out: [f64]) -> u32 {
         let k = 3+7*i
         let tick = src[start+2*i]
         let result = if displaced {
-            let reader = try { stations(rows, verdict, g, src[3], src[start+2*i+1])? } catch {
+            let reader = try { kinematics.stations(rows, verdict, g, src[3], src[start+2*i+1])? } catch {
                 error => {
                     let p = size+128*i
-                    out[k] = -message(mut out[p..p+128], query_message(error)).to_f64()
+                    out[k] = -message(mut out[p..p+128], kinematics.query_message(error)).to_f64()
                     continue
                 }
             }
-            read_station(reader, tick)
-        } else { at_tick(rows, verdict, g, tick) }
+            kinematics.read_station(reader, tick)
+        } else { kinematics.at_tick(rows, verdict, g, tick) }
         let .Some(o) = result else { out[k] = 0.0; continue }
         out[k] = 1.0; out[k+1] = o.lateral; out[k+2] = o.normal; out[k+3] = o.longitudinal
         out[k+4] = o.bank; out[k+5] = o.roll_rad_per_second; out[k+6] = o.speed_mps
     }
     if !displaced {
-        let .Some(e) = extrema(rows, g) else { return 0 }
+        let .Some(e) = kinematics.extrema(rows, g) else { return 0 }
         let k = 3+7*count
         for r in [e.height, e.speed, e.normal, e.lateral] {
             out[k] = r.min.tick.to_f64(); out[k+1] = r.min.value

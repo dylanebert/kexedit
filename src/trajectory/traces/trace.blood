@@ -1,10 +1,10 @@
-namespace kinematics
+namespace traces
 
 // Test transport only: dt, initial row, then four scalars per hold.
 @export("resolvedTrace")
 pub fn trace(src: [f64], mut rows: [f64]) -> u32 {
     let dt = src[0]
-    let s = State {
+    let s = kinematics.State {
         position: math.DVec3.new(src[1], src[2], src[3])
         rotation: math.DQuat { x: src[4], y: src[5], z: src[6], w: src[7] }
         speed: src[8], distance: src[9]
@@ -14,14 +14,14 @@ pub fn trace(src: [f64], mut rows: [f64]) -> u32 {
         if i > 0 {
             let j = 10 + (i-1)*4
             let w = math.DVec3.new(src[j], src[j+1], src[j+2])
-            s = step(s, Input { omega: w, a: src[j+3] }, dt)
+            s = kinematics.step(s, kinematics.Input { omega: w, a: src[j+3] }, dt)
         }
         store(mut rows, i*9, s)
     }
     count.to_u32()
 }
 
-fn store(mut rows: [f64], k: u64, s: State) -> () {
+fn store(mut rows: [f64], k: u64, s: kinematics.State) -> () {
     rows[k] = s.position.x
     rows[k+1] = s.position.y
     rows[k+2] = s.position.z
@@ -42,31 +42,31 @@ pub fn policy_trace(src: [f64], mut rows: [f64]) -> u32 {
     policy_rows(src[0], c, s, intents, mut rows)
 }
 
-fn decode(src: [f64], start: u64, rail: bool) -> (Constants, State, Vec<Intent>) {
-    let c = Constants {
+fn decode(src: [f64], start: u64, rail: bool) -> (kinematics.Constants, kinematics.State, Vec<kinematics.Intent>) {
+    let c = kinematics.Constants {
         g: src[1], heart_to_com: src[2], heart_to_rail: if rail { .Some(src[3]) } else { .None }, friction: src[4], drag: src[5], mass: src[6]
     }
-    let s = State {
+    let s = kinematics.State {
         position: math.DVec3.new(src[7], src[8], src[9])
         rotation: math.DQuat { x: src[10], y: src[11], z: src[12], w: src[13] }
         speed: src[14], distance: src[15]
     }
-    let intents = Vec.new<Intent>()
+    let intents = Vec.new<kinematics.Intent>()
     for i in 0..((src.len()-start)/7) {
         let j = start+i*7
         let v = math.DVec3.new(src[j+1], src[j+2], src[j+3])
-        let shape: Shape = if src[j] == 0.0 { .Rates(v) } else if src[j] == 1.0 { .Geometry(v) }
+        let shape: kinematics.Shape = if src[j] == 0.0 { .Rates(v) } else if src[j] == 1.0 { .Geometry(v) }
             else { .Forces { normal: v.x, lateral: v.y, roll: v.z } }
-        let energy: Energy = if src[j+4] == 0.0 { .Free } else { .Driven { target: src[j+5], accel: src[j+6] } }
-        intents.push(Intent { shape, energy })
+        let energy: kinematics.Energy = if src[j+4] == 0.0 { .Free } else { .Driven { target: src[j+5], accel: src[j+6] } }
+        intents.push(kinematics.Intent { shape, energy })
     }
     (c, s, intents)
 }
 
-fn policy_rows(rate: f64, c: Constants, s: State, intents: [Intent], mut rows: [f64]) -> u32 {
-    let accepted = Vec.new<Accepted>()
+fn policy_rows(rate: f64, c: kinematics.Constants, s: kinematics.State, intents: [kinematics.Intent], mut rows: [f64]) -> u32 {
+    let accepted = Vec.new<kinematics.Accepted>()
     let tag: u32 = try {
-        match march(s, intents, rate, c, mut accepted)? {
+        match kinematics.march(s, intents, rate, c, mut accepted)? {
             .Complete => {},
             .UnsatisfiableSpeedMagnitude { tick, need, have } => {
                 rows[1] = 2.0; rows[2] = tick.to_f64(); rows[3] = need; rows[4] = have
@@ -77,10 +77,10 @@ fn policy_rows(rate: f64, c: Constants, s: State, intents: [Intent], mut rows: [
         }
         0
     } catch {
-        EvaluationError.GeometryCruise => 1,
-        EvaluationError.NonfiniteForceRate => 2,
-        EvaluationError.Length => 3,
-        EvaluationError.Rate => 4
+        kinematics.EvaluationError.GeometryCruise => 1,
+        kinematics.EvaluationError.NonfiniteForceRate => 2,
+        kinematics.EvaluationError.Length => 3,
+        kinematics.EvaluationError.Rate => 4
     }
     if tag != 0 { rows[1] = 5.0 }
     rows[0] = accepted.len().to_f64()

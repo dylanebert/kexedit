@@ -83,7 +83,7 @@ case "${1:-}" in
     blood)
         [[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || { echo 'Blood Blender checks require Linux x64' >&2; exit 2; }
         export KEXEDIT_CORE=blood
-        exec bash "$0" run native-cli view-wasm blood-workers native-presentation ;;
+        exec bash "$0" run blood-core native-cli view-wasm blood-workers native-presentation ;;
     run|run-local)
         mode=$1
         shift
@@ -96,6 +96,7 @@ case "${1:-}" in
         binary=$PWD/src/authoring/rust/target/release/kexedit
         view=src/authoring/rust/target/wasm32-unknown-unknown/release/kexedit_view.wasm
         if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
+            unset KEX_VIEW_WASM_MUTATION KEX_VIEW_WASM_STAGE2
             stage=$PWD/.artifacts/blood
             binary=$stage/kexedit
             view=src/authoring/viewer/target/kexedit_view.wasm
@@ -196,6 +197,12 @@ case "${1:-}" in
                     build_view
                     KEXEDIT_VIEW_ARTIFACT=$view bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts
                     if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then KEXEDIT_VIEW_ARTIFACT=$view bun test ./tests/blood-view.check.ts; fi ;;
+                blood-core)
+                    (cd src && blood test --release --engine native)
+                    # Rust mutation controls can replace the producer or narrow the corpus.
+                    unset KEXEDIT_OBSERVATION_MUTANT KEXEDIT_OBSERVATION_NATIVE_BINARY
+                    KEXEDIT_BLOOD=1 bun test ./tests/resolved-march/{targets,path}.check.ts \
+                        ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
                 blood-workers)
                     [[ ${KEXEDIT_CORE:-rust} == blood ]] || { echo 'Use bash checks.sh blood' >&2; exit 2; }
                     build_native

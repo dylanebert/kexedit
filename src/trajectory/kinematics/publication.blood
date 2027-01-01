@@ -63,7 +63,7 @@ fn packed_norm(row: [f32]) -> f64 {
     sum.sqrt()*largest
 }
 
-const OFFSETS: [u64; 9] = [0, 3, 4, 8, 9, 10, 13, 14, 16]
+pub const OFFSETS: [u64; 9] = [0, 3, 4, 8, 9, 10, 13, 14, 16]
 
 fn check_row(row: [f32], tick: u64) -> () fails { PublicationError } {
     for k in 0..16 {
