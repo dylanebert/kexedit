@@ -1,0 +1,75 @@
+namespace kinematics
+
+// Unit m/s and one meter per hold. On the half-meter lattice the arriving
+// rate label is ceil(station), independent of the search algorithm.
+test "closed station coverage and arriving ownership on every prefix" {
+    let rows = Vec.filled<f32>(16*9, 0.0)
+    for i in 0..9 {
+        rows[16*i+7] = 1.0; rows[16*i+8] = 1.0
+        rows[16*i+9] = i.to_f32(); rows[16*i+12] = i.to_f32()
+    }
+    for n in 0..10 {
+        let prefix = rows[0..16*n]
+        for verdict in [Verdict.Complete, Verdict.Stalled { tick: 0, need: 1.0, have: 0.0 }] {
+            for d in 0..37 {
+                let reader = stations(prefix, verdict, 1.0, 1.0, d.to_f64()/2.0-9.0)?
+                for t in 0..(2*n+3) {
+                    let obs = read_station(reader, t.to_f64()/2.0-1.0)
+                    let complete = match verdict { .Complete => true, _ => false }
+                    let valid = t >= 2 && t%2 == 0 && t <= 2*n && (n > 1 || (complete && d == 18))
+                    let covered = valid && t+d >= 20 && t+d <= 18+2*n
+                    match obs {
+                        .None => assert !covered,
+                        .Some(o) => {
+                            assert covered
+                            assert o.roll_rad_per_second == ((t+d-19)/2).to_f64()
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// All binary height histories of length six. No earlier sample may tie.
+test "extrema are first witnesses" {
+    let rows = Vec.filled<f32>(96, 0.0)
+    for word in 0..64 {
+        for i in 0..6 {
+            rows[16*i+7] = 1.0
+            rows[16*i+1] = ((word >> i) & 1).to_f32()
+        }
+        let .Some(e) = extrema(rows, 1.0) else { assert false; return }
+        let h = e.height
+        assert rows[16*h.min.tick+1].to_f64() == h.min.value
+        assert rows[16*h.max.tick+1].to_f64() == h.max.value
+        for i in 0..6 {
+            let y = rows[16*i+1].to_f64()
+            assert y >= h.min.value && y <= h.max.value
+            if i < h.min.tick { assert y > h.min.value }
+            if i < h.max.tick { assert y < h.max.value }
+        }
+    }
+}
+
+// One second, u=1 m/s, a=2 m/s², pure roll 1 rad/s. At dyadic times
+// t, s=t+t² and v=1+2t are exact. Bank=t, gravity projects to (-sin t,
+// cos t); roll per meter times current speed is 1/v. No time-step error.
+// On [0,1] the unit-circle argument has condition 1; allow 64 binary64
+// epsilons absolute for sqrt/hypot, normalized half-angle and projection
+// (under 32 rounded operations with order-one operands, 2x margin).
+test "accelerating roll follows station time not distance fraction" {
+    let rows = Vec.filled<f32>(32, 0.0)
+    rows[7] = 1.0; rows[8] = 1.0; rows[13] = 2.0
+    rows[22] = -0.47942555; rows[23] = 0.87758255; rows[24] = 3.0; rows[25] = 2.0; rows[28] = 1.0
+    let eps = 64.0*2.220446049250313e-16
+    for i in 1..64 {
+        let t = i.to_f64()/64.0
+        let reader = stations(rows, .Complete, 1.0, 1.0, t+t*t)?
+        let .Some(o) = read_station(reader, 0.0) else { assert false; return }
+        assert (o.bank-t).abs() < eps
+        assert (o.normal-t.cos()).abs() < eps && (o.lateral+t.sin()).abs() < eps
+        assert (o.roll_rad_per_second-1.0/(1.0+2.0*t)).abs() < eps
+        assert o.longitudinal == 2.0 && o.speed_mps == 1.0
+    }
+}

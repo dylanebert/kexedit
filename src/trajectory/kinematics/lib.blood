@@ -31,6 +31,12 @@ fn rotate(q: math.DQuat, v: math.DVec3) -> math.DVec3 {
     v.add(t.scale(q.w)).add(u.cross(t))
 }
 
+fn turned(rotation: math.DQuat, r: math.DVec3, theta: f64) -> math.DQuat {
+    let q = rotation.mul(turn(r, theta * 0.5))
+    let n = q.length()
+    math.DQuat { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
+}
+
 /// One resolved hold, SI units, positive dt and unit initial rotation.
 /// Signed travel uses mean speed; the chord integrates direction exactly
 /// in real arithmetic. Their product omits acceleration/turn covariance.
@@ -46,11 +52,9 @@ pub fn step(s: State, input: Input, dt: f64) -> State {
         axial.add(mid.sub(axial).scale(sinc(theta * 0.5)))
     } else { mid }
     let travel = (s.speed + 0.5 * input.a * dt) * dt
-    let q = s.rotation.mul(turn(r, theta * 0.5))
-    let n = q.length()
     State {
         position: s.position.add(rotate(s.rotation, chord).scale(travel))
-        rotation: math.DQuat { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
+        rotation: turned(s.rotation, r, theta)
         speed: s.speed + input.a * dt
         distance: s.distance + travel
     }

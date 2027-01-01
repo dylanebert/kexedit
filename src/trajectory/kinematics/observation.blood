@@ -1,0 +1,126 @@
+namespace kinematics
+
+pub struct Observation {
+    pub lateral: f64
+    pub normal: f64
+    pub longitudinal: f64
+    pub bank: f64 // radians, undefined for vertical forward
+    pub roll_rad_per_second: f64
+    pub speed_mps: f64
+}
+
+fn frame(rows: [f32], i: u64) -> math.DQuat {
+    let k = 16*i+4
+    math.DQuat { x: rows[k].to_f64(), y: rows[k+1].to_f64(), z: rows[k+2].to_f64(), w: rows[k+3].to_f64() }
+}
+
+fn rates(rows: [f32], i: u64) -> math.DVec3 {
+    let k = 16*i+10
+    math.DVec3.new(rows[k].to_f64(), rows[k+1].to_f64(), rows[k+2].to_f64())
+}
+
+fn speed(rows: [f32], i: u64) -> f64 { rows[16*i+8].to_f64() }
+fn distance(rows: [f32], i: u64) -> f64 { rows[16*i+9].to_f64() }
+
+// Specific force in g: body acceleration (omega cross -vZ, plus -aZ)
+// minus gravity, projected onto right, up and forward.
+fn reading(rows: [f32], i: u64, g: f64, q: math.DQuat, w: math.DVec3) -> Observation {
+    let v = speed(rows, i)
+    let l = lift(q, g)
+    let (lateral, normal) = transverse(v, w, l, g)
+    let right = rotate(q, math.DVec3.new(1.0, 0.0, 0.0)).y
+    Observation { lateral, normal,
+        longitudinal: (rows[16*i+13].to_f64()-l.z)/g, bank: (-right).atan2(up_y(q)),
+        roll_rad_per_second: w.z, speed_mps: v }
+}
+
+pub enum QueryError { NonFiniteOffset, NonForwardTraversal }
+
+pub fn query_message(error: QueryError) -> str {
+    match error {
+        .NonFiniteOffset => "offset: expected finite meters",
+        .NonForwardTraversal => "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)"
+    }
+}
+
+pub struct StationReader {
+    rows: [f32]
+    verdict: Verdict
+    g: f64
+    rate: f64
+    offset: f64
+}
+
+// Validated packed prefix. Validate traversal once, before any coverage test.
+pub fn stations(rows: [f32], verdict: Verdict, g: f64, rate: f64, offset: f64) -> StationReader fails { QueryError } {
+    if !offset.is_finite() { fail .NonFiniteOffset }
+    let n = rows.len()/16
+    if offset != 0.0 && n > 1 {
+        for i in 0..n {
+            if speed(rows, i) < 0.0 || (i > 0 && distance(rows, i) <= distance(rows, i-1)) { fail .NonForwardTraversal }
+        }
+    }
+    StationReader { rows, verdict, g, rate, offset }
+}
+
+pub fn at_tick(rows: [f32], verdict: Verdict, g: f64, tick: f64) -> Option<Observation> {
+    read_station(StationReader { rows, verdict, g, rate: 1.0, offset: 0.0 }, tick)
+}
+
+pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
+    let rows = reader.rows
+    let n = rows.len()/16
+    if !(tick >= 0.0 && tick < n.to_f64() && tick == tick.trunc()) { return .None }
+    if n == 1 { let .Complete = reader.verdict else { return .None } }
+    let i = tick.to_u64()
+    if reader.offset == 0.0 { return .Some(reading(rows, i, reader.g, frame(rows, i), rates(rows, i))) }
+    let s = distance(rows, i)+reader.offset
+    if n == 1 || s < distance(rows, 0) || s > distance(rows, n-1) { return .None }
+    // Lower bound: the arriving hold owns its endpoint.
+    let lo: u64 = 0
+    let hi = n-1
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if distance(rows, mid) < s { lo = mid+1 } else { hi = mid }
+    }
+    let w = rates(rows, hi)
+    let v = speed(rows, hi)
+    let q = frame(rows, hi)
+    if s != distance(rows, hi) {
+        let start = distance(rows, hi-1)
+        let f = (s-start)/(distance(rows, hi)-start)
+        let u = speed(rows, hi-1)
+        // d(v²)/ds = 2a. Divide partial travel by mean speed for elapsed time.
+        v = ((1.0-f).sqrt()*u).hypot(f.sqrt()*v)
+        if v == 0.0 { return .None }
+        let dt = f*(u+speed(rows, hi))/(u+v)/reader.rate
+        let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
+        q = turned(frame(rows, hi-1), r, r.length())
+    }
+    if v == 0.0 { return .None }
+    .Some(reading(rows, i, reader.g, q, w.scale(speed(rows, i)/v)))
+}
+
+@derive(Copy)
+pub struct Sample { pub value: f64, pub tick: u64 }
+@derive(Copy)
+pub struct Range { pub min: Sample, pub max: Sample }
+pub struct Extrema { pub height: Range, pub speed: Range, pub normal: Range, pub lateral: Range }
+
+// Retained rows include tick zero even on immediate refusal.
+pub fn extrema(rows: [f32], g: f64) -> Option<Extrema> {
+    if rows.len() == 0 { return .None }
+    let zero = Sample { value: 0.0, tick: 0 }
+    let ranges = [Range { min: zero, max: zero }; 4]
+    for i in 0..(rows.len()/16) {
+        let v = speed(rows, i)
+        let (lateral, normal) = transverse(v, rates(rows, i), lift(frame(rows, i), g), g)
+        let values = [rows[16*i+1].to_f64(), v, normal, lateral]
+        for j in 0..4 {
+            let sample = Sample { value: values[j], tick: i }
+            if i == 0 || values[j] < ranges[j].min.value { ranges[j].min = sample }
+            if i == 0 || values[j] > ranges[j].max.value { ranges[j].max = sample }
+        }
+    }
+    .Some(Extrema { height: ranges[0], speed: ranges[1], normal: ranges[2], lateral: ranges[3] })
+}

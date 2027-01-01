@@ -26,8 +26,12 @@ pub enum Stop {
     GeometryCruise, NonfiniteForceRate
 }
 
-fn lift(s: State, g: f64) -> math.DVec3 {
-    rotate(s.rotation.conjugate(), math.DVec3.new(0.0, g, 0.0))
+fn lift(q: math.DQuat, g: f64) -> math.DVec3 {
+    rotate(q.conjugate(), math.DVec3.new(0.0, g, 0.0))
+}
+
+fn transverse(v: f64, w: math.DVec3, l: math.DVec3, g: f64) -> (f64, f64) {
+    ((-v*w.y+l.x)/g, (v*w.x+l.y)/g)
 }
 
 fn sign(x: f64) -> f64 { if x == 0.0 { x } else { x.signum() } }
@@ -49,8 +53,9 @@ fn coast(s: State, w: math.DVec3, rate: f64, c: Constants, tick: u64) -> f64 fai
     let dir = if v != 0.0 { sign(v) } else { -sign(rise) }
     if dir == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
 
-    let l = lift(s, c.g)
-    let load = ((v*w.x + l.y)/c.g).hypot((-v*w.y + l.x)/c.g)
+    let l = lift(s.rotation, c.g)
+    let (lateral, normal) = transverse(v, w, l, c.g)
+    let load = normal.hypot(lateral)
     let rail_offset = c.heart_to_rail.unwrap_or(0.0)
     let rail = active(rail_offset)
     let rolling = if rail { c.friction*c.g*load } else { 0.0 }
@@ -99,7 +104,7 @@ pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, 
         .Forces { normal, lateral, roll } => {
             if !(v.abs() >= 5.0) { fail .SpeedMagnitude { tick, need: 5.0, have: v.abs() } }
             // Heart acceleration in local X,Y is (-v yaw, v pitch).
-            let l = lift(s, c.g)
+            let l = lift(s.rotation, c.g)
             let pitch = (c.g*normal - l.y)/v
             let yaw = (l.x - c.g*lateral)/v
             if !pitch.is_finite() || !yaw.is_finite() { fail .NonfiniteForceRate }
