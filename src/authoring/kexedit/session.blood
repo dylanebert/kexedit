@@ -1,0 +1,89 @@
+namespace kexedit
+
+struct Session { ride: saved.Ride, snapshot: str, history: Vec<str> }
+
+fn load(w: Writer,path: str,expected: Option<str>) -> (std.os.Fd,Session,std.sys.Stat) needs { std.os.Libc,std.sys.Fs,std.sys.Stdio } fails { Failure,std.os.Errno,std.sys.IoError,saved.GraphError,saved.Invalid } {
+    let ride = w.parent.open_at_bytes(w.leaf,std.os.O_NONBLOCK | std.os.o_nofollow() | std.os.O_CLOEXEC,0)?
+    errdefer std.os.close_quiet(move ride)
+    let before = std.sys.stat_meta(ride.fstat()?)
+    if before.kind != .File { fail input("$path: expected a regular ride file") }
+    if expected is .Some(_) && path != w.path { fail input("writer owns a different ride") }
+    current(w,ride,expected.clone() ?? revision(before))?
+    let bytes = std.bytes.Bytes.new()
+    while std.sys.Fs.read_some(ride,mut bytes)? != 0 {}
+    let (text,warning) = saved.ride_text(bytes.view_of())?
+    if warning is .Some(message) { std.sys.Stdio.eprintln(message) }
+    let session = Session { ride: saved.open_saved_ride(text)?, snapshot: text, history: Vec.new() }
+    (move ride,session,before)
+}
+
+fn edit(w: Writer,mut ride: std.os.Fd,mut session: Session,before: std.sys.Stat,verb: str,ops: Option<Ops>,conditional: bool) -> str needs { std.os.Libc,std.sys.Fs } fails { Failure,std.sys.IoError,saved.Invalid } {
+    let .Shaped(doc) = session.ride else { fail input("$verb requires a version 5 ride") }
+    let source = match ops {
+        .Some(s) => s.clone(),
+        .None => {
+            if session.history.is_empty() { fail input("undo: no edit in history; file undo requires inverse ops") }
+            Ops.Inline(session.history[session.history.len()-1].clone())
+        }
+    }
+    let batch = prepare(doc,verb,source)?
+    let output = saved.stamped_document(batch.document)
+    let next = try { publish(w,ride,before,output)? } catch {
+        std.os.Errno { code } => fail input("${w.path}: cannot replace ride: ${std.os.Errno { code }.message()}\nNo changes written."),
+        _ => ?
+    }
+    // Rename, not directory sync or reply delivery, commits all three together.
+    std.os.close_quiet(std.mem.replace(mut ride,move next))
+    session.ride = .Shaped(batch.document)
+    session.snapshot = output.clone()
+    let receipt = if verb == "undo" {
+        let _ = (try session.history.pop()).ok()
+        output
+    } else {
+        let inverse = saved.serialize_edit_inverse(batch.inverse)
+        session.history.push(inverse.clone())
+        inverse
+    }
+    try { w.parent.sync()? } catch { e => fail input("${w.path}: ride replaced, but could not sync its directory: ${e.message()}\nDurability is unconfirmed. Read the ride before taking further action.") }
+    if conditional {
+        let info = try { ride.fstat()? } catch { e => fail input("Edit saved; cannot read its revision: ${e.message()}") }
+        return "\"${revision(std.sys.stat_meta(info))}\""
+    }
+    receipt
+}
+
+fn request(w: Writer,mut ride: std.os.Fd,mut session: Session,words: [str]) -> str needs { std.os.Libc,std.sys.Fs } fails { Failure,std.os.Errno,std.sys.IoError,saved.Invalid } {
+    if words.is_empty() { fail input("invalid host request") }
+    let verb = words[0]
+    let args = words[1..]
+    if verb == "describe" && args.is_empty() { return top() }
+    if verb == "undo" {
+        if !args.is_empty() { fail input("host undo takes no inverse argument") }
+        let before = std.sys.stat_meta(ride.fstat()?)
+        return edit(w,mut ride,mut session,before,verb,.None,false)?
+    }
+    if verb == "apply" && args.len() == 1 {
+        let before = std.sys.stat_meta(ride.fstat()?)
+        return edit(w,mut ride,mut session,before,verb,.Some(.Inline(args[0].clone())),false)?
+    }
+    if verb == "apply-for-file" && args.len() == 3 {
+        if args[0] != w.path { fail input("writer owns a different ride") }
+        let before = std.sys.stat_meta(ride.fstat()?)
+        current(w,ride,args[1])?
+        let bytes = std.bytes.Bytes.new()
+        let _ = std.sys.Fs.read_at(ride,0,session.snapshot.len()+1,mut bytes)?
+        if !std.slice.eq<u8>(bytes.view_of(),session.snapshot) {
+            fail input("Edit refused: stale ride snapshot. Stop the host and reopen the ride before retrying.")
+        }
+        return edit(w,mut ride,mut session,before,"apply",.Some(.Inline(args[2].clone())),true)?
+    }
+    if verb == "get" || verb == "sample" || verb == "observe" || verb == "solve" || verb == "trace" {
+        let read = parse_read(verb,args)?
+        if read is .Get {
+            if session.ride is .Shaped(doc) { return saved.stamped_document(doc) }
+            return saved.stamped(saved.envelope(session.snapshot)?)?
+        }
+        return inspection(session.ride,read)?
+    }
+    fail input("invalid host request")
+}

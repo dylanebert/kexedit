@@ -1,0 +1,65 @@
+namespace kexedit
+
+// An unpaired surrogate in the outer frame must not silently change an op
+// or turn a malformed acknowledgement into a successful mutation.
+fn frame<T: std.Json>(bytes: [u8]) -> Option<T> {
+    let parser = std.json.Pull.with_surrogates(bytes,.Reject)
+    let value = try { parser.decode<T>()? } catch { std.json.Bad { .. } => return .None }
+    if !parser.at_end() { return .None }
+    .Some(value)
+}
+
+@derive(std.Json)
+struct Reply {
+    @std.Json(omit_empty) stdout: Option<str>
+    @std.Json(omit_empty) code: Option<u8>
+    @std.Json(omit_empty) error: Option<str>
+}
+fn success(move output: str) -> str { std.json.encode(Reply { stdout: .Some(output),code: .None,error: .None }) }
+fn failure(e: Failure) -> str { std.json.encode(Reply { stdout: .None,code: .Some(e.code),error: .Some(e.message.clone()) }) }
+
+fn lost(mutation: bool,reason: str) -> Failure {
+    if mutation { return input("outcome_unknown: $reason; read the ride before editing again") }
+    input(reason)
+}
+
+fn client(verb: str,path: str,args: [str]) -> str needs { std.os.Libc,std.sys.Fs } fails { Failure,std.sys.IoError } {
+    let words = Vec.new<str>()
+    words.push(verb.clone())
+    let read: Option<Read> = .None
+    if verb == "apply" { words.push(ops_text(parse_ops(verb,args)?)?) }
+    else if verb == "undo" || verb == "stop" {
+        if !args.is_empty() { fail input(usage(verb).trim()) }
+    } else {
+        let action = parse_read(verb,args)?
+        read = .Some(action)
+        if action is .Sample(tick) { words.push("$tick") }
+        if action is .Observe { tick,offset } {
+            words.push("$tick")
+            if offset is .Some(x) { words.push("--offset"); words.push(target(x)) }
+        }
+    }
+    let mutation = verb == "apply" || verb == "undo"
+    let socket = try { std.os.unix_connect(path)? } catch { e => fail input("$path: ${e.message()}") }
+    defer std.os.close_quiet(move socket)
+    let response = std.bytes.Bytes.new()
+    try {
+        std.os.send_all(socket,std.json.encode(words))?
+        std.os.shutdown_write(socket)?
+        let buf = [0u8;8192]
+        while true {
+            let n = std.os.recv(socket,mut buf)?
+            if n == 0 { break }
+            response.push_bytes(buf[0..n])
+        }
+    } catch { e => fail lost(mutation,"$path: ${e.message()}") }
+    let .Some(reply) = frame<Reply>(response.view_of()) else { fail lost(mutation,"lost host response") }
+    if reply.stdout is .Some(output) {
+        if read is .Some(action) { return present(output,action)? }
+        return output.clone()
+    }
+    if reply.code is .Some(code) && (code == 1 || code == 2) && reply.error is .Some(message) {
+        fail Failure { code,message: message.clone() }
+    }
+    fail lost(mutation,"invalid host response")
+}

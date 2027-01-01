@@ -52,7 +52,15 @@ fn parse_read(verb: str, args: [str]) -> Read fails { Failure } {
 
 fn help(arg: str) -> bool { arg == "--help" || arg == "-h" }
 
-fn dispatch(args: [str]) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError, saved.GraphError, saved.Invalid } {
+fn valid_path(path: str) -> bool { !path.is_empty() && !path.starts_with("--") }
+
+fn parse_ops(verb: str,args: [str]) -> Ops fails { Failure } {
+    if args.len() == 1 && !args[0].starts_with("--") { return .Inline(args[0].clone()) }
+    if args.len() == 2 && args[0] == "--ops-file" && valid_path(args[1]) { return .File(args[1].clone()) }
+    fail input(usage(verb).trim())
+}
+
+fn dispatch(args: [str]) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, std.sys.Poll } fails { Failure, std.sys.IoError, saved.GraphError, saved.Invalid } {
     if args.len() == 0 || (args.len() == 1 && help(args[0])) { return top() }
     let verb = args[0]
     if verb == "apply-for-file" && args.len() == 4 {
@@ -61,14 +69,21 @@ fn dispatch(args: [str]) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio }
     let guide = usage(verb)
     if guide.is_empty() { fail unknown(verb) }
     if args.len() == 2 && help(args[1]) { return guide }
-    if args.len() < 2 || args[1].is_empty() || args[1].starts_with("--") {
-        fail input(guide.trim())
+    if verb == "host" {
+        if args.len() != 4 || !valid_path(args[1]) || args[2] != "--target" || !valid_path(args[3]) { fail input(guide.trim()) }
+        return host(args[1],args[3])?
     }
+    if args.len() >= 3 && args[1] == "--target" && valid_path(args[2]) {
+        if verb == "preview" {
+            let request = try { parse_preview(args[3..])? } catch { _ => fail input(guide.trim()) }
+            let text = client("get",args[2],[])?
+            return preview(saved.open_saved_ride(text)?,request)?
+        }
+        return client(verb,args[2],args[3..])?
+    }
+    if args.len() < 2 || !valid_path(args[1]) || verb == "stop" { fail input(guide.trim()) }
     if verb == "apply" || verb == "undo" {
-        let ops: Ops = if args.len() == 3 && !args[2].starts_with("--") { .Inline(args[2].clone()) }
-            else if args.len() == 4 && args[2] == "--ops-file" && !args[3].is_empty() && !args[3].starts_with("--") { .File(args[3].clone()) }
-            else { fail input(guide.trim()) }
-        return commit(args[1],verb,ops,.None)?
+        return commit(args[1],verb,parse_ops(verb,args[2..])?,.None)?
     }
     if verb == "preview" {
         let request = try { parse_preview(args[2..])? } catch { _ => fail input(guide.trim()) }
@@ -83,7 +98,7 @@ fn dispatch(args: [str]) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio }
     inspect(saved.envelope(text)?,request)?
 }
 
-fn run() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio } {
+fn run() -> u8 needs { std.os.Libc, std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Poll } {
     let args = Vec.new<str>()
     let error = try {
         for word in std.os.args_bytes() { args.push(std.text.from_utf8_slice(word.view_of())?) }

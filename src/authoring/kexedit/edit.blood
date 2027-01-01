@@ -39,11 +39,15 @@ fn refusal(e: saved.ComponentError, ops: codec.Json, count: u64) -> Failure {
     input("Edit refused at $at (op ${e.index}): expected $old, found $actual.\nNo changes written. $advice")
 }
 
-fn prepare(doc: saved.Document, verb: str, source: Ops) -> saved.Batch needs { std.sys.Fs } fails { Failure, saved.Invalid, std.sys.IoError } {
-    let text = match source {
+fn ops_text(source: Ops) -> str needs { std.sys.Fs } fails { Failure, std.sys.IoError } {
+    match source {
         .Inline(s) => s.clone(),
         .File(p) => try { std.sys.Fs.read_text(p)? } catch { std.Malformed { .. } => fail input("$p: expected UTF-8"), _ => ? }
     }
+}
+
+fn prepare(doc: saved.Document, verb: str, source: Ops) -> saved.Batch needs { std.sys.Fs } fails { Failure, saved.Invalid, std.sys.IoError } {
+    let text = ops_text(source)?
     let ops = try { saved.read_edit_ops(text)? } catch { saved.BadOps { message } => fail input(message) }
     let .Array(items) = ops.nodes[ops.root] else { fail input("expected ops array") }
     try { saved.apply_lane_batch(doc,ops,items)? } catch {
@@ -64,30 +68,8 @@ fn commit(path: str, verb: str, source: Ops, expected: Option<str>) -> str needs
                 e => fail input("$path: ride replaced, but cannot release ride lock: ${e.message()}")
             }
         }
-        let ride = w.parent.open_at_bytes(w.leaf,std.os.O_NONBLOCK | std.os.o_nofollow() | std.os.O_CLOEXEC,0)?
+        let (ride,session,before) = load(w,path,expected)?
         defer std.os.close_quiet(move ride)
-        let before = std.sys.stat_meta(ride.fstat()?)
-        if before.kind != .File { fail input("$path: expected a regular ride file") }
-        if expected is .Some(_) && path != w.path { fail input("writer owns a different ride") }
-        current(w,ride,expected.clone() ?? revision(before))?
-        let bytes = std.bytes.Bytes.new()
-        while std.sys.Fs.read_some(ride,mut bytes)? != 0 {}
-        let (text,warning) = saved.ride_text(bytes.view_of())?
-        if warning is .Some(message) { std.sys.Stdio.eprintln(message) }
-        let .Shaped(doc) = saved.open_saved_ride(text)? else { fail input("$verb requires a version 5 ride") }
-        let batch = prepare(doc,verb,source)?
-        let output = saved.stamped_document(batch.document)
-        let next = try { publish(w,ride,before,output)? } catch {
-            std.os.Errno { code } => fail input("$path: cannot replace ride: ${std.os.Errno { code }.message()}\nNo changes written."),
-            _ => ?
-        }
-        defer std.os.close_quiet(move next)
-        try { w.parent.sync()? } catch { e => fail input("$path: ride replaced, but could not sync its directory: ${e.message()}\nDurability is unconfirmed. Read the ride before taking further action.") }
-        if expected is .Some(_) {
-            let info = try { next.fstat()? } catch { e => fail input("Edit saved; cannot read its revision: ${e.message()}") }
-            return "\"${revision(std.sys.stat_meta(info))}\""
-        }
-        if verb == "undo" { return output }
-        saved.serialize_edit_inverse(batch.inverse)
+        edit(w,mut ride,mut session,before,verb,.Some(source.clone()),expected is .Some(_))?
     } catch { std.os.Errno { code } => fail input("$path: ${std.os.Errno { code }.message()}"), _ => ? }
 }

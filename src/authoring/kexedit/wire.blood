@@ -1,0 +1,130 @@
+namespace kexedit
+
+// Inspection stdout inside the socket envelope is JSON except for trace.
+@derive(std.Json)
+struct Angle { quantity: str, value: f64 }
+@derive(std.Json)
+struct Speed {
+    quantity: str
+    @std.Json(omit_empty) value: Option<f64>
+    @std.Json(omit_empty,rename: "accelerationLimit") limit: Option<f64>
+}
+@derive(std.Json)
+struct Inputs { pitch: Angle,yaw: Angle,roll: Angle,speed: Speed }
+
+fn angular(s: kinematics.Seed) -> Angle { Angle { quantity: s.quantity.clone(),value: s.value } }
+
+fn sample(ride: saved.Ride,tick: i64) -> Inputs fails { Failure } {
+    let s = try { saved.sample(ride,tick)? } catch {
+        kinematics.PrescriptionError { diagnostic } => fail input(diagnostic)
+    }
+    let speed = match s.speed {
+        .Free => Speed { quantity: "free",value: .None,limit: .None },
+        .Driven { target,accel } => Speed { quantity: "speedMps",value: .Some(target),limit: .Some(accel) }
+    }
+    Inputs { pitch: angular(s.pitch),yaw: angular(s.yaw),roll: angular(s.roll),speed }
+}
+
+@derive(std.Json)
+struct Refusal {
+    reason: str,tick: u64,lane: str,need: f64,have: f64
+    @std.Json(omit_empty) quantity: Option<str>
+}
+@derive(std.Json)
+@std.Json(rename_all: "camelCase")
+struct Outcome { length: u64,end_tick: u64,end_reason: str,refusal: Option<Refusal> }
+
+fn outcome(p: kinematics.Prefix) -> Outcome {
+    let refusal: Option<Refusal> = match p.verdict {
+        .Complete => .None,
+        .Stalled { tick,need,have } => .Some(Refusal { reason: "stalled",tick,need,have,lane: "energy",quantity: .None }),
+        .UnsatisfiableSpeedMagnitude { tick,need,have } => .Some(Refusal { reason: "unsatisfiable",tick,need,have,lane: "forces",quantity: .Some("speed magnitude") })
+    }
+    let end_reason = if refusal is .Some(r) { r.reason.clone() } else { "complete" }
+    Outcome { length: p.length,end_tick: p.accepted.len(),end_reason,refusal }
+}
+
+@derive(std.Json,Copy)
+@std.Json(rename_all: "camelCase")
+struct Loads { normal: f64,lateral: f64,longitudinal: f64,roll_rad_per_second: f64,speed_mps: f64 }
+@derive(std.Json)
+struct Station {
+    @std.Json(flatten) result: Outcome
+    tick: i64
+    @std.Json(rename: "offsetMeters") offset: f64
+    observation: Option<Loads>
+}
+fn loads(value: Option<kinematics.Observation>) -> Option<Loads> {
+    let .Some(o) = value else { return .None }
+    .Some(Loads { normal: o.normal,lateral: o.lateral,longitudinal: o.longitudinal,roll_rad_per_second: o.roll_rad_per_second,speed_mps: o.speed_mps })
+}
+
+@derive(std.Json,Copy)
+struct Point { value: f64,tick: u64 }
+@derive(std.Json,Copy)
+struct Range { min: Point,max: Point }
+@derive(std.Json)
+struct Extremes { height: Range,speed: Range,normal: Range,lateral: Range }
+@derive(std.Json)
+struct Endpoint { position: Vec<f64>,rotation: Vec<f64>,omega: Vec<f64>,distance: f64,speed: f64,a: f64 }
+@derive(std.Json)
+struct Solution {
+    @std.Json(flatten) result: Outcome
+    endpoint: Endpoint,extremes: Extremes
+}
+fn bounds_of(r: kinematics.Range) -> Range {
+    Range { min: Point { value: r.min.value,tick: r.min.tick },max: Point { value: r.max.value,tick: r.max.tick } }
+}
+fn vector(xs: [f32]) -> Vec<f64> {
+    let out = Vec.new<f64>()
+    for x in xs { out.push(x.to_f64()) }
+    out
+}
+fn solution(p: kinematics.Prefix,rows: [f32],g: f64) -> Solution fails { Failure } {
+    let .Some(e) = kinematics.extrema(rows,g) else { fail invalid_result() }
+    let r = rows[rows.len()-16..]
+    let endpoint = Endpoint {
+        position: vector(r[0..3]),rotation: vector(r[4..8]),omega: vector(r[10..13]),
+        speed: r[8].to_f64(),distance: r[9].to_f64(),a: r[13].to_f64()
+    }
+    let extremes = Extremes { height: bounds_of(e.height),speed: bounds_of(e.speed),normal: bounds_of(e.normal),lateral: bounds_of(e.lateral) }
+    Solution { result: outcome(p),endpoint,extremes }
+}
+
+fn inspection(ride: saved.Ride,request: Read) -> str fails { Failure } {
+    if request is .Sample(tick) { return "${std.json.encode(sample(ride,tick)?)}\n" }
+    motion(ride,request)?
+}
+
+fn invalid_result() -> Failure { input("invalid inspection result") }
+fn heading(o: Outcome) -> str fails { Failure } {
+    let result: kinematics.Verdict = if o.refusal is .Some(r) {
+        if r.reason != o.end_reason { fail invalid_result() }
+        if r.reason == "stalled" && r.lane == "energy" { .Stalled { tick: r.tick,need: r.need,have: r.have } }
+        else if r.reason == "unsatisfiable" && r.lane == "forces" && r.quantity == .Some("speed magnitude") { .UnsatisfiableSpeedMagnitude { tick: r.tick,need: r.need,have: r.have } }
+        else { fail invalid_result() }
+    } else if o.end_reason == "complete" { .Complete } else { fail invalid_result() }
+    publication(result,o.end_tick,o.length)?
+}
+
+fn present(output: str,request: Read) -> str fails { Failure } {
+    try {
+        match request {
+            .Get | .Trace => output.clone(),
+            .Sample(tick) => sample_text(std.json.decode<Inputs>(output)?,tick)?,
+            .Observe { .. } => {
+                let s = std.json.decode<Station>(output)?
+                let out = heading(s.result)?
+                observation(mut out,s.observation,s.tick,s.offset)?
+                out
+            },
+            .Solve => {
+                let s = std.json.decode<Solution>(output)?
+                let out = heading(s.result)?
+                if s.endpoint.position.len() != 3 || s.endpoint.rotation.len() != 4 || s.endpoint.omega.len() != 3 { fail invalid_result() }
+                summary(mut out,s.endpoint,s.extremes)?
+                out
+            }
+        }
+    } catch { std.json.Bad { .. } => fail invalid_result(), _ => ? }
+}

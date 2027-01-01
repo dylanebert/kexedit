@@ -1,0 +1,100 @@
+namespace kexedit
+
+linear struct Peer {
+    socket: std.os.Fd,token: std.sys.Token
+    bytes: std.bytes.Bytes,sent: u64,writing: bool
+}
+fn close_peer(move peer: Peer) needs { std.os.Libc } {
+    let Peer { socket,.. } = move peer
+    std.os.close_quiet(move socket)
+}
+
+fn respond(w: Writer,mut ride: std.os.Fd,mut session: Session,bytes: [u8]) -> Option<str> needs { std.os.Libc,std.sys.Fs } {
+    let .Some(words) = frame<Vec<str>>(bytes) else { return .Some(failure(input("invalid host request"))) }
+    if words.len() == 1 && words[0] == "stop" { return .None }
+    let error = try {
+        return .Some(success(request(w,mut ride,mut session,words)?))
+    } catch {
+        std.os.Errno { code } => input(std.os.Errno { code }.message()),
+        std.sys.IoError { path,kind } => input("$path: ${kind.message()}"),
+        saved.Invalid { diagnostic } => input(std.utf16.utf16_to_utf8_lossy(diagnostic)),
+        e => e
+    }
+    .Some(failure(error))
+}
+
+@derive(Copy)
+enum Progress { Wait,Done,Stop }
+fn advance(mut peer: Peer,w: Writer,mut ride: std.os.Fd,mut session: Session) -> Progress needs { std.os.Libc,std.sys.Fs } fails { std.os.Errno } {
+    if !peer.writing {
+        let buf = [0u8;8192]
+        let n = std.os.recv(peer.socket,mut buf)?
+        if n != 0 { peer.bytes.push_bytes(buf[0..n]); return .Wait }
+        // Write EOF is the frame boundary. No peer I/O during the transaction.
+        let .Some(reply) = respond(w,mut ride,mut session,peer.bytes.view_of()) else { return .Stop }
+        peer.bytes = std.text.into_bytes(reply)
+        peer.writing = true
+    }
+    let n = std.os.send(peer.socket,peer.bytes.view_range(peer.sent,peer.bytes.len()))?
+    peer.sent += n
+    if n == 0 || peer.sent == peer.bytes.len() { return .Done }
+    .Wait
+}
+
+fn serve(listener: std.os.Fd,w: Writer,mut ride: std.os.Fd,mut session: Session) -> std.os.Fd needs { std.os.Libc,std.sys.Fs,std.sys.Poll } fails { std.sys.IoError,std.os.Errno } {
+    let poll = std.sys.Poll.open()?
+    defer { let _ = (try std.sys.Poll.close(mut poll)).ok() }
+    let events = Vec.new<std.sys.PollEvent>()
+    let peers = Vec.new_linear<Peer>()
+    defer Vec.drain_with(move peers) { move peer => close_peer(move peer) }
+    let read = std.sys.Interest.of(.Readable)
+    std.sys.Poll.register_fd(mut poll,listener.borrow(),std.sys.Token { raw: 0 },read)?
+    let serial = 0u64
+    loop {
+        let _ = std.sys.Poll.wait(mut poll,mut events,.None)?
+        for event in events {
+            if event.token.raw == 0 {
+                let socket = try { std.os.accept_nonblocking(listener)? } catch {
+                    e => { if e.code == std.os.EAGAIN { continue }; fail e }
+                }
+                errdefer std.os.close_quiet(move socket)
+                serial += 1
+                let token = std.sys.Token { raw: serial }
+                std.sys.Poll.register_fd(mut poll,socket.borrow(),token,read)?
+                peers.push_linear(Peer { socket: move socket,token,bytes: std.bytes.Bytes.new(),sent: 0,writing: false })
+                continue
+            }
+            // A later event in this batch can still name a closed descriptor.
+            let i = 0u64
+            while i < peers.len_linear() && peers[i].token != event.token { i += 1 }
+            let peer = try { peers.swap_remove(i)? } catch { std.NotFound {} => continue }
+            errdefer close_peer(move peer)
+            let writing = peer.writing
+            let progress = try { advance(mut peer,w,mut ride,mut session)? } catch {
+                e => if e.code == std.os.EAGAIN { Progress.Wait } else { Progress.Done }
+            }
+            match progress {
+                .Done => {
+                    std.sys.Poll.deregister_fd(mut poll,peer.socket.borrow())?
+                    close_peer(move peer)
+                },
+                .Wait => {
+                    if !writing && peer.writing {
+                        std.sys.Poll.modify_fd(mut poll,peer.socket.borrow(),peer.token,std.sys.Interest.of(.Writable))?
+                    }
+                    peers.push_linear(move peer)
+                },
+                .Stop => {
+                    let message = failure(input("host is stopping"))
+                    for other in peers.view_linear() {
+                        if other.writing {
+                            let _ = (try std.os.send(other.socket,other.bytes.view_range(other.sent,other.bytes.len()))).ok()
+                        } else { let _ = (try std.os.send(other.socket,message)).ok() }
+                    }
+                    let Peer { socket,.. } = move peer
+                    return move socket
+                }
+            }
+        }
+    }
+}

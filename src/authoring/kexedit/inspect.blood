@@ -10,24 +10,21 @@ fn number(x: f64) -> str fails { Failure } {
     text
 }
 
-fn angle(label: str, seed: kinematics.Seed) -> str fails { Failure } {
+fn angle(label: str, seed: Angle) -> str fails { Failure } {
     let q = seed.quantity
     let unit = if q.ends_with("G") { "g" } else if q.ends_with("Meter") { "rad/m" } else { "rad/s" }
     "$label: $q ${number(seed.value)?} $unit\n"
 }
 
-fn sample(ride: saved.Ride, tick: i64) -> str fails { Failure } {
-    let s = try { saved.sample(ride,tick)? } catch {
-        kinematics.PrescriptionError { diagnostic } => fail input(diagnostic)
-    }
+fn sample_text(s: Inputs, tick: i64) -> str fails { Failure } {
     let out = "Input step: $tick (starts at tick $tick)\n"
     out.push(angle("Pitch",s.pitch)?)
     out.push(angle("Yaw",s.yaw)?)
     out.push(angle("Roll",s.roll)?)
-    match s.speed {
-        .Free => out.push("Speed: free\n"),
-        .Driven { target,accel } => out.push("Speed: speedMps ${number(target)?} m/s; accel limit ${number(accel)?} m/s²\n")
-    }
+    if s.speed.quantity == "free" { out.push("Speed: free\n") }
+    else if s.speed.quantity == "speedMps" && s.speed.value is .Some(target) && s.speed.limit is .Some(accel) {
+        out.push("Speed: speedMps ${number(target)?} m/s; accel limit ${number(accel)?} m/s²\n")
+    } else { fail invalid_result() }
     out
 }
 
@@ -44,31 +41,29 @@ fn publication(result: kinematics.Verdict,end: u64,length: u64) -> str fails { F
     }
 }
 
-fn bounds(label: str, r: kinematics.Range) -> str fails { Failure } {
+fn bounds(label: str, r: Range) -> str fails { Failure } {
     "$label: min ${number(r.min.value)?} @${r.min.tick} max ${number(r.max.value)?} @${r.max.tick}\n"
 }
 
-fn components(mut out: str, label: str, values: [f32]) fails { Failure } {
+fn components(mut out: str, label: str, values: [f64]) fails { Failure } {
     out.push(label)
-    for x in values { out.push(" ${number(x.to_f64())?}") }
+    for x in values { out.push(" ${number(x)?}") }
     out.push("\n")
 }
 
-fn summary(mut out: str, rows: [f32], g: f64) fails { Failure } {
-    let .Some(e) = kinematics.extrema(rows,g) else { fail input("invalid inspection result") }
-    let row = rows[rows.len()-16..]
-    out.push("Signed distance [m]: ${number(row[9].to_f64())?}\n")
+fn summary(mut out: str, row: Endpoint, e: Extremes) fails { Failure } {
+    out.push("Signed distance [m]: ${number(row.distance)?}\n")
     out.push(bounds("Height [m]",e.height)?)
     out.push(bounds("Speed [m/s]",e.speed)?)
     out.push(bounds("Normal [g]",e.normal)?)
     out.push(bounds("Lateral [g]",e.lateral)?)
-    components(mut out,"Position [m]:",row[0..3])?
-    components(mut out,"Rotation [xyzw]:",row[4..8])?
-    components(mut out,"Omega [rad/s]:",row[10..13])?
-    out.push("End speed [m/s]: ${number(row[8].to_f64())?}\nEnd acceleration [m/s²]: ${number(row[13].to_f64())?}\n")
+    components(mut out,"Position [m]:",row.position)?
+    components(mut out,"Rotation [xyzw]:",row.rotation)?
+    components(mut out,"Omega [rad/s]:",row.omega)?
+    out.push("End speed [m/s]: ${number(row.speed)?}\nEnd acceleration [m/s²]: ${number(row.a)?}\n")
 }
 
-fn observation(mut out: str, value: Option<kinematics.Observation>, tick: i64, offset: f64) fails { Failure } {
+fn observation(mut out: str, value: Option<Loads>, tick: i64, offset: f64) fails { Failure } {
     let status = if value is .Some(_) { "realized" } else { "unavailable" }
     out.push("Observation: $status\nObservation tick: $tick\nOffset [m]: ${number(offset)?}\n")
     if value is .Some(o) {
@@ -118,16 +113,16 @@ fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
     try {
         let rows = Vec.filled<f32>((p.accepted.len()+1)*16,0.0)
         let h = kinematics.publish(p,.Bits64,mut rows)?
-        let out = verdict(p)?
-        if request is .Trace { trace(mut out,rows,h,p.verdict)?; return out }
+        if request is .Trace { let out = verdict(p)?; trace(mut out,rows,h,p.verdict)?; return out }
         // Unlike trace, solve and observe require a feasible path allocation.
         let _ = kinematics.execution_capacity(p.length,rows,0.5)?
         if request is .Observe { tick,offset } {
             let x = offset ?? 0.0
             let reader = kinematics.stations(rows,p.verdict,h.constants.g,h.rate,x)?
-            observation(mut out,kinematics.read_station(reader,tick.to_f64()),tick,x)?
-        } else { summary(mut out,rows,h.constants.g)? }
-        out
+            let station = Station { result: outcome(p),tick,offset: x,observation: loads(kinematics.read_station(reader,tick.to_f64())) }
+            return "${std.json.encode(station)}\n"
+        }
+        "${std.json.encode(solution(p,rows,h.constants.g)?)}\n"
     } catch {
         kinematics.PublicationError { diagnostic } => fail evaluation(diagnostic),
         kinematics.CapacityError { diagnostic } => fail evaluation(diagnostic),
@@ -140,6 +135,5 @@ fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
 fn inspect(file: saved.Envelope, request: Read) -> str fails { Failure, saved.Invalid } {
     if request is .Get { return saved.stamped(file)? }
     let ride = saved.open_envelope(file)?
-    if request is .Sample(tick) { return sample(ride,tick)? }
-    motion(ride,request)?
+    present(inspection(ride,request)?,request)?
 }

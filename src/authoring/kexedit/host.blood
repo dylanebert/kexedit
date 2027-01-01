@@ -1,0 +1,57 @@
+namespace kexedit
+
+fn unlink_endpoint(path: str,id: std.sys.Stat) needs { std.os.Libc } fails { std.os.Errno } {
+    let info = try { std.os.lstat(path)? } catch {
+        e => { if e.code == std.os.ENOENT { return }; fail e }
+    }
+    if same(id,std.sys.stat_meta(info)) { std.os.unlink(path)? }
+}
+
+fn listen(path: str,endpoint: str,mut stop: Option<std.os.Fd>) needs { std.os.Libc,std.sys.Fs,std.sys.Poll,std.sys.Stdio } fails { Failure,std.os.Errno,std.sys.IoError,saved.Invalid,saved.GraphError } {
+    if (try std.os.lstat(endpoint)).ok() is .Some(_) { fail input("target already exists: $endpoint") }
+    let w = acquire(path)?
+    defer release(move w)?
+    let (ride,session,before) = load(w,path,.None)?
+    defer std.os.close_quiet(move ride)
+    if saved.version(session.ride) < 5 { fail input("host requires a version 5 or 6 ride") }
+    // The runtime publishes a listening socket atomically without replacing a leaf.
+    let listener = std.os.unix_listen_with_mode(endpoint,128,0o600)?
+    defer std.os.close_quiet(move listener)
+    let stat = std.os.lstat(endpoint)?
+    let id = std.sys.stat_meta(stat)
+    if id.mode & 0o170777 != 0o140600 || std.os.current_euid() != .Some(std.sys.stat_uid(stat)) {
+        fail input("target is not an owner-only socket: $endpoint")
+    }
+    defer unlink_endpoint(endpoint,id)?
+    std.os.set_nonblocking(listener)?
+    current(w,ride,revision(before))?
+    let record = stage(w.lock,"host-target",std.sys.Fs.resolve(endpoint)?,0o600)?
+    defer std.os.close_quiet(move record)
+    defer remove_owned(w.lock,"host-target",std.sys.stat_meta(record.fstat()?),0)?
+    std.sys.Stdio.eprintln("host listening: $endpoint")
+    let peer = serve(listener,w,mut ride,mut session)?
+    let prior = std.mem.replace(mut stop,.Some(move peer))
+    if move prior is .Some(old) { std.os.close_quiet(move old) }
+}
+
+fn host(file: str,endpoint: str) -> str needs { std.os.Libc,std.sys.Fs,std.sys.Poll,std.sys.Stdio } fails { Failure } {
+    let stop: Option<std.os.Fd> = .None
+    let error: Option<Failure> = try {
+        listen(file,endpoint,mut stop)?
+        .None
+    } catch {
+        std.os.Errno { code } => .Some(input("$endpoint: ${std.os.Errno { code }.message()}")),
+        std.sys.IoError { path,kind } => .Some(input("$path: ${kind.message()}")),
+        saved.Invalid { diagnostic } => .Some(input(std.utf16.utf16_to_utf8_lossy(diagnostic))),
+        saved.GraphError { diagnostic } => .Some(input(diagnostic)),
+        e => .Some(e)
+    }
+    // A successful stop acknowledges both unlink and writer release.
+    if move stop is .Some(peer) {
+        defer std.os.close_quiet(move peer)
+        let reply = if error is .Some(e) { failure(e) } else { success("") }
+        let _ = (try std.os.send_all(peer,reply)).ok()
+    }
+    if error is .Some(e) { fail e.clone() }
+    ""
+}
