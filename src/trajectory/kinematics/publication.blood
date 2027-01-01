@@ -63,6 +63,8 @@ fn checked_size(h: Header, storage: Storage) -> u64 fails { PublicationError } {
     h.count*16
 }
 
+const UNIT_TOLERANCE: f64 = 0.0001
+
 // Four-argument Bun hypot order, after narrowing to binary32.
 fn packed_norm(row: [f32]) -> f64 {
     let largest = 0.0
@@ -94,7 +96,7 @@ fn check_row(row: [f32], tick: u64) -> () fails { PublicationError } {
         }
     }
     let norm = packed_norm(row)
-    if (norm-1.0).abs() > 0.0001 {
+    if (norm-1.0).abs() > UNIT_TOLERANCE {
         fail PublicationError { diagnostic: "trajectory rotation: tick $tick quaternion norm ${number(norm)} is not unit" }
     }
     if row[3] != 0.0 {

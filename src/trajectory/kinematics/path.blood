@@ -1,0 +1,123 @@
+namespace kinematics
+
+pub struct Path {
+    pub version: u32 = 1
+    pub generation: u64 = 1
+    pub spacing: f64
+    pub length: f64
+    pub poses: Vec<[f32; 8]>
+    pub stations: Vec<f64>
+    pub order: f64
+    pub start_direction: f64
+    pub end_direction: f64
+}
+
+@derive(Copy)
+pub struct Pose { pub position: math.DVec3, pub rotation: math.DQuat }
+
+fn unpack_pose(row: [f32]) -> Pose {
+    Pose { position: math.DVec3.new(row[0].to_f64(), row[1].to_f64(), row[2].to_f64()),
+        rotation: math.DQuat { x: row[4].to_f64(), y: row[5].to_f64(), z: row[6].to_f64(), w: row[7].to_f64() } }
+}
+
+// DQuat.slerp normalizes its inputs and repairs invalid frames. The packed
+// contract chooses the arc on widened components and normalizes only the result.
+fn blend(p: math.DQuat, q: math.DQuat, t: f64) -> math.DQuat {
+    let dot = p.dot(q)
+    let sign = if dot < 0.0 { -1.0 } else { 1.0 }
+    let a = 1.0-t
+    let b = t*sign
+    if dot.abs() < 1.0-1e-9 {
+        let angle = dot.abs().acos()
+        let s = angle.sin()
+        a = (a*angle).sin()/s
+        b = (t*angle).sin()/s*sign
+    }
+    let r = math.DQuat { x: a*p.x+b*q.x, y: a*p.y+b*q.y, z: a*p.z+b*q.z, w: a*p.w+b*q.w }
+    let n = r.dot(r).sqrt()
+    math.DQuat { x: r.x/n, y: r.y/n, z: r.z/n, w: r.w/n }
+}
+
+fn tangent(q: math.DQuat) -> math.DVec3 { rotate(q, math.DVec3.new(0.0, 0.0, -1.0)) }
+
+fn knot(i: u64, spacing: f64, length: f64) -> f64 {
+    let s = i.to_f64()*spacing
+    if s < length { s } else { length }
+}
+
+fn interpolate_span(rows: [f32], i: u64, h: f64, t: f64) -> [f32; 8] {
+    let a = unpack_pose(rows[16*i..16*i+8])
+    let b = unpack_pose(rows[16*i+16..16*i+24])
+    // Derivatives are with respect to unsigned station, not signed distance.
+    let d = if distance(rows, i+1) > distance(rows, i) { h } else { -h }
+    // Hermite as chord plus slope residuals: no cancellation between
+    // cubic weights when both tangents already equal the chord.
+    let chord = b.position.sub(a.position)
+    let p = if t == 1.0 { b.position } else {
+        a.position.add(chord.scale(t))
+            .add(tangent(a.rotation).scale(d).sub(chord).scale(t*(1.0-t)*(1.0-t)))
+            .sub(tangent(b.rotation).scale(d).sub(chord).scale(t*t*(1.0-t)))
+    }
+    let q = blend(a.rotation, b.rotation, t)
+    [p.x.to_f32(), p.y.to_f32(), p.z.to_f32(), 0.0, q.x.to_f32(), q.y.to_f32(), q.z.to_f32(), q.w.to_f32()]
+}
+
+// Exact validated prefix, including tick zero. The authored length still
+// determines the tick budget even if only a short prefix was accepted.
+pub fn spatial_path(authored: u64, rows: [f32], spacing: f64 = 0.5) -> Option<Path> fails { CapacityError } {
+    let .Some(_) = execution_capacity(authored, rows, spacing)? else { return .None }
+    let ticks = rows.len()/16
+    let stations = Vec.filled<f64>(ticks, 0.0)
+    let spans = Vec.new<u64>()
+    let order: f64 = -1.0
+    let start: f64 = 1.0
+    let end: f64 = 1.0
+    for i in 1..ticks {
+        let d = distance(rows, i)-distance(rows, i-1)
+        stations[i] = stations[i-1]+d.abs()
+        if d == 0.0 { continue }
+        end = if d > 0.0 { 1.0 } else { -1.0 }
+        if spans.len() == 0 { start = end }
+        if d > 0.0 { order = 1.0 }
+        spans.push(i-1)
+    }
+    let length = stations[ticks-1]
+    let count = (length/spacing).ceil().to_u64()+1
+    let poses = Vec.filled<[f32; 8]>(count, [0.0; 8])
+    if spans.len() == 0 {
+        order = 1.0
+        for i in 0..8 { poses[0][i] = rows[i] }
+        poses[0][3] = 0.0
+    } else {
+        let k: u64 = 0
+        for i in 0..count {
+            let s = knot(i, spacing, length)
+            while k+1 < spans.len() && stations[spans[k]+1] < s { k = k+1 }
+            // Only a gap at an interior knot selects the departing frame.
+            if k+1 < spans.len() && stations[spans[k]+1] == s && spans[k+1] > spans[k]+1 { k = k+1 }
+            let j = spans[k]
+            let h = stations[j+1]-stations[j]
+            let t = if h == 0.0 { 0.0 } else { (s-stations[j])/h }
+            poses[i] = interpolate_span(rows, j, h, t)
+        }
+    }
+    .Some(Path { spacing, length, poses, stations, order, start_direction: start, end_direction: end })
+}
+
+// Typed read only. Raw consumers need no second scan.
+pub fn validate_path(path: Path) -> () fails { PublicationError } {
+    for i in 0..path.poses.len() {
+        let row = path.poses[i]
+        let n = packed_norm(row)
+        for j in 4..8 {
+            let x = row[j].to_f64()
+            if !x.is_finite() {
+                n = x.abs()
+                if !x.is_nan() { break }
+            }
+        }
+        if !((n-1.0).abs() <= UNIT_TOLERANCE) {
+            fail PublicationError { diagnostic: "path rotation: pose $i quaternion norm ${number(n)} is not unit" }
+        }
+    }
+}

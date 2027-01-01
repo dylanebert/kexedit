@@ -1,0 +1,28 @@
+namespace kinematics
+
+fn axle(path: Path, s: f64) -> Pose {
+    let count = path.poses.len()
+    if count == 1 || s <= 0.0 || s >= path.length {
+        let last = count > 1 && s > 0.0
+        let p = unpack_pose(path.poses[if last { count-1 } else { 0 }])
+        let d = if last { (s-path.length)*path.end_direction } else { s*path.start_direction }
+        return Pose { position: p.position.add(tangent(p.rotation).scale(d)), rotation: p.rotation }
+    }
+    let index = (s/path.spacing).to_u64()
+    let i = if index < count-1 { index } else { count-2 }
+    let start = i.to_f64()*path.spacing
+    let t = (s-start)/(knot(i+1, path.spacing, path.length)-start)
+    let a = unpack_pose(path.poses[i])
+    let b = unpack_pose(path.poses[i+1])
+    Pose { position: a.position.add(b.position.sub(a.position).scale(t)), rotation: blend(a.rotation, b.rotation, t) }
+}
+
+// Metres from a solved tick. Nose-to-tail order stays fixed across reversals.
+pub fn place_asset(path: Path, tick: u64, noseward: f64, wheelbase: f64, offset: math.DVec3) -> Pose {
+    let s = path.stations[tick]+path.order*noseward
+    let rear = axle(path, s-wheelbase/2.0)
+    let front = if wheelbase == 0.0 { rear } else { axle(path, s+wheelbase/2.0) }
+    let q = blend(rear.rotation, front.rotation, 0.5)
+    let mid = rear.position.add(front.position).scale(0.5)
+    Pose { position: mid.add(rotate(q, offset)), rotation: q }
+}

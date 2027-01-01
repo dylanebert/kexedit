@@ -1,0 +1,30 @@
+namespace kinematics
+
+// Test transport: packed rows followed by tick, noseward, wheelbase, xyz queries.
+@export("pathTrace")
+pub fn path_trace(src: [f64], mut out: [f64]) -> u32 {
+    let first = 3+16*src[0].to_u64()
+    let rows = Vec.new<f32>()
+    for i in 3..first { rows.push(src[i].to_f32()) }
+    let result = try { spatial_path(src[1].to_u64(), rows, src[2])? } catch {
+        CapacityError { diagnostic } => { return message(mut out, diagnostic) }
+    }
+    let .Some(path) = result else { out[0] = 0.0; return 0 }
+    try { validate_path(path)? } catch {
+        PublicationError { diagnostic } => { return message(mut out, diagnostic) }
+    }
+    out[0] = path.poses.len().to_f64()
+    out[1] = path.length
+    for i in 0..path.poses.len() {
+        for j in 0..8 { out[2+8*i+j] = path.poses[i][j].to_f64() }
+    }
+    for i in 0..((src.len()-first)/6) {
+        let k = first+6*i
+        let p = place_asset(path, src[k].to_u64(), src[k+1], src[k+2], math.DVec3.new(src[k+3], src[k+4], src[k+5]))
+        let a = p.position
+        let q = p.rotation
+        let lanes = [a.x, a.y, a.z, q.x, q.y, q.z, q.w]
+        for j in 0..7 { out[2+8*path.poses.len()+7*i+j] = lanes[j] }
+    }
+    0
+}
