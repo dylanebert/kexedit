@@ -1,0 +1,64 @@
+namespace codec
+
+// Copy only reachable values. Queue positions give the new indices even
+// after edits have changed the original order or detached whole subtrees.
+pub fn copy_from(mut dest: Json, source: Json, root: u64) -> u64 {
+    let base = dest.nodes.len()
+    let queue = Vec.new<u64>()
+    queue.push(root)
+    let i = 0u64
+    while i < queue.len() {
+        let value: Value = match source.nodes[queue[i]] {
+            .Null => .Null,
+            .Bool(b) => .Bool(b),
+            .Number(x) => .Number(x),
+            .Text(s) => .Text(s.clone()),
+            .Array(items) => {
+                let children = Vec.new<u64>()
+                for child in items {
+                    children.push(base+queue.len())
+                    queue.push(child)
+                }
+                .Array(children)
+            },
+            .Object(fields) => {
+                let entries = Vec.new<Field>()
+                for field in fields {
+                    entries.push(Field { key: field.key.clone(), child: base+queue.len() })
+                    queue.push(field.child)
+                }
+                .Object(entries)
+            },
+        }
+        dest.nodes.push(value)
+        i += 1
+    }
+    base
+}
+
+// Old-value preconditions distinguish signed zeros, but not member order.
+pub fn same_value(a: Json, left: u64, b: Json, right: u64) -> bool {
+    let pending = Vec.new<(u64,u64)>()
+    pending.push((left,right))
+    loop {
+        let .Some((i,j)) = pending.try_pop() else { return true }
+        match (a.nodes[i],b.nodes[j]) {
+            (.Null,.Null) => {},
+            (.Bool(x),.Bool(y)) => { if x != y { return false } },
+            (.Number(x),.Number(y)) => { if x.to_bits() != y.to_bits() { return false } },
+            (.Text(x),.Text(y)) => { if x != y { return false } },
+            (.Array(x),.Array(y)) => {
+                if x.len() != y.len() { return false }
+                for k in 0..x.len() { pending.push((x[k],y[k])) }
+            },
+            (.Object(x),.Object(y)) => {
+                if x.len() != y.len() { return false }
+                for field in x {
+                    let .Some(k) = y.find_index({ candidate => field.key == candidate.key }) else { return false }
+                    pending.push((field.child,y[k].child))
+                }
+            },
+            _ => return false,
+        }
+    }
+}

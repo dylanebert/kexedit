@@ -1,0 +1,98 @@
+namespace codec
+
+fn malformed(s: str) -> Malformed fails { Duplicate } {
+    try { let _ = parse(s)? } catch { Malformed { line, column } => return Malformed { line, column }, _ => ? }
+    assert false
+    Malformed { line: 0, column: 0 }
+}
+
+test "a complete RFC 8259 array needs every closing delimiter and a single root" {
+    let s = r#"[{"x":[null,true,false,-0.1E+2,"\"\\\/\b\f\n\r\t\u00ab",{},[]]}]"#
+    for i in 0..s.len() { let _ = malformed(s[0..i])? }
+    let doc = parse(" \r\n\t$s ")?
+    assert render(doc,doc.root,.Path) == r#"[{"x":[null,true,false,-10,"\"\\/\b\f\n\r\t«",{},[]]}]"#
+    for wrong in ["00","-01",".1","1.","1.e1","1e","1E-","+0","NaN","true false","[1 2]","[1,]","{1:2}",r#"{"k" 2}"#,r#""\u0x00""#,r#""\v""#] {
+        let _ = malformed(wrong)?
+    }
+}
+
+test "first decoded duplicate in source order yields to any syntax error at its byte position" {
+    let s = r#"{"a":[0,{"😀":0,"\ud83d\ude00":{"k":1,"k":2}}],"a":0}"#
+    let duplicate = try { let _ = parse(s)?; assert false; Duplicate { path: [], name: [] } } catch {
+        Duplicate { path, name } => Duplicate { path, name }, _ => ?
+    }
+    assert duplicate.path == std.utf16.utf8_to_utf16("a[1].😀")
+    assert duplicate.name == std.utf16.utf8_to_utf16("😀")
+    let e = malformed("[\n$s,]")?
+    assert e.line == 2 && e.column == s.len()+2
+    assert malformed("[\n")?.column == 0
+    assert malformed("\"a\t\"")?.column == 2
+}
+
+test "source order survives stable enumeration of canonical array indices" {
+    let doc = parse(r#"{"z":0,"4294967295":1,"03":2,"4294967294":3,"0":4,"2":5,"-0":6}"#)?
+    assert render(doc,doc.root,.Artifact) == r#"{"0":4,"2":5,"4294967294":3,"z":0,"4294967295":1,"03":2,"-0":6}"#
+    let .Object(fields) = doc.nodes[doc.root] else { assert false; return }
+    assert fields[0].key == [122u16]
+}
+
+test "all UTF-16 units survive quoting, including NUL and isolated surrogates" {
+    let units = Vec.new<u16>()
+    for i in 0..65536 { units.push(i.to_u16()); units.push(0) }
+    let doc = parse(quote(units))?
+    let .Text(decoded) = doc.nodes[doc.root] else { assert false; return }
+    assert decoded == units
+    assert quote([0xd800u16,0xd83d,0xde00,0xdfff]) == r#""\ud800😀\udfff""#
+}
+
+test "nesting does not consume the call stack" {
+    let s = ""
+    for _ in 0..10000 { s.push("[{\"k\":") }
+    s.push("0")
+    for _ in 0..10000 { s.push("}]") }
+    let doc = parse(s)?
+    let dest = parse("[]")?
+    let copied = copy_from(mut dest,doc,doc.root)
+    assert render(dest,copied,.Artifact) == s
+    assert same_value(doc,doc.root,dest,copied)
+}
+
+test "copy remaps only the selected tree; preconditions ignore object but not array order or zero sign" {
+    let src = parse(r#"[false,{"a":[-0,null],"b":"\ud800"}]"#)?
+    let .Array(items) = src.nodes[src.root] else { assert false; return }
+    let dest = parse(r#"{"b":"\ud800","a":[-0,null]}"#)?
+    let copy = copy_from(mut dest,src,items[1])
+    assert dest.nodes.len() == 10
+    assert same_value(dest,dest.root,dest,copy)
+    assert render(dest,copy,.Artifact) == r#"{"a":[-0,null],"b":"\ud800"}"#
+    for other in [r#"{"a":[0,null],"b":"\ud800"}"#,r#"{"a":[null,-0],"b":"\ud800"}"#,r#"{"a":[-0,null],"b":"�"}"#] {
+        let changed = parse(other)?
+        assert !same_value(dest,copy,changed,changed.root)
+    }
+}
+
+test "only path normalizes negative zero and only diagnostics expose overflow" {
+    let doc = parse("[-0,-1e-400,1e400,-1e400]")?
+    assert render(doc,doc.root,.Path) == "[0,0,null,null]"
+    assert render(doc,doc.root,.Artifact) == "[-0,-0,null,null]"
+    assert render(doc,doc.root,.Diagnostic) == "[-0,-0,Infinity,-Infinity]"
+}
+
+test "2^-53 is half an ulp at one; a distant digit breaks the even tie after scale cancellation" {
+    let digits = "100000000000000011102230246251565404236316680908203125"
+    for _ in 0..1000000 { digits.push("0") }
+    let doc = parse("[${digits}e-1000053,${digits}1e-1000054]")?
+    assert render(doc,doc.root,.Artifact) == "[1,1.0000000000000002]"
+}
+
+test "finite artifact roundtrip preserves binary64 bits on both sides of every normal binade boundary" {
+    for e in 1..2047 {
+        let edge = e << 52u64
+        for bits in [edge-1,edge,edge+1] {
+            let original = Json { nodes: [Value.Number(std.f64.from_bits(bits))], root: 0 }
+            let doc = parse(render(original,original.root,.Artifact))?
+            let .Number(x) = doc.nodes[doc.root] else { assert false; return }
+            assert x.to_bits() == bits
+        }
+    }
+}

@@ -14,27 +14,7 @@ pub struct Header {
 
 pub struct PublicationError { pub diagnostic: str }
 
-fn number(x: f64) -> str {
-    if x == 0.0 { return "0" }
-    if x.is_nan() { return "NaN" }
-    if !x.is_finite() { return if x < 0.0 { "-Infinity" } else { "Infinity" } }
-    let text = ""
-    std.text.push_f64_shortest_compact(mut text, x)
-    // ECMAScript uses plain decimals from 1e-6 through (but not including) 1e21.
-    if !text.contains("e") { return text }
-    let parts = text.split("e")
-    if x.abs() < 1e-6 { return text }
-    if x.abs() >= 1e21 { return "${parts[0]}e+${parts[1]}" }
-    let digits = parts[0].replace("-", "").replace(".", "")
-    let result = if x < 0.0 { "-" } else { "" }
-    if x.abs() < 1.0 { result.push("0.00000"); result.push(digits) }
-    else {
-        result.push(digits)
-        let places = std.num.parse_u64(parts[1]) ?? 0
-        for _ in digits.len()..(places+1) { result.push("0") }
-    }
-    result
-}
+fn number(x: f64) -> str { decimal.number(x) }
 
 fn check_field(field: str, value: f64, expected: str, valid: bool) -> () fails { PublicationError } {
     if !value.is_finite() || !valid {

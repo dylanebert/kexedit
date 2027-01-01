@@ -1,0 +1,4 @@
+Package {
+    name: "codec"
+    deps: [Dep { name: "decimal" }]
+}

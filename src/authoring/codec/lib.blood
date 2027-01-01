@@ -1,0 +1,175 @@
+namespace codec
+
+// Child indices, not recursive values: arbitrary nesting also has flat teardown.
+pub struct Json { pub nodes: Vec<Value>, pub root: u64 }
+pub struct Field { pub key: Vec<u16>, pub child: u64 }
+pub enum Value {
+    Null, Bool(bool), Number(f64), Text(Vec<u16>), Array(Vec<u64>), Object(Vec<Field>)
+}
+@derive(Copy)
+pub struct Malformed { pub line: u64, pub column: u64 }
+pub struct Duplicate { pub path: Vec<u16>, pub name: Vec<u16> }
+
+// A frame holds the edge to its current child before that child is decoded.
+struct Frame {
+    at: u64
+    object: bool
+    items: Vec<u64> = []
+    fields: Vec<Field> = []
+    seen: Set<Vec<u16>> = Set.new<Vec<u16>>()
+}
+
+fn duplicate(stack: Vec<Frame>, key: Vec<u16>) -> Duplicate {
+    let path = Vec.new<u16>()
+    for i in 0..(stack.len()-1) {
+        if stack[i].object {
+            if !path.is_empty() { path.push(46) }
+            for u in stack[i].fields[stack[i].fields.len()-1].key { path.push(u) }
+        } else {
+            std.utf16.utf8_to_utf16_into("[${stack[i].items.len()-1}]",mut path)
+        }
+    }
+    if path.is_empty() { path = std.utf16.utf8_to_utf16("root") }
+    path.push(46)
+    for u in key { path.push(u) }
+    Duplicate { path, name: key.clone() }
+}
+
+fn peek(s: str, i: u64) -> u8 { if i < s.len() { s.byte(i) } else { 0 } }
+
+fn space(s: str, mut i: u64) {
+    while i < s.len() {
+        let b = s.byte(i)
+        if b != ' ' && b != '\t' && b != '\n' && b != '\r' { break }
+        i += 1
+    }
+}
+
+// Operations expose serde RawValue's byte position: include the offending
+// byte (unless EOF), except raw string controls, which haven't been consumed.
+fn bad(s: str, end: u64) -> Malformed {
+    let line = 1u64
+    let start = 0u64
+    for i in 0..std.num.min(end, s.len()) {
+        if s.byte(i) == '\n' { line += 1; start = i+1 }
+    }
+    Malformed { line, column: std.num.min(end, s.len())-start }
+}
+
+fn take(s: str, mut i: u64, b: u8) fails { Malformed } {
+    if peek(s,i) != b { fail bad(s,i+1) }
+    i += 1
+}
+
+fn digits(s: str, mut i: u64) fails { Malformed } {
+    let start = i
+    while peek(s,i) >= '0' && peek(s,i) <= '9' { i += 1 }
+    if i == start { fail bad(s,i+1) }
+}
+
+fn numeric(s: str, mut i: u64) -> f64 fails { Malformed } {
+    let start = i
+    if peek(s,i) == '-' { i += 1 }
+    if peek(s,i) == '0' { i += 1 } else { digits(s,mut i)? }
+    if peek(s,i) == '.' { i += 1; digits(s,mut i)? }
+    if peek(s,i) == 'e' || peek(s,i) == 'E' {
+        i += 1
+        if peek(s,i) == '+' || peek(s,i) == '-' { i += 1 }
+        digits(s,mut i)?
+    }
+    std.num.parse_f64(s[start..i]) ?? fail bad(s,i)
+}
+
+fn string(s: str, mut i: u64) -> Vec<u16> fails { Malformed } {
+    take(s,mut i,'"')?
+    let units = Vec.new<u16>()
+    while peek(s,i) != '"' {
+        let b = peek(s,i)
+        if b < 32 { fail bad(s,i) }
+        if b == '\\' {
+            i += 1
+            let e = peek(s,i)
+            i += 1
+            if e == 'u' {
+                let unit = 0u16
+                for j in i..(i+4) {
+                    let .Some(n) = std.enc.hex_nibble(peek(s,j)) else { fail bad(s,i+4) }
+                    unit = unit*16+n.to_u16()
+                }
+                units.push(unit)
+                i += 4
+            } else if e == '"' || e == '\\' || e == '/' { units.push(e.to_u16()) }
+            else if e == 'b' { units.push(8) }
+            else if e == 'f' { units.push(12) }
+            else if e == 'n' { units.push(10) }
+            else if e == 'r' { units.push(13) }
+            else if e == 't' { units.push(9) }
+            else { fail bad(s,i) }
+        } else {
+            let start = i
+            while peek(s,i) >= 32 && peek(s,i) != '"' && peek(s,i) != '\\' { i += 1 }
+            std.utf16.utf8_to_utf16_into(s[start..i],mut units)
+        }
+    }
+    i += 1
+    units
+}
+
+fn scalar(s: str, mut i: u64) -> Value fails { Malformed } {
+    let b = peek(s,i)
+    if b == '"' { return .Text(string(s,mut i)?) }
+    if b == 'n' || b == 't' || b == 'f' {
+        let word = if b == 'n' { "null" } else if b == 't' { "true" } else { "false" }
+        for j in 0..word.len() { take(s,mut i,word.byte(j))? }
+        if b == 'n' { return .Null }
+        return .Bool(b == 't')
+    }
+    .Number(numeric(s,mut i)?)
+}
+
+pub fn parse(s: str) -> Json fails { Malformed, Duplicate } {
+    let nodes = Vec.new<Value>()
+    let stack = Vec.new<Frame>()
+    let repeated: Option<Duplicate> = .None
+    let i = 0u64
+    space(s,mut i)
+    loop {
+        let b = peek(s,i)
+        if b == '[' || b == '{' {
+            stack.push(Frame { at: nodes.len(), object: b == '{' })
+            nodes.push(.Null)
+            i += 1
+        } else { nodes.push(scalar(s,mut i)?) }
+        space(s,mut i)
+        while !stack.is_empty() {
+            let k = stack.len()-1
+            let object = stack[k].object
+            let close: u8 = if object { '}' } else { ']' }
+            if peek(s,i) != close { break }
+            let .Some(frame) = stack.try_pop() else { break }
+            nodes[frame.at] = if object { Value.Object(frame.fields) } else { Value.Array(frame.items) }
+            i += 1
+            space(s,mut i)
+        }
+        if stack.is_empty() { break }
+        let k = stack.len()-1
+        if !stack[k].items.is_empty() || !stack[k].fields.is_empty() {
+            take(s,mut i,',')?
+            space(s,mut i)
+        }
+        if stack[k].object {
+            let key = string(s,mut i)?
+            // Don't return until the entire grammar has succeeded.
+            if repeated.is_none() && !stack[k].seen.insert(key.clone()) {
+                repeated = .Some(duplicate(stack,key))
+            }
+            stack[k].fields.push(Field { key, child: nodes.len() })
+            space(s,mut i)
+            take(s,mut i,':')?
+            space(s,mut i)
+        } else { stack[k].items.push(nodes.len()) }
+    }
+    if i != s.len() { fail bad(s,i+1) }
+    if repeated is .Some(error) { fail error }
+    Json { nodes, root: 0 }
+}

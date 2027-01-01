@@ -1,0 +1,98 @@
+namespace codec
+
+@derive(Copy)
+pub enum Render { Path, Artifact, Diagnostic }
+
+// ECMAScript array indices sort first. The excluded 2^32-1 doubles as
+// the stable sort key for all other names.
+pub fn index_order(key: Vec<u16>) -> u32 {
+    if key.is_empty() || key.len() > 10 || (key.len() > 1 && key[0] == 48) { return std.u32.MAX }
+    let n = 0u64
+    for u in key {
+        if u < 48 || u > 57 { return std.u32.MAX }
+        n = n*10 + (u-48).to_u64()
+    }
+    std.num.min(n,std.u32.MAX.to_u64()).to_u32()
+}
+
+// Quote scalar runs with the standard encoder, escaping only lone units here.
+pub fn quote(units: Vec<u16>) -> str {
+    let out = "\""
+    let start = 0u64
+    let i = 0u64
+    while i <= units.len() {
+        if i < units.len() {
+            let u = units[i]
+            if std.utf16.is_high_surrogate(u) && i+1 < units.len() && std.utf16.is_low_surrogate(units[i+1]) {
+                i += 2
+                continue
+            }
+            if u < 0xd800 || u > 0xdfff { i += 1; continue }
+        }
+        if start < i {
+            let text = std.json.encode(std.utf16.utf16_to_utf8_lossy(units[start..i]))
+            out.push(text[1..(text.len()-1)])
+        }
+        if i < units.len() {
+            out.push("\\u")
+            let u = units[i]
+            out.push(std.enc.hex_str([ (u/256).to_u8(), (u%256).to_u8() ]))
+        }
+        i += 1
+        start = i
+    }
+    out.push("\"")
+    out
+}
+
+enum Part { Node(u64), Key(u64,u64), Literal(str) }
+
+pub fn render(doc: Json, root: u64, mode: Render) -> str {
+    let out = ""
+    let pending = Vec.new<Part>()
+    pending.push(.Node(root))
+    loop {
+        let .Some(part) = pending.try_pop() else { break }
+        match part {
+            .Literal(s) => out.push(s),
+            .Key(n,i) => {
+                if doc.nodes[n] is .Object(fields) { out.push(quote(fields[i].key)); out.push(":") }
+            },
+            .Node(n) => match doc.nodes[n] {
+                .Null => out.push("null"),
+                .Bool(b) => out.push(if b { "true" } else { "false" }),
+                .Text(s) => out.push(quote(s)),
+                .Number(x) => {
+                    if !(mode is .Path) && x.to_bits() == 0x8000000000000000u64 { out.push("-0") }
+                    else if !(mode is .Diagnostic) && !x.is_finite() { out.push("null") }
+                    else { out.push(decimal.number(x)) }
+                },
+                .Array(items) => {
+                    out.push("[")
+                    pending.push(.Literal("]"))
+                    let i = items.len()
+                    while i > 0 {
+                        i -= 1
+                        pending.push(.Node(items[i]))
+                        if i != 0 { pending.push(.Literal(",")) }
+                    }
+                },
+                .Object(fields) => {
+                    out.push("{")
+                    pending.push(.Literal("}"))
+                    let order = Vec.new<u64>()
+                    for j in 0..fields.len() { order.push(j) }
+                    std.sort.sort_by_key(mut order, { j => index_order(fields[j].key) })
+                    let i = order.len()
+                    while i > 0 {
+                        i -= 1
+                        pending.push(.Node(fields[order[i]].child))
+                        pending.push(.Key(n,order[i]))
+                        if i != 0 { pending.push(.Literal(",")) }
+                    }
+                },
+            },
+        }
+    }
+    out
+}
