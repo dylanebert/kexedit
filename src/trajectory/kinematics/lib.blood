@@ -37,11 +37,9 @@ fn turned(rotation: math.DQuat, r: math.DVec3, theta: f64) -> math.DQuat {
     math.DQuat { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
 }
 
-/// One resolved hold, SI units, positive dt and unit initial rotation.
-/// Signed travel uses mean speed; the chord integrates direction exactly
-/// in real arithmetic. Their product omits acceleration/turn covariance.
-pub fn step(s: State, input: Input, dt: f64) -> State {
-    let w = input.omega
+struct Turn { chord: math.DVec3, rotation: math.DQuat }
+
+fn geometry(rotation: math.DQuat, w: math.DVec3, dt: f64) -> Turn {
     let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
     let theta = r.length()
     let forward = math.DVec3.new(0.0, 0.0, -1.0)
@@ -51,11 +49,22 @@ pub fn step(s: State, input: Input, dt: f64) -> State {
         let axial = axis.scale(axis.dot(forward))
         axial.add(mid.sub(axial).scale(sinc(theta * 0.5)))
     } else { mid }
-    let travel = (s.speed + 0.5 * input.a * dt) * dt
+    Turn { chord: rotate(rotation, chord), rotation: turned(rotation, r, theta) }
+}
+
+fn finish_step(s: State, t: Turn, a: f64, dt: f64) -> State {
+    let travel = (s.speed + 0.5 * a * dt) * dt
     State {
-        position: s.position.add(rotate(s.rotation, chord).scale(travel))
-        rotation: turned(s.rotation, r, theta)
-        speed: s.speed + input.a * dt
+        position: s.position.add(t.chord.scale(travel))
+        rotation: t.rotation
+        speed: s.speed + a * dt
         distance: s.distance + travel
     }
+}
+
+/// One resolved hold, SI units, positive dt and unit initial rotation.
+/// Signed travel uses mean speed; the chord integrates direction exactly
+/// in real arithmetic. Their product omits acceleration/turn covariance.
+pub fn step(s: State, input: Input, dt: f64) -> State {
+    finish_step(s, geometry(s.rotation, input.omega, dt), input.a, dt)
 }

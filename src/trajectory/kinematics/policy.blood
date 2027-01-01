@@ -43,10 +43,10 @@ fn up_y(q: math.DQuat) -> f64 {
 
 // For signed travel x (m), v1 = 2 rate x - v. Specific energy change
 // plus losses (J/kg) is a x² + b x + height + rolling * rail_length.
-fn coast(s: State, w: math.DVec3, rate: f64, c: Constants, tick: u64) -> f64 fails { Stop } {
-    let probe = step(State {
+fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -> f64 fails { Stop } {
+    let probe = finish_step(State {
         position: math.DVec3.new(0.0, 0.0, 0.0), rotation: s.rotation, speed: 1.0, distance: 0.0
-    }, Input { omega: w, a: 0.0 }, 1.0/rate)
+    }, t, 0.0, 1.0/rate)
     let rise = probe.position.y * rate
     let height = c.g * (c.heart_to_com * (up_y(probe.rotation) - up_y(s.rotation)))
     let v = s.speed
@@ -111,13 +111,15 @@ pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, 
             math.DVec3.new(pitch, yaw, roll)
         }
     }
+    let dt = 1.0/rate
+    let t = geometry(s.rotation, omega, dt)
     let a = match energy {
-        .Free => coast(s, omega, rate, c, tick)?,
+        .Free => coast(s, omega, t, rate, c, tick)?,
         .Driven { target, accel } => {
             let gap = target-v
             if shape is .Geometry(_) { 0.0 } else { sign(gap) * (gap.abs()*rate).minimum(accel) }
         }
     }
     let input = Input { omega, a }
-    (input, step(s, input, 1.0/rate))
+    (input, finish_step(s, t, a, dt))
 }
