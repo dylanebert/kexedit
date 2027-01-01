@@ -1,0 +1,113 @@
+namespace saved
+
+fn fixture(v: u64, body: str) -> str {
+    let head = r#"{"initial":{"position":[1,2,3],"rotation":[0,0,0,1],"speed":12.5},"constants":{"g":10,"heartToCom":0,"mass":500,"friction":0,"drag":0},"version":"#
+    "$head$v,$body}"
+}
+
+fn keyed_text(extra: str) -> str {
+    let v: u64 = if extra == "" { 1 } else { 2 }
+    let body = r#""spans":[{"start":0,"end":8,"normal":[{"tick":0,"value":1,"ease":"hold"}],"lateral":[{"tick":0,"value":0,"ease":"hold"}],"roll":[{"tick":0,"value":0,"ease":"hold"}],"target":[{"tick":0,"value":12.5,"ease":"linear"}],"accel":[{"tick":0,"value":2,"ease":"linear"},{"tick":4,"value":3,"ease":"hold"}]}]"#
+    fixture(v,"$body$extra")
+}
+
+fn rates() -> str {
+    fixture(3,r#""span":{"definition":"body-rates","start":-0,"end":8,"parameters":{"pitchRadPerSecond":0,"yawRadPerSecond":0,"rollRadPerSecond":0}},"energy":{"kind":"driven","target":12.5,"accel":2}"#)
+}
+
+fn handoff() -> str {
+    fixture(4,r#""spans":[{"definition":"forces","start":0,"end":3,"parameters":{"normalG":1,"lateralG":0,"rollRadPerSecond":0}},{"definition":"geometry","start":3,"end":8,"parameters":{"pitchRadPerMeter":0,"yawRadPerMeter":0,"rollRadPerMeter":0}}],"energy":{"kind":"driven","target":12.5,"accel":2}"#)
+}
+
+fn manual() -> str {
+    fixture(6,r#""length":8,"lanes":{"pitch":[{"start":0,"end":8,"quantity":"normalG","values":[1,1,1,1,1,1,1,1]}],"yaw":[{"start":0,"end":8,"quantity":"lateralG","values":[0,0,0,0,0,0,0,0]}],"roll":[{"start":0,"end":8,"quantity":"rollRadPerSecond","values":[0,0,0,0,0,0,0,0]}],"speed":[{"start":0,"end":4,"quantity":"free"},{"start":4,"end":8,"quantity":"speedMps","values":[12.5,12.5,12.5,12.5],"accelerationLimit":[1,2,3,4]}]}"#)
+}
+
+test "all six schemas preserve level cruise across unit and drive handoffs" {
+    let texts = [keyed_text(""),keyed_text(r#","targetTransitions":[]"#),rates(),handoff(),straight().replace("100","8"),manual()]
+    for i in 0..6 {
+        let ride = open_saved_ride(texts[i])?
+        assert version(ride) == i+1
+        let p = solve_ride(ride)?
+        assert p.verdict is .Complete && p.accepted.len() == 8
+        for t in 0..8 {
+            let s = p.accepted[t].end
+            assert s.speed == 12.5 && s.position.x == 1.0 && s.position.y == 2.0 && s.position.z == 3.0-(t+1).to_f64()/8.0
+            let input = sample(ride,t.to_i64())?
+            if i == 3 && t >= 3 { assert input.pitch.quantity == "pitchRadPerMeter" }
+            else if i == 2 { assert input.pitch.quantity == "pitchRadPerSecond" }
+            else { assert input.pitch.quantity == "normalG" && input.pitch.value == 1.0 }
+            if i == 5 && t < 4 || i == 4 { assert input.speed is .Free }
+            else {
+                assert input.speed is .Driven { target,.. } && target == 12.5
+                if i == 5 { assert input.speed is .Driven { accel,.. } && accel == (t-3).to_f64() }
+            }
+        }
+        for t in [-1i64,8i64] {
+            try { let _ = sample(ride,t)?; assert false } catch {
+                kinematics.PrescriptionError { diagnostic } => assert diagnostic == "sample tick: expected an integer in [0, 8)"
+            }
+        }
+    }
+}
+
+fn rejected(text: str) -> str {
+    try { let _ = open_saved_ride(text)? } catch { Invalid { diagnostic } => return std.utf16.utf16_to_utf8_lossy(diagnostic) }
+    assert false
+    ""
+}
+
+test "schema checks precede motion and report the first authored defect" {
+    let text = manual().replace("[1,2,3,4]","[-1,null,3,4]")
+    assert rejected(text) == "ride document lanes.speed[1].accelerationLimit[1]: expected a finite number"
+    assert rejected(text.replace("null","0")) == "ride document lanes.speed[1].accelerationLimit[0]: acceleration limit must be nonnegative"
+    assert rejected(text.replace(r#""start":4"#,r#""start":5"#)) == "ride document lanes.speed[1].start: expected contiguous coverage starting at tick 4"
+    assert rejected(text.replace(r#""quantity":"free""#,r#""values":[],"quantity":"free""#)) == "ride document lanes.speed[0].values: unknown member"
+    let ride = open_saved_ride(manual().replace("normalG","pitchRadPerMeter"))?
+    assert sample(ride,0)?.pitch.quantity == "pitchRadPerMeter"
+    try { let _ = resolve(ride)?; assert false } catch {
+        kinematics.PrescriptionError { diagnostic } => assert diagnostic == "tick 0: unsupported lane combination (pitchRadPerMeter, lateralG, rollRadPerSecond)"
+    }
+    assert rejected(rates().replace("-0","null").replace("body-rates","forces")) == "ride document span.definition: expected body-rates"
+    assert rejected(handoff().replace("geometry","bad").replace(r#""start":3"#,r#""start":4"#)) == "ride document spans[1].start: expected 3"
+}
+
+test "sample expansion precedes tick bounds but compact holds need no intents" {
+    let wide = open_saved_ride(rates().replace("\"end\":8","\"end\":4294967295"))?
+    assert sample(wide,4294967294)?.pitch.value == 0.0
+    let dense = open_saved_ride(keyed_text("").replace("\"end\":8","\"end\":4294967295"))?
+    try { let _ = sample(dense,-1)?; assert false } catch {
+        kinematics.PrescriptionError { diagnostic } => assert diagnostic == "ride intents: cannot materialize 4294967295 ticks"
+    }
+    let huge = keyed_text(r#","targetTransitions":[{"start":1,"end":5,"destination":-1.7e308,"shape":"custom","seed":[0,0,0,0,1],"keys":[{"offset":3,"value":1.7e308}]}]"#)
+        .replace(r#""value":12.5"#,r#""value":1.7e308"#)
+    // At offset 1 the chord is 1.7e308; the seed adds (26/256)*3.4e308.
+    let ride = open_saved_ride(huge)?
+    try { let _ = sample(ride,0)?; assert false } catch {
+        kinematics.PrescriptionError { diagnostic } => assert diagnostic == "target tick 2: nonfinite prescribed speed"
+    }
+}
+
+test "integer key time, exclusive end keys, cubic bias and pinned quartic curvature survive limit splits" {
+    let linear = keyed_text("").replace(r#"12.5,"ease":"linear"}"#,r#"12.5,"ease":"linear"},{"tick":8,"value":20.5,"ease":"hold"}"#)
+    let extra = r#","targetTransitions":[{"start":1,"end":5,"destination":28.5,"shape":"custom","seed":[0,0,0,0,1],"keys":[{"offset":2,"value":18.5}]}],"rollTransitions":[{"start":1,"end":5,"destination":1,"shape":"cubic"}]"#
+    let custom = open_saved_ride(keyed_text(extra))?
+    let cubic = open_saved_ride(keyed_text(r#","targetTransitions":[{"start":1,"end":5,"destination":28.5,"shape":"cubic","bias":1}]"#))?
+    let base = open_saved_ride(linear)?
+    // For seed u^4, pinning the midpoint adds a triangular correction of
+    // 18.5 - (12.5 + 16/16) = 5. All quarter-grid operations are dyadic.
+    let expected = [12.5f64,12.5,15.0625,18.5,20.0625,28.5,28.5,28.5]
+    for t in 0..8 {
+        let step = t.to_i64()
+        assert sample(base,step)?.speed is .Driven { target,.. } && target == 12.5+t.to_f64()
+        let input = sample(custom,step)?
+        assert input.speed is .Driven { target,.. } && target == expected[t]
+        let limit = if t < 4 { 2.0+t.to_f64()/4.0 } else { 3.0 }
+        assert input.speed is .Driven { accel,.. } && accel == limit
+        let u = if t < 1 { 0.0 } else if t > 5 { 1.0 } else { (t-1).to_f64()/4.0 }
+        assert input.roll.value == 3.0*u*u-2.0*u*u*u
+        assert sample(cubic,step)?.speed is .Driven { target,.. } && target == 12.5+16.0*(6.0*u*u-8.0*u*u*u+3.0*u*u*u*u)
+    }
+    assert rejected(keyed_text(extra.replace("[0,0,0,0,1]","null").replace("\"end\":5","\"end\":0"))) == "ride document targetTransitions[0].seed: expected [0, a, b, c, 1] with controls in [0, 1]"
+    assert rejected(linear.replace("\"version\":1","\"version\":2$extra")) == "ride document targetTransitions[0]: conflicts with target interpolation"
+}

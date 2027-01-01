@@ -151,12 +151,11 @@ pub fn shaped(j: codec.Json) -> Document fails { Invalid } {
 }
 
 pub fn prescriptions(d: Document) -> kinematics.Lanes fails { kinematics.PrescriptionError } {
-    if d.length > 4294967295 { fail kinematics.PrescriptionError { diagnostic: "ride samples: authored length exceeds the target index range" } }
+    check_index(d.length)?
     kinematics.ordered_regions(d.length,d.seeds,spans(d.transitions),d.order,d.energy)?
 }
 
 pub fn solve(d: Document) -> kinematics.Prefix fails { kinematics.PrescriptionError, kinematics.EvaluationError } {
     kinematics.check_intent_capacity(d.length)?
-    let intents = kinematics.resolve(d.length,prescriptions(d)?)?
-    kinematics.evaluate_prefix(d.length.to_f64(),d.state.initial,intents,100.0,d.state.constants)?
+    evaluate(d.length,d.state,kinematics.resolve(d.length,prescriptions(d)?)?)?
 }

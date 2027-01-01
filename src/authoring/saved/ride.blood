@@ -1,0 +1,101 @@
+namespace saved
+
+// Opening validates authored data. In particular it never expands a key interval.
+pub enum Ride {
+    Shaped { document: Document }
+    Keyed { version: u64, state: State, length: u64, spans: Vec<KeySpan> }
+    Regions { version: u64, state: State, length: u64, lanes: kinematics.Lanes, extensions: Option<codec.Json> }
+}
+
+pub fn open_saved_ride(text: str) -> Ride fails { Invalid } {
+    let file = envelope(text)?
+    let v = file.version
+    if v == 5 { return .Shaped(shaped(file.fields)?) }
+    if v == 6 { return sampled(file.fields)? }
+    if v <= 2 { return keyed(file.fields,v)? }
+    constant_spans(file.fields,v)?
+}
+
+pub fn version(ride: Ride) -> u64 {
+    match ride { .Shaped(_) => 5, .Keyed { version, .. } => version, .Regions { version, .. } => version }
+}
+
+fn details(ride: Ride) -> (u64,State) {
+    match ride {
+        .Shaped(d) => (d.length,d.state.clone()),
+        .Keyed { length,state,.. } => (length,state.clone()),
+        .Regions { length,state,.. } => (length,state.clone())
+    }
+}
+
+pub fn regions(ride: Ride) -> kinematics.Lanes fails { kinematics.PrescriptionError } {
+    match ride {
+        .Shaped(d) => prescriptions(d)?,
+        .Keyed { length,spans,.. } => {
+            kinematics.check_intent_capacity(length)?
+            expand_keys(spans)?
+        },
+        .Regions { length,lanes,.. } => {
+            check_index(length)?
+            lanes.clone()
+        }
+    }
+}
+
+fn check_index(length: u64) fails { kinematics.PrescriptionError } {
+    if length > 4294967295 { fail kinematics.PrescriptionError { diagnostic: "ride samples: authored length exceeds the target index range" } }
+}
+
+pub fn resolve(ride: Ride) -> Vec<kinematics.Intent> fails { kinematics.PrescriptionError } {
+    let (length,_) = details(ride)
+    kinematics.check_intent_capacity(length)?
+    if ride is .Regions { lanes,.. } { return kinematics.resolve(length,lanes)? }
+    kinematics.resolve(length,regions(ride)?)?
+}
+
+pub fn solve_ride(ride: Ride) -> kinematics.Prefix fails { kinematics.PrescriptionError, kinematics.EvaluationError } {
+    let (length,s) = details(ride)
+    evaluate(length,s,resolve(ride)?)?
+}
+
+fn evaluate(length: u64, s: State, intents: [kinematics.Intent]) -> kinematics.Prefix fails { kinematics.EvaluationError } {
+    kinematics.evaluate_prefix(length.to_f64(),s.initial,intents,100.0,s.constants)?
+}
+
+pub struct Sample { pub pitch: kinematics.Seed, pub yaw: kinematics.Seed, pub roll: kinematics.Seed, pub speed: kinematics.Energy }
+
+fn containing<T>(entries: [kinematics.Region<T>], t: u64) -> u64 {
+    let lo: u64 = 0
+    let hi = entries.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        if entries[mid].end <= t { lo = mid+1 } else { hi = mid }
+    }
+    lo
+}
+
+fn angle_at(entries: [kinematics.Region<kinematics.Angular>], t: u64) -> kinematics.Seed {
+    let i = containing(entries,t)
+    kinematics.Seed { quantity: entries[i].prescription.quantity.clone(), value: kinematics.sample_at(entries[i].prescription.samples,t-entries[i].start) }
+}
+
+fn input_at(lanes: kinematics.Lanes, length: u64, tick: i64) -> Sample fails { kinematics.PrescriptionError } {
+    if tick < 0 || tick.to_u64() >= length { fail kinematics.PrescriptionError { diagnostic: "sample tick: expected an integer in [0, $length)" } }
+    let t = tick.to_u64()
+    let i = containing(lanes.speed,t)
+    let offset = t-lanes.speed[i].start
+    let speed: kinematics.Energy = match lanes.speed[i].prescription {
+        .Free => .Free,
+        .Driven { target,accel } => .Driven { target: kinematics.sample_at(target,offset), accel: kinematics.sample_at(accel,offset) }
+    }
+    Sample { pitch: angle_at(lanes.pitch,t), yaw: angle_at(lanes.yaw,t), roll: angle_at(lanes.roll,t), speed }
+}
+
+pub fn sample(ride: Ride, tick: i64) -> Sample fails { kinematics.PrescriptionError } {
+    let (length,_) = details(ride)
+    if ride is .Regions { lanes,.. } {
+        check_index(length)?
+        return input_at(lanes,length,tick)?
+    }
+    input_at(regions(ride)?,length,tick)?
+}

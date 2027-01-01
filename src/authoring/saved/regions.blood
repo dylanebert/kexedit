@@ -1,0 +1,123 @@
+namespace saved
+
+fn empty_lanes() -> kinematics.Lanes { kinematics.Lanes { pitch: [], yaw: [], roll: [], speed: [] } }
+
+fn angular(mut lanes: kinematics.Lanes, i: u64, start: u64, end: u64, quantity: str, move samples: kinematics.Samples) {
+    let r = kinematics.Region<kinematics.Angular> { start,end,prescription: kinematics.Angular { quantity: quantity.clone(),samples } }
+    if i == 0 { lanes.pitch.push(r) } else if i == 1 { lanes.yaw.push(r) } else { lanes.roll.push(r) }
+}
+
+fn bounds(j: codec.Json, n: u64, at: str, cursor: u64) -> u64 fails { Invalid } {
+    let start = tick(j,get(j,n,"start"),"$at.start")?.to_u64()
+    let end = tick(j,get(j,n,"end"),"$at.end")?.to_u64()
+    if start != cursor { fail invalid("$at.start","expected $cursor") }
+    if end <= start { fail invalid("$at.end","expected end after start") }
+    end
+}
+
+fn span_list(j: codec.Json) -> Vec<u64> fails { Invalid } {
+    if j.nodes[get(j,j.root,"spans")] is .Array(items) && items.len() > 0 { return items.clone() }
+    fail invalid("spans","expected at least one span")
+}
+
+fn constant_spans(j: codec.Json, v: u64) -> Ride fails { Invalid } {
+    let root = j.root
+    let key = if v == 3 { "span" } else { "spans" }
+    fields(j,root,"root",["version","initial","constants",key.clone(),"energy"],[])?
+    let s = state(j)?
+    let items: Vec<u64> = if v == 3 { [get(j,root,key)] } else { span_list(j)? }
+    let lanes = empty_lanes()
+    let length: u64 = 0
+    for i in 0..items.len() {
+        let n = items[i]
+        let at = if v == 3 { "span" } else { "spans[$i]" }
+        fields(j,n,at,["definition","start","end","parameters"],[])?
+        let definition = name(j,get(j,n,"definition"))
+        if v == 3 {
+            if definition != "body-rates" { fail invalid("span.definition","expected body-rates") }
+            if !(j.nodes[get(j,n,"start")] is .Number(x) && x == 0.0) { fail invalid("span.start","expected tick 0") }
+        }
+        let end = bounds(j,n,at,length)?
+        let names: Vec<str> = if v == 3 { ["pitchRadPerSecond","yawRadPerSecond","rollRadPerSecond"] }
+            else if definition == "forces" { ["normalG","lateralG","rollRadPerSecond"] }
+            else if definition == "geometry" { ["pitchRadPerMeter","yawRadPerMeter","rollRadPerMeter"] }
+            else { fail invalid("$at.definition","expected forces or geometry") }
+        let p = get(j,n,"parameters")
+        fields(j,p,"$at.parameters",names,[])?
+        for k in 0..3 {
+            let value = finite(j,get(j,p,names[k]),"$at.parameters.${names[k]}")?
+            angular(mut lanes,k,length,end,names[k],.Scalar(value))
+        }
+        length = end
+    }
+    let speed: kinematics.Speed = match energy(j,get(j,root,"energy"))? {
+        .Free => .Free,
+        .Driven { target,accel } => .Driven { target: .Scalar(target),accel: .Scalar(accel) }
+    }
+    lanes.speed.push(kinematics.Region<kinematics.Speed> { start: 0,end: length,prescription: speed })
+    .Regions { version: v,state: s,length,lanes,extensions: .None }
+}
+
+fn limit(j: codec.Json, n: u64, count: u64, at: str) -> kinematics.Samples fails { Invalid } {
+    let reason = "acceleration limit must be nonnegative"
+    if j.nodes[n] is .Array(_) {
+        let values = tuple(j,n,at,count)?
+        for i in 0..count { if values[i] < 0.0 { fail invalid("$at[$i]",reason) } }
+        return .PerTick(values)
+    }
+    let value = finite(j,n,at)?
+    if value < 0.0 { fail invalid(at,reason) }
+    .Scalar(value)
+}
+
+fn sampled(j: codec.Json) -> Ride fails { Invalid } {
+    let root = j.root
+    fields(j,root,"root",["version","initial","constants","length","lanes"],["extensions"])?
+    let s = state(j)?
+    let length = tick(j,get(j,root,"length"),"length")?.to_u64()
+    if length == 0 { fail invalid("length","expected a positive tick length") }
+    let source = get(j,root,"lanes")
+    let names = ["pitch","yaw","roll","speed"]
+    fields(j,source,"lanes",names,[])?
+    let lanes = empty_lanes()
+    for k in 0..4 {
+        let at = "lanes.${names[k]}"
+        let .Array(items) = j.nodes[get(j,source,names[k])] else { fail invalid(at,"expected an array") }
+        let options: Vec<str> = match k {
+            0 => ["normalG","pitchRadPerSecond","pitchRadPerMeter"],
+            1 => ["lateralG","yawRadPerSecond","yawRadPerMeter"],
+            2 => ["rollRadPerSecond","rollRadPerMeter"],
+            _ => ["speedMps","free"]
+        }
+        let cursor: u64 = 0
+        for i in 0..items.len() {
+            let path = "$at[$i]"
+            let n = items[i]
+            if !(j.nodes[n] is .Object(_)) { fail invalid(path,"expected an object") }
+            let q = match member(j,n,"quantity") { .Some(id) => name(j,id), .None => "" }
+            if !options.contains(q) { fail invalid("$path.quantity","expected ${std.text.join(options,", ")}") }
+            let required: Vec<str> = match q {
+                "free" => ["start","end","quantity"],
+                "speedMps" => ["start","end","quantity","values","accelerationLimit"],
+                _ => ["start","end","quantity","values"]
+            }
+            fields(j,n,path,required,[])?
+            let start = tick(j,get(j,n,"start"),"$path.start")?.to_u64()
+            let end = tick(j,get(j,n,"end"),"$path.end")?.to_u64()
+            if start != cursor { fail invalid("$path.start","expected contiguous coverage starting at tick $cursor") }
+            if end <= start || end > length { fail invalid("$path.end","expected end after start and at most length") }
+            cursor = end
+            if q == "free" {
+                lanes.speed.push(kinematics.Region<kinematics.Speed> { start,end,prescription: .Free })
+            } else {
+                let values = tuple(j,get(j,n,"values"),"$path.values",end-start)?
+                if k == 3 {
+                    let accel = limit(j,get(j,n,"accelerationLimit"),end-start,"$path.accelerationLimit")?
+                    lanes.speed.push(kinematics.Region<kinematics.Speed> { start,end,prescription: .Driven { target: .PerTick(values),accel } })
+                } else { angular(mut lanes,k,start,end,q,.PerTick(values)) }
+            }
+        }
+        if cursor != length { fail invalid(at,"missing coverage at tick $cursor") }
+    }
+    .Regions { version: 6,state: s,length,lanes,extensions: extensions(j)? }
+}

@@ -1,0 +1,92 @@
+namespace saved
+
+// Avoid overflowing b-a across zero and preserve precision near either endpoint.
+fn mix(a: f64, b: f64, t: f64) -> f64 {
+    if (a > 0.0 && b > 0.0) || (a < 0.0 && b < 0.0) || (a == 0.0 && b == 0.0) {
+        if t <= 0.5 { return a+t*(b-a) }
+        return b+(1.0-t)*(a-b)
+    }
+    (1.0-t)*a+t*b
+}
+
+fn quartic(p: [f64], u: f64) -> f64 {
+    let a = mix(p[0],p[1],u)
+    let b = mix(p[1],p[2],u)
+    let c = mix(p[2],p[3],u)
+    let d = mix(p[3],p[4],u)
+    let e = mix(a,b,u)
+    let f = mix(b,c,u)
+    let g = mix(c,d,u)
+    mix(mix(e,f,u),mix(f,g,u),u)
+}
+
+fn value_at(a: Key, b: Key, t: u64, mut pin: u64) -> f64 fails { kinematics.PrescriptionError } {
+    if t == a.tick || a.ease is .Hold { return a.value }
+    let offset = t-a.tick
+    let duration = b.tick-a.tick
+    let u = offset.to_f64()/duration.to_f64()
+    if a.ease is .Cubic(bias) {
+        let edge = u*(1.0-u)
+        return mix(a.value,b.value,u*u*(3.0-2.0*u)+3.0*bias*(edge*edge))
+    }
+    if a.ease is .Custom { seed,pins } {
+        let progress = quartic(seed,u)
+        if pins.len() == 0 { return mix(a.value,b.value,progress) }
+        while pin < pins.len() && pins[pin].offset < offset { pin += 1 }
+        if pin < pins.len() && pins[pin].offset == offset { return pins[pin].value }
+        let left = if pin == 0 { Pin { offset: 0,value: a.value } } else { pins[pin-1] }
+        let right = if pin == pins.len() { Pin { offset: duration,value: b.value } } else { pins[pin] }
+        let f = (offset-left.offset).to_f64()/(right.offset-left.offset).to_f64()
+        let chord = mix(left.value,right.value,f)
+        // Retain the seed's departure from its local chord between pins.
+        let delta = progress-mix(quartic(seed,left.offset.to_f64()/duration.to_f64()),quartic(seed,right.offset.to_f64()/duration.to_f64()),f)
+        let x = -delta*a.value
+        let y = delta*b.value
+        let value = if (x+y).is_finite() { chord+(x+y) } else { (chord+x)+y }
+        if !value.is_finite() { fail kinematics.PrescriptionError { diagnostic: "target tick $t: nonfinite prescribed speed" } }
+        return value
+    }
+    mix(a.value,b.value,u)
+}
+
+// Keyed speed limits are dense even when the corresponding target is held.
+fn interval(keys: [Key], i: u64, start: u64, end: u64, dense: bool, mut pin: u64) -> kinematics.Samples fails { kinematics.PrescriptionError } {
+    if !dense && (i+1 == keys.len() || keys[i].ease is .Hold) { return .Scalar(keys[i].value) }
+    let values = Vec.with_capacity<f64>(end-start)
+    for t in start..end {
+        if i+1 == keys.len() { values.push(keys[i].value) }
+        else { values.push(value_at(keys[i],keys[i+1],t,mut pin)?) }
+    }
+    .PerTick(values)
+}
+
+fn expand_keys(spans: [KeySpan]) -> kinematics.Lanes fails { kinematics.PrescriptionError } {
+    let lanes = empty_lanes()
+    let labels = ["normalG","lateralG","rollRadPerSecond"]
+    for span in spans {
+        for k in 0..4 {
+            let split: u64 = 0
+            for i in 0..span.keys[k].len() {
+                let start = span.keys[k][i].tick
+                let end = if i+1 < span.keys[k].len() { span.keys[k][i+1].tick } else { span.end }
+                let pin: u64 = 0
+                while start < end {
+                    if k < 3 {
+                        angular(mut lanes,k,start,end,labels[k],interval(span.keys[k],i,start,end,false,mut pin)?)
+                        break
+                    }
+                    // Speed regions split at either a target or a limit key. Neither
+                    // interpolation restarts at a split owned by the other lane.
+                    while split+1 < span.keys[4].len() && span.keys[4][split+1].tick <= start { split += 1 }
+                    let edge = if split+1 < span.keys[4].len() && span.keys[4][split+1].tick < end { span.keys[4][split+1].tick } else { end }
+                    let target = interval(span.keys[k],i,start,edge,false,mut pin)?
+                    let limit_pin: u64 = 0
+                    let accel = interval(span.keys[4],split,start,edge,true,mut limit_pin)?
+                    lanes.speed.push(kinematics.Region<kinematics.Speed> { start,end: edge,prescription: .Driven { target,accel } })
+                    start = edge
+                }
+            }
+        }
+    }
+    lanes
+}
