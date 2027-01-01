@@ -1,0 +1,181 @@
+namespace saved
+
+// GraphSerializer revisions 2–7. Ports, not entity handles, identify edges.
+pub struct GraphError { pub diagnostic: str = "Invalid legacy ride" }
+pub struct GraphKey {
+    pub at: f64, pub value: f64, pub incoming: u32, pub outgoing: u32
+    pub in_slope: f64, pub out_slope: f64, pub in_weight: f64, pub out_weight: f64
+}
+pub struct GraphDuration { pub unit: u32, pub length: f64 }
+pub struct GraphNode {
+    pub kind: u32, pub point: Vec<f64>, pub overrides: u8, pub duration: Option<GraphDuration>
+    pub inputs: Vec<u32>, pub outputs: Vec<u32>, pub keys: Vec<Vec<GraphKey>>
+}
+pub struct GraphEdge { pub source: u32, pub target: u32 }
+pub struct LegacyGraph {
+    pub revision: u32, pub nodes: Vec<GraphNode>, pub edges: Vec<GraphEdge>
+    pub state: State, pub route: Vec<u64>, pub omitted_bridge: Option<u64>, pub warning: str
+}
+
+fn graph_word(mut r: std.bytes.Reader) -> u32 fails { GraphError } {
+    let .Some(x) = r.u32_le() else { fail GraphError {} }
+    x
+}
+
+fn skip_bytes(mut r: std.bytes.Reader, n: u64) fails { GraphError } {
+    if r.skip(n) is .None { fail GraphError {} }
+}
+
+fn graph_float(b: [u8], at: u64) -> f64 {
+    std.f32.from_bits(std.bytes.load_u32_le(b,at)).to_f64()
+}
+
+fn anchor_ports(mut r: std.bytes.Reader) -> Vec<u32> fails { GraphError } {
+    let ids = Vec.new<u32>()
+    let count = graph_word(mut r)?.to_u64()
+    for _ in 0..count {
+        let .Some(port) = r.take(132) else { fail GraphError {} }
+        if std.bytes.load_u32_le(port,4) == 0 { ids.push(std.bytes.load_u32_le(port,0)) }
+    }
+    ids
+}
+
+fn graph_node(mut r: std.bytes.Reader, revision: u32) -> GraphNode fails { GraphError } {
+    if revision >= 6 { skip_bytes(mut r,4)? }
+    let .Some(header) = r.take(36) else { fail GraphError {} }
+    let kind = std.bytes.load_u32_le(header,8)
+    let .Some(p) = r.take(120) else { fail GraphError {} }
+    let point = Vec.new<f64>()
+    for i in 0..29 { point.push(graph_float(p,i*4)) }
+    let flags = graph_word(mut r)?
+    if flags > 255 { fail GraphError {} }
+    if flags & 0x83 != 0 { skip_bytes(mut r,1)? }
+    let overrides = 0u8
+    if flags & 4 != 0 {
+        let .Some(bits) = r.u8() else { fail GraphError {} }
+        overrides = bits
+    }
+    if flags & 8 != 0 { skip_bytes(mut r,4)? }
+    if flags & 16 != 0 { skip_bytes(mut r,20)? }
+    let duration: Option<GraphDuration> = .None
+    if flags & 32 != 0 {
+        let unit = graph_word(mut r)?
+        duration = .Some(GraphDuration { unit, length: std.f32.from_bits(graph_word(mut r)?).to_f64() })
+    }
+    if flags & 64 != 0 { skip_bytes(mut r,512)? }
+    let inputs = anchor_ports(mut r)?
+    let outputs = anchor_ports(mut r)?
+    let keys = Vec.new<Vec<GraphKey>>()
+    for _ in 0..9 {
+        let lane = Vec.new<GraphKey>()
+        let count = graph_word(mut r)?.to_u64()
+        for _ in 0..count {
+            let .Some(k) = r.take(48) else { fail GraphError {} }
+            lane.push(GraphKey { at: graph_float(k,4), value: graph_float(k,8),
+                incoming: std.bytes.load_u32_le(k,12), outgoing: std.bytes.load_u32_le(k,16),
+                in_slope: graph_float(k,28), out_slope: graph_float(k,32),
+                in_weight: graph_float(k,36), out_weight: graph_float(k,40) })
+        }
+        keys.push(lane)
+    }
+    if revision >= 4 {
+        let styles = graph_word(mut r)?.to_u64()
+        skip_bytes(mut r,48*styles)?
+    }
+    GraphNode { kind, point, overrides, duration, inputs, outputs, keys }
+}
+
+fn successor(node: GraphNode, links: Map<u32,u64>) -> Option<u64> {
+    if node.outputs.is_empty() { return .None }
+    links.lookup(node.outputs[0])
+}
+
+// Warning before any optional reconstruction. A disconnected supported section
+// takes precedence even if the chosen route ends at a bridge.
+pub fn decode_graph(bytes: [u8]) -> LegacyGraph fails { GraphError } {
+    let r = std.bytes.Reader.new(bytes)
+    let revision = graph_word(mut r)?
+    if revision < 2 || revision > 7 { fail GraphError {} }
+    if revision >= 3 { skip_bytes(mut r,48)? }
+    let nodes = Vec.new<GraphNode>()
+    let owners = Map.new<u32,u64>()
+    let count = graph_word(mut r)?.to_u64()
+    let sections = 0u64
+    for i in 0..count {
+        let node = graph_node(mut r,revision)?
+        for id in node.inputs {
+            if owners.contains(id) { fail GraphError {} }
+            owners.insert(id,i)
+        }
+        if node.kind <= 1 { sections += 1 }
+        nodes.push(node)
+    }
+    let edges = Vec.new<GraphEdge>()
+    let links = Map.new<u32,u64>()
+    let n = graph_word(mut r)?.to_u64()
+    for _ in 0..n {
+        let .Some(e) = r.take(16) else { fail GraphError {} }
+        let source = std.bytes.load_u32_le(e,4)
+        let target = std.bytes.load_u32_le(e,8)
+        edges.push(GraphEdge { source, target })
+        let .Some(to) = owners.lookup(target) else { continue }
+        if links.lookup(source) is .Some(old) && nodes[old].kind <= 1 { continue }
+        links.insert(source,to)
+    }
+    if !r.is_empty() { fail GraphError {} }
+    let index = count
+    for node in nodes {
+        if node.kind == 4 && successor(node,links) is .Some(to) && nodes[to].kind <= 1 {
+            index = to
+            break
+        }
+    }
+    if index == count { fail GraphError { diagnostic: "No supported route starts at a legacy anchor" } }
+    let route = Vec.new<u64>()
+    let seen = Set.new<u64>()
+    let omitted_bridge: Option<u64> = .None
+    let warning = "The path may differ substantially from the legacy ride."
+    let partial = "Only part of the legacy ride was imported."
+    loop {
+        let node = nodes[index]
+        let next = successor(node,links)
+        if node.kind > 1 || !seen.insert(index) {
+            if node.kind == 7 && next is .None && route.len() == sections {
+                omitted_bridge = .Some(index)
+                warning = "The path may differ substantially. Closing bridge omitted."
+            } else { warning = partial }
+            break
+        }
+        let .Some(d) = node.duration else { fail GraphError {} }
+        if d.unit > 1 || !d.length.is_finite() || d.length <= 0.0 { fail GraphError {} }
+        route.push(index)
+        let .Some(to) = next else { break }
+        index = to
+    }
+    if route.len() != sections { warning = partial }
+    let state = graph_state(nodes[route[0]].point)?
+    LegacyGraph { revision, nodes, edges, state, route, omitted_bridge, warning }
+}
+
+// PointData: position, direction, lateral, normal. Both exporters mirror X;
+// reflect local right too, so the resulting frame remains right-handed.
+fn graph_state(p: [f64]) -> State fails { GraphError } {
+    for i in [0u64,1,2,13,26,27,28] { if !p[i].is_finite() { fail GraphError {} } }
+    let (a,b,c) = (p[6],p[7],p[8])
+    let (d,e,f) = (-p[9],-p[10],-p[11])
+    let (g,h,i) = (-p[3],-p[4],-p[5])
+    let (x,y,z,w) = if a+e+i > 0.0 { (f-h,g-c,b-d,1.0+a+e+i) }
+        else if a > e && a > i { (1.0+a-e-i,b+d,c+g,f-h) }
+        else if e > i { (b+d,1.0-a+e-i,f+h,g-c) }
+        else { (c+g,f+h,1.0-a-e+i,b-d) }
+    let norm = (x*x+y*y+z*z+w*w).sqrt()
+    if !norm.is_finite() || norm < 1.99 { fail GraphError {} }
+    let initial = kinematics.State {
+        position: math.DVec3.new(-p[0],p[1],p[2]), distance: 0.0, speed: p[13],
+        rotation: math.DQuat { x: x/norm, y: -y/norm, z: -z/norm, w: w/norm }
+    }
+    // Resistance multiplies v³ in specific power; v6 stores the force coefficient.
+    let constants = kinematics.Constants { g: 9.80665, mass: 500.0, friction: p[27],
+        drag: 500.0*p[28], heart_to_rail: .Some(-p[26]), heart_to_com: -0.9*p[26] }
+    State { initial, constants }
+}

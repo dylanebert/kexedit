@@ -1,0 +1,115 @@
+namespace saved
+
+// Write in GraphSerializer.SerializeNode order, including ignored editor data.
+fn graph_fixture(rev: u32, kinds: [u32], edges: [u32]) -> std.bytes.Bytes {
+    let b = std.bytes.Bytes.new()
+    b.push_u32_le(rev)
+    if rev >= 3 { for _ in 0..12 { b.push_u32_le(0) } }
+    b.push_u32_le(kinds.len().to_u32())
+    for i in 0..kinds.len() {
+        let id = i.to_u32()*10
+        if rev >= 6 { b.push_u32_le(id) }
+        b.push_u64_le(999)
+        b.push_u32_le(kinds[i])
+        for _ in 0..6 { b.push_u32_le(0) }
+        // +X forward, +Z right, -Y normal. Mirroring X yields -X forward.
+        for x in [2.0f32,3.0,4.0, 1.0,0.0,0.0, 0.0,0.0,1.0, 0.0,-1.0,0.0, 0.0,10.0,50.0,1.0] { b.push_u32_le(x.to_bits()) }
+        for _ in 0..10 { b.push_u32_le(0) }
+        for x in [2.0f32,0.125,0.25,0.0] { b.push_u32_le(x.to_bits()) }
+        b.push_u32_le(255)
+        b.push_byte(7)
+        b.push_byte(1)
+        for _ in 0..6 { b.push_u32_le(0) }
+        b.push_u32_le(0)
+        b.push_u32_le(0x3f800000)
+        for _ in 0..64 { b.push_u64_le(0) }
+        for port in [id+1,id+2] {
+            b.push_u32_le(1)
+            b.push_u32_le(port)
+            for _ in 0..16 { b.push_u64_le(0) }
+        }
+        for lane in 0..9 {
+            b.push_u32_le(1)
+            for field in 0..12 { b.push_u32_le((lane*100+field).to_f32().to_bits()) }
+        }
+        if rev >= 4 { b.push_u32_le(1); for _ in 0..6 { b.push_u64_le(0) } }
+    }
+    b.push_u32_le((edges.len()/2).to_u32())
+    for i in 0..(edges.len()/2) {
+        for x in [999u32,edges[2*i]*10+2,edges[2*i+1]*10+1,999] { b.push_u32_le(x) }
+    }
+    b
+}
+
+fn rejected_graph(b: [u8]) -> str {
+    try { let _ = decode_graph(b)? } catch { GraphError { diagnostic } => return diagnostic }
+    "accepted"
+}
+
+test "graph revisions 2 through 7: complete records only, including ignored arrays" {
+    for rev in 2..8 {
+        let b = graph_fixture(rev.to_u32(),[1,4],[1,0])
+        let g = decode_graph(b)?
+        assert g.route == [0u64] && g.revision == rev.to_u32()
+        let n = g.nodes[0]
+        assert n.overrides == 1 && n.duration is .Some(d) && d.unit == 0 && d.length == 1.0
+        for lane in 0..9 {
+            let k = n.keys[lane][0]
+            let base = (lane*100).to_f64()
+            assert k.at == base+1.0 && k.value == base+2.0
+            assert k.in_slope == base+7.0 && k.out_slope == base+8.0 && k.in_weight == base+9.0 && k.out_weight == base+10.0
+        }
+        if rev == 7 {
+            let r = std.bytes.Reader.new(b)
+            for i in 0..b.len() {
+                let .Some(prefix) = r.take(i) else { assert false; return }
+                assert rejected_graph(prefix) == "Invalid legacy ride"
+                let _ = r.seek(0)
+            }
+        }
+        b.push_byte(0)
+        assert rejected_graph(b) == "Invalid legacy ride"
+    }
+}
+
+test "graph rejects duplicate input owners, illegal flags, impossible counts and invalid route fields" {
+    // Revision 5: 56-byte preamble, 36-byte header, 120-byte point,
+    // flags + two bytes + selection + curve + duration + path, then ports.
+    let b = graph_fixture(5,[1,4],[1,0])
+    for at in [52u64,92,144,196,200,204,212,242,246,762] {
+        let changed = b.clone()
+        changed.put_u32_le(at,0xffffffff)
+        assert rejected_graph(changed) == "Invalid legacy ride"
+    }
+    b.put_u32_le(766,11)
+    assert rejected_graph(b) == "Invalid legacy ride"
+}
+
+test "graph warnings distinguish cycle, unsupported tail, disconnected section and terminal bridge" {
+    let partial = "Only part of the legacy ride was imported."
+    let clean = "The path may differ substantially from the legacy ride."
+    for edges in [[0u32,1,0,2],[0u32,2,0,1]] {
+        let g = decode_graph(graph_fixture(5,[4,5,1],edges))?
+        assert g.route == [2u64] && g.warning == clean
+    }
+    let cycle = decode_graph(graph_fixture(5,[4,1,0],[0,2,2,1,1,2]))?
+    assert cycle.route == [2u64,1] && cycle.warning == partial
+    let bridge = decode_graph(graph_fixture(5,[4,1,7],[0,1,1,2]))?
+    assert bridge.omitted_bridge == .Some(2) && bridge.warning == "The path may differ substantially. Closing bridge omitted."
+    let missing = decode_graph(graph_fixture(5,[4,1,7,0],[0,1,1,2]))?
+    assert missing.omitted_bridge == .None && missing.warning == partial
+    assert decode_graph(graph_fixture(5,[4,1,2],[0,1,1,2]))?.warning == partial
+    assert rejected_graph(graph_fixture(5,[4,7],[0,1])) == "No supported route starts at a legacy anchor"
+}
+
+test "graph initial state reflects world X, preserves up and converts specific losses" {
+    let s = decode_graph(graph_fixture(5,[4,0],[0,1]))?.state
+    let p = s.initial.position
+    assert p.x == -2.0 && p.y == 3.0 && p.z == 4.0 && s.initial.speed == 10.0
+    let q = s.initial.rotation
+    // Quarter turn around +Y: 2wy = 1. sqrt, division, square: < 5 binary64 ulps.
+    assert q.x == 0.0 && q.z == 0.0 && (2.0*q.w*q.y-1.0).abs() < 1.2e-15
+    let c = s.constants
+    assert c.heart_to_rail == .Some(-2.0) && c.heart_to_com == -1.8
+    assert c.drag/c.mass == 0.25 && c.friction == 0.125
+}
