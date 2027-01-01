@@ -62,13 +62,21 @@ fn interpolate_span(rows: [f32], i: u64, h: f64, t: f64) -> [f32; 8] {
     [p.x.to_f32(), p.y.to_f32(), p.z.to_f32(), 0.0, q.x.to_f32(), q.y.to_f32(), q.z.to_f32(), q.w.to_f32()]
 }
 
+// Called before the last moving span. Station sums can round away motion.
+fn next_moving(rows: [f32], j: u64) -> u64 {
+    let k = j+1
+    while distance(rows,k) == distance(rows,k+1) { k += 1 }
+    k
+}
+
 // Exact validated prefix, including tick zero. The authored length still
 // determines the tick budget even if only a short prefix was accepted.
 pub fn spatial_path(authored: u64, rows: [f32], spacing: f64 = 0.5) -> Option<Path> fails { CapacityError } {
     let .Some(_) = execution_capacity(authored, rows, spacing)? else { return .None }
     let ticks = rows.len()/16
     let stations = Vec.filled<f64>(ticks, 0.0)
-    let spans = Vec.new<u64>()
+    let first = ticks
+    let last = 0u64
     let order: f64 = -1.0
     let start: f64 = 1.0
     let end: f64 = 1.0
@@ -77,25 +85,26 @@ pub fn spatial_path(authored: u64, rows: [f32], spacing: f64 = 0.5) -> Option<Pa
         stations[i] = stations[i-1]+d.abs()
         if d == 0.0 { continue }
         end = if d > 0.0 { 1.0 } else { -1.0 }
-        if spans.len() == 0 { start = end }
+        if first == ticks { first = i-1; start = end }
         if d > 0.0 { order = 1.0 }
-        spans.push(i-1)
+        last = i-1
     }
     let length = stations[ticks-1]
     let count = (length/spacing).ceil().to_u64()+1
     let poses = Vec.filled<[f32; 8]>(count, [0.0; 8])
-    if spans.len() == 0 {
+    if first == ticks {
         order = 1.0
         for i in 0..8 { poses[0][i] = rows[i] }
         poses[0][3] = 0.0
     } else {
-        let k: u64 = 0
+        let j = first
         for i in 0..count {
             let s = knot(i, spacing, length)
-            while k+1 < spans.len() && stations[spans[k]+1] < s { k = k+1 }
+            while j < last && stations[j+1] < s { j = next_moving(rows,j) }
             // Only a gap at an interior knot selects the departing frame.
-            if k+1 < spans.len() && stations[spans[k]+1] == s && spans[k+1] > spans[k]+1 { k = k+1 }
-            let j = spans[k]
+            if j < last && stations[j+1] == s && distance(rows,j+1) == distance(rows,j+2) {
+                j = next_moving(rows,j)
+            }
             let h = stations[j+1]-stations[j]
             let t = if h == 0.0 { 0.0 } else { (s-stations[j])/h }
             poses[i] = interpolate_span(rows, j, h, t)
