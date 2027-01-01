@@ -1,0 +1,50 @@
+namespace kinematics
+
+@derive(Copy)
+pub struct Intent { pub shape: Shape, pub energy: Energy }
+
+pub struct Accepted { pub input: Input, pub end: State }
+
+@derive(Copy)
+pub enum Verdict {
+    Complete,
+    Stalled { tick: u64, need: f64, have: f64 },
+    UnsatisfiableSpeedMagnitude { tick: u64, need: f64, have: f64 }
+}
+
+@derive(Copy)
+pub enum EvaluationError { Length, Rate, GeometryCruise, NonfiniteForceRate }
+
+pub struct Prefix {
+    pub length: u64
+    pub initial: State
+    pub rate: f64
+    pub constants: Constants
+    pub accepted: Vec<Accepted>
+    pub verdict: Verdict
+}
+
+// The diagnostic trace can inspect partial work even on an evaluation error.
+// The motion boundary returns no trajectory in that case.
+fn march(initial: State, intents: [Intent], rate: f64, c: Constants, mut accepted: Vec<Accepted>) -> Verdict fails { EvaluationError } {
+    for i in 0..intents.len() {
+        let s = if i == 0 { initial } else { accepted[i-1].end }
+        let intent = intents[i]
+        let (input, end) = try { advance(s, intent.shape, intent.energy, rate, c, i)? } catch {
+            Stop.GeometryCruise => fail .GeometryCruise,
+            Stop.NonfiniteForceRate => fail .NonfiniteForceRate,
+            Stop.SpeedMagnitude { tick, need, have } => return .UnsatisfiableSpeedMagnitude { tick, need, have },
+            Stop.Energy { tick, need, have } => return .Stalled { tick, need, have }
+        }
+        accepted.push(Accepted { input, end })
+    }
+    .Complete
+}
+
+pub fn evaluate_prefix(length: f64, initial: State, intents: [Intent], rate: f64, c: Constants) -> Prefix fails { EvaluationError } {
+    if intents.len() == 0 || length != intents.len().to_f64() { fail .Length }
+    if !rate.is_finite() || rate <= 0.0 { fail .Rate }
+    let accepted = Vec.new<Accepted>()
+    let verdict = march(initial, intents, rate, c, mut accepted)?
+    Prefix { length: intents.len(), initial: initial.clone(), rate, constants: c, accepted, verdict }
+}

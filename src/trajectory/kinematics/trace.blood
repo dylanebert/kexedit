@@ -45,7 +45,7 @@ pub fn policy_trace(src: [f64], mut rows: [f64]) -> u32 {
         speed: src[14], distance: src[15]
     }
     store(mut rows, 5, s)
-    rows[0] = 0.0
+    let intents = Vec.new<Intent>()
     rows[1] = 0.0
     for i in 0..((src.len()-16)/7) {
         let j = 16+i*7
@@ -53,26 +53,36 @@ pub fn policy_trace(src: [f64], mut rows: [f64]) -> u32 {
         let shape: Shape = if src[j] == 0.0 { .Rates(v) } else if src[j] == 1.0 { .Geometry(v) }
             else { .Forces { normal: v.x, lateral: v.y, roll: v.z } }
         let energy: Energy = if src[j+4] == 0.0 { .Free } else { .Driven { target: src[j+5], accel: src[j+6] } }
-        let (input, end) = try { advance(s, shape, energy, src[0], c, i)? } catch {
-            Stop.GeometryCruise => { rows[1] = 5.0; return 1 },
-            Stop.NonfiniteForceRate => { rows[1] = 5.0; return 2 },
-            Stop.SpeedMagnitude { tick, need, have } => {
+        intents.push(Intent { shape, energy })
+    }
+    let accepted = Vec.new<Accepted>()
+    let tag: u32 = try {
+        match march(s, intents, src[0], c, mut accepted)? {
+            .Complete => {},
+            .UnsatisfiableSpeedMagnitude { tick, need, have } => {
                 rows[1] = 2.0; rows[2] = tick.to_f64(); rows[3] = need; rows[4] = have
-                return 0
             },
-            Stop.Energy { tick, need, have } => {
+            .Stalled { tick, need, have } => {
                 rows[1] = 1.0; rows[2] = tick.to_f64(); rows[3] = need; rows[4] = have
-                return 0
             }
         }
+        0
+    } catch {
+        EvaluationError.GeometryCruise => 1,
+        EvaluationError.NonfiniteForceRate => 2,
+        EvaluationError.Length => 3,
+        EvaluationError.Rate => 4
+    }
+    if tag != 0 { rows[1] = 5.0 }
+    rows[0] = accepted.len().to_f64()
+    for i in 0..accepted.len() {
+        let input = accepted[i].input
         let k = 14+i*13
         rows[k] = input.omega.x
         rows[k+1] = input.omega.y
         rows[k+2] = input.omega.z
         rows[k+3] = input.a
-        s = end
-        store(mut rows, k+4, s)
-        rows[0] = (i+1).to_f64()
+        store(mut rows, k+4, accepted[i].end)
     }
-    0
+    tag
 }

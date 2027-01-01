@@ -1,0 +1,83 @@
+namespace kinematics
+
+test "source guards precede even an immediate evaluation error" {
+    let zero = math.DVec3.new(0.0, 0.0, 0.0)
+    let s = State { position: zero, rotation: math.DQuat {}, speed: 0.0, distance: 0.0 }
+    let c = Constants { g: 10.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0, mass: 1.0 }
+    let intents = Vec.new<Intent>()
+    for i in 0..6 {
+        if i == 1 { intents.push(Intent { shape: .Geometry(zero), energy: .Free }) }
+        let length = if i == 0 { 0.0 } else if i == 1 { 1.5 } else if i == 2 { 2.0 } else { 1.0 }
+        let rate = if i == 4 { -1.0 } else if i == 5 { 1e308*c.g } else { 0.0 }
+        let _result = try { evaluate_prefix(length, s, intents, rate, c)? } catch {
+            EvaluationError.Length => { assert i < 3; continue },
+            EvaluationError.Rate => { assert i >= 3; continue },
+            EvaluationError.GeometryCruise => { assert false; continue },
+            EvaluationError.NonfiniteForceRate => { assert false; continue }
+        }
+        assert false
+    }
+}
+
+// All nonempty words through five ticks, including arbitrary tails after a stop.
+// Level, 1 Hz, g=16 m/s², unit rolling coefficient: a moving coast loses
+// 16 m/s in one second (cancel travel in specific work), rest cannot launch.
+// Drives reach either endpoint exactly. Below 5 m/s force fails before
+// conversion; above it the requested normal load overflows binary64.
+test "first refusal or error decides the whole prefix" {
+    let zero = math.DVec3.new(0.0, 0.0, 0.0)
+    let c = Constants { g: 16.0, heart_to_com: 0.0, friction: 1.0, drag: 0.0, mass: 1.0 }
+    for band in 0..2 {
+        let base = band.to_f64()*8.0
+        let initial = State { position: zero, rotation: math.DQuat {}, speed: base, distance: 0.0 }
+        let count: u64 = 1
+        for n in 1..6 {
+            count = count*5
+            for word in 0..count {
+                let intents = Vec.new<Intent>()
+                let digits = word
+                let first = n
+                let cause: u64 = 0
+                for i in 0..n {
+                    let d = digits%5
+                    digits = digits/5
+                    if d >= 2 && i < first { first = i; cause = d }
+                    let shape: Shape = if d == 3 { .Forces { normal: 1e308, lateral: 0.0, roll: 0.0 } }
+                        else if d == 4 { .Geometry(zero) } else { .Rates(zero) }
+                    let energy: Energy = if d < 2 { .Driven { target: base+2.0*d.to_f64(), accel: 2.0 } } else { .Free }
+                    intents.push(Intent { shape, energy })
+                }
+                let prefix = try { evaluate_prefix(n.to_f64(), initial, intents, 1.0, c)? } catch {
+                    EvaluationError.GeometryCruise => { assert cause == 4; continue },
+                    EvaluationError.NonfiniteForceRate => { assert cause == 3 && band == 1; continue },
+                    EvaluationError.Length => { assert false; continue },
+                    EvaluationError.Rate => { assert false; continue }
+                }
+                assert prefix.length == n && prefix.accepted.len() == first
+                assert prefix.initial.speed == base
+                let v = base
+                let distance = 0.0
+                let code = word
+                for i in 0..first {
+                    let target = base+2.0*(code%5).to_f64()
+                    code = code/5
+                    distance = distance+(v+target)/2.0
+                    let row = prefix.accepted[i]
+                    assert row.input.a == target-v && row.end.speed == target
+                    assert row.end.distance == distance && row.end.position.z == -distance
+                    v = target
+                }
+                match prefix.verdict {
+                    .Complete => { assert first == n },
+                    .Stalled { tick, need, have } => {
+                        assert tick == first && cause == 2 && need == 0.0
+                        assert have == (if v == 0.0 { 0.0 } else { v-16.0 })
+                    },
+                    .UnsatisfiableSpeedMagnitude { tick, need, have } => {
+                        assert tick == first && cause == 3 && band == 0 && need == 5.0 && have == v
+                    }
+                }
+            }
+        }
+    }
+}
