@@ -64,16 +64,20 @@ fn dispatch(args: [str]) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, 
     if args.len() == 0 || (args.len() == 1 && help(args[0])) { return top() }
     let verb = args[0]
     if verb == "apply-for-file" && args.len() == 4 {
+        if std.os.target() is .Windows { fail unknown(verb) }
         return commit(args[1],"apply",.Inline(args[3].clone()),.Some(args[2].clone()))?
     }
     let guide = usage(verb)
     if guide.is_empty() { fail unknown(verb) }
     if args.len() == 2 && help(args[1]) { return guide }
+    if std.os.target() is .Windows && verb == "capture" { fail input("capture: requires a Unix executable") }
     if verb == "host" {
         if args.len() < 4 || !valid_path(args[1]) || args[2] != "--target" || !valid_path(args[3]) { fail input(guide.trim()) }
+        if std.os.target() is .Windows { fail input("Live targets require Unix sockets.") }
         return host(args[1],args[3],parse_view(args[4..])?)?
     }
     if args.len() >= 3 && args[1] == "--target" && valid_path(args[2]) {
+        if std.os.target() is .Windows { fail input("Live targets require Unix sockets.") }
         if verb == "preview" {
             let request = try { parse_preview(args[3..])? } catch { _ => fail input(guide.trim()) }
             let text = client("get",args[2],[])?
@@ -84,7 +88,9 @@ fn dispatch(args: [str]) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio, 
     if args.len() < 2 || !valid_path(args[1]) || verb == "stop" { fail input(guide.trim()) }
     if verb == "capture" { return capture_file(args[1],absolute(parse_capture(args[2..])?)?)? }
     if verb == "apply" || verb == "undo" {
-        return commit(args[1],verb,parse_ops(verb,args[2..])?,.None)?
+        let source = parse_ops(verb,args[2..])?
+        if std.os.target() is .Windows { return windows_edit(args[1],verb,source)? }
+        return commit(args[1],verb,source,.None)?
     }
     if verb == "preview" {
         let request = try { parse_preview(args[2..])? } catch { _ => fail input(guide.trim()) }

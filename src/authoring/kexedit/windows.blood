@@ -1,0 +1,40 @@
+namespace kexedit
+
+// Windows file edits own a path, not a Unix host's pinned directory and ride.
+fn windows_edit(path: str,verb: str,source: Ops) -> str needs { std.os.Libc,std.sys.Fs,std.sys.Stdio } fails { Failure,std.sys.IoError,saved.GraphError,saved.Invalid } {
+    let file = std.sys.Fs.resolve(path)?
+    let lock = "$file.kexedit-lock"
+    try { std.os.mkdir(lock,0o700)? } catch {
+        e => {
+            if e.code == std.os.EEXIST { fail input("$path: ride is locked by another writer. Stop the host or wait for the edit to finish.") }
+            fail input("$path: cannot lock ride: ${e.message()}")
+        }
+    }
+    defer { let _ = try std.os.rmdir(lock) }
+    let (text,warning) = saved.ride_text(std.sys.Fs.read(file)?.view_of())?
+    if warning is .Some(message) { std.sys.Stdio.eprintln(message) }
+    let .Shaped(doc) = saved.open_saved_ride(text)? else { fail input("$verb requires a version 5 ride") }
+    let batch = prepare(doc,verb,source)?
+    let output = saved.stamped_document(batch.document)
+    try { windows_replace(file,output)? } catch {
+        std.sys.IoError { kind,.. } => fail input("$path: cannot replace ride: ${kind.message()}\nNo changes written."),
+        e => fail input("$path: cannot replace ride: ${e.message()}\nNo changes written.")
+    }
+    if verb == "undo" { return output }
+    saved.serialize_edit_inverse(batch.inverse)
+}
+
+fn windows_replace(file: str,text: str) needs { std.os.Libc,std.sys.Fs } fails { std.sys.IoError,std.os.Errno } {
+    let mode = std.sys.Fs.stat(file)?.mode.to_u32()
+    let next = std.sys.AtomicFile.create(file,0o600)?
+    try {
+        next.write_all(text)?
+        std.os.fchmod(next.borrow_fd().raw_fd(),mode)?
+    } catch { e => { next.abort(); fail e } }
+    // Flush and close before replacement. Like the Windows file contract,
+    // require file sync but not directory sync after a successful rename.
+    try { next.commit_durable_staged(.Stable)? } catch {
+        std.sys.AtomicCommitError.SyncDir { .. } => return,
+        e => fail e.into_io_error()
+    }
+}
