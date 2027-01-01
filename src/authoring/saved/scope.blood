@@ -63,8 +63,8 @@ pub struct Request {
 }
 @derive(Copy)
 pub enum ScopeError {
-    NotTransitions, InvalidExit, ChangedSuffix(kinematics.Lane), MissingTransition, OutsideBounds,
-    AffectsSuffix, InvalidTiming, InvalidLimits, InvalidTargets, Budget, Incomplete(kinematics.Verdict)
+    NotTransitions, InvalidExit, ChangedSuffix(kinematics.Lane), MissingTransition(kinematics.Lane,u64), OutsideBounds(FreeTarget,f64),
+    AffectsSuffix(FreeTarget), InvalidTiming, InvalidLimits, InvalidTargets, Budget, Incomplete(kinematics.Verdict)
 }
 struct Controls { indices: Vec<u64>, seed: Vec<f64>, bounds: Vec<Bounds>, timing: Option<u64>, ends: Vec<u64> }
 
@@ -81,7 +81,7 @@ fn selected(d: Document,lane: kinematics.Lane,start: u64) -> (u64,Option<u64>) f
             return (ids[k],.None)
         }
     }
-    fail .MissingTransition
+    fail .MissingTransition(lane,start)
 }
 
 fn select_controls(original: Document,hand: Document,r: Request) -> Controls fails { ScopeError } {
@@ -99,13 +99,13 @@ fn select_controls(original: Document,hand: Document,r: Request) -> Controls fai
         for j in c.indices { if i == j { fail .InvalidTargets } }
         let t = hand.transitions[i]
         let b = f.bounds
-        if !(b.low <= t.to && t.to <= b.high && (b.high-b.low).is_finite()) { fail .OutsideBounds }
-        if t.end > r.exit.to_f64() { fail .AffectsSuffix }
+        if !(b.low <= t.to && t.to <= b.high && (b.high-b.low).is_finite()) { fail .OutsideBounds(f,t.to) }
+        if t.end > r.exit.to_f64() { fail .AffectsSuffix(f) }
         if b.low != b.high {
             varying += 1
             if r.exit < hand.length {
-                let .Some(j) = next else { fail .AffectsSuffix }
-                if hand.transitions[j].end > r.exit.to_f64() { fail .AffectsSuffix }
+                let .Some(j) = next else { fail .AffectsSuffix(f) }
+                if hand.transitions[j].end > r.exit.to_f64() { fail .AffectsSuffix(f) }
             }
         }
         c.indices.push(i)

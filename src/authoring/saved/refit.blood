@@ -42,6 +42,7 @@ fn measure_fit(reference: Replay,actual: Replay,r: Request) -> Score fails { Sta
 pub struct Fitted { pub document: Document, pub score: Score, pub replay: Replay }
 pub struct Rejections<E> { pub count: u64, pub first: Option<(u64,Vec<f64>,E)> }
 pub struct Refit {
+    pub reference: Replay, pub initial: Replay,
     pub best: Option<Fitted>, pub accepted: bool, pub hand: Option<Score>, pub trials: u64, pub limited: u64,
     pub refused: Rejections<kinematics.Verdict>, pub failed: Rejections<ReplayError>, pub unmatched: Rejections<StationError>
 }
@@ -56,17 +57,17 @@ fn reject<E>(mut log: Rejections<E>,end: u64,values: Vec<f64>,move e: E) -> Tria
     .Rejected(())
 }
 
-fn poll_fit(mut log: Refit,reference: Replay,hand: Document,initial: Replay,r: Request,c: Controls,end: u64,values: Vec<f64>) -> Trial<Fitted,()> {
+fn poll_fit(mut log: Refit,hand: Document,r: Request,c: Controls,end: u64,values: Vec<f64>) -> Trial<Fitted,()> {
     let document = hand.clone()
     for i in 0..values.len() { document.transitions[c.indices[i]].to = values[i] }
     if c.timing is .Some(j) { document.transitions[j].end = end.to_f64() }
-    let replay = if log.trials == 0 { initial.clone() } else {
+    let replay = if log.trials == 0 { log.initial.clone() } else {
         try { evaluate_candidate(document)? } catch {
             Refused { replay } => return reject(mut log.refused,end,values,replay.prefix.verdict),
             e => return reject(mut log.failed,end,values,e)
         }
     }
-    let score = try { measure_fit(reference,replay,r)? } catch {
+    let score = try { measure_fit(log.reference,replay,r)? } catch {
         e => return reject(mut log.unmatched,end,values,e)
     }
     if log.trials == 0 { log.hand = .Some(score) }
@@ -80,13 +81,13 @@ pub fn refit(original: Document,hand: Document,r: Request) -> Refit fails { Scop
     let initial = preview(hand)?
     if !(initial.prefix.verdict is .Complete) { fail .Incomplete(initial.prefix.verdict) }
     if r.matching is .Distance { check_stations(reference,r.exit)? }
-    let log = Refit { best: .None,accepted: false,hand: .None,trials: 0,limited: 0,
+    let log = Refit { reference,initial,best: .None,accepted: false,hand: .None,trials: 0,limited: 0,
         refused: Rejections<kinematics.Verdict> { count: 0,first: .None },failed: Rejections<ReplayError> { count: 0,first: .None },
         unmatched: Rejections<StationError> { count: 0,first: .None } }
     let cost: f64 = 4.0
     for end in c.ends {
         let result = search<Fitted,()>(c.bounds,c.seed,1e-5,POLLS,{ values =>
-            let sample = poll_fit(mut log,reference,hand,initial,r,c,end,values)
+            let sample = poll_fit(mut log,hand,r,c,end,values)
             log.trials += 1
             sample
         })?

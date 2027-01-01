@@ -1,0 +1,95 @@
+namespace kexedit
+
+fn fit_header(d: saved.Document,hand: saved.Document,r: saved.Request) -> str {
+    let preference = match r.matching {
+        .Exit => "exit pose and speed", .Time => "pose and speed at matching ticks through exit",
+        .Distance => "pose at matching original heartline stations through exit (no speed)"
+    }
+    let out = "Required at fixed tick ${r.exit}: <= ${metric(r.limits)}\nPreference: $preference\nScope: authored controls unchanged from tick ${r.exit} onward\n"
+    for f in r.targets { out.push("Free target: ${lane_name(f.lane)} ${f.start} in [${decimal.plain(f.bounds.low)}, ${decimal.plain(f.bounds.high)}]\n") }
+    if r.timing is .Some(t) { out.push("Free end tick: ${lane_name(t.lane)} ${t.start} in [${t.low}, ${t.high}]\n") }
+    changes(mut out,"Original",d,"Hand",hand)
+    out
+}
+
+fn station_reason(e: saved.StationError) -> str {
+    match e { .NoRetainedPath => "NoRetainedPath", .NonIncreasingDistance => "NonIncreasingDistance", .ShortCandidate => "candidate does not reach the original exit station by the fixed exit tick" }
+}
+fn correspondence(e: saved.StationError) -> str {
+    if e is .ShortCandidate { return station_reason(e) }
+    "candidate distance correspondence: ${station_reason(e)}"
+}
+fn score(mut out: str,label: str,s: saved.Score,r: saved.Request) {
+    out.push("$label preference score: ${decimal.plain(s.preference)}; within limits: ${saved.within(s.exit,r.limits)}\n")
+}
+fn rejected<E>(mut out: str,label: str,log: saved.Rejections<E>,r: saved.Request) {
+    out.push("$label: ${log.count}\n")
+    if log.first is .Some((end,values,_)) {
+        out.push("First sample: ")
+        if r.timing is .Some(_) { out.push("end $end, ") }
+        out.push("targets [")
+        for i in 0..values.len() {
+            if i > 0 { out.push(", ") }
+            out.push(target(values[i]))
+        }
+        out.push("]\n")
+    }
+}
+fn trials(mut out: str,result: saved.Refit,r: saved.Request) fails { Failure } {
+    if result.hand is .Some(s) { score(mut out,"Hand",s,r) }
+    else if result.unmatched.first is .Some((_,_,e)) { out.push("Hand preference unavailable: ${correspondence(e)}\n") }
+    let count = if r.timing is .Some(t) { t.high-t.low+1 } else { 1u64 }
+    out.push("Search: $count timings, ${result.trials} samples (includes hand), ${result.limited} poll limits\n")
+    rejected(mut out,"Native trial refusals",result.refused,r)
+    if result.refused.first is .Some((_,_,v)) { out.push("Rejected trial replay:\n${refusal_verdict(v,result.initial.prefix.length)?}") }
+    rejected(mut out,"Native evaluation failures",result.failed,r)
+    if result.failed.first is .Some((_,_,e)) { out.push("Native evaluation error: ${native_error(e)}\n") }
+    rejected(mut out,"Correspondence failures",result.unmatched,r)
+    if result.unmatched.first is .Some((_,_,e)) { out.push("Correspondence refused: ${correspondence(e)}\n") }
+}
+
+fn fit_error(s: str) -> Failure { input("refit: $s") }
+fn fit_report(d: saved.Document,path: str,r: saved.Request,destination: Option<str>) -> str needs { std.sys.Fs,std.os.Libc } fails { Failure,saved.Invalid } {
+    let hand = try { prepare(d,"refit",.File(path.clone()))?.document } catch {
+        Failure { message,.. } => fail fit_error(message),
+        std.sys.IoError { kind,.. } => fail fit_error("$path: ${kind.message()}"),
+        saved.Invalid { diagnostic } => fail fit_error(std.utf16.utf16_to_utf8_lossy(diagnostic))
+    }
+    let exit = r.exit
+    let fit = try { saved.refit(d,hand,r)? } catch {
+        saved.ScopeError.NotTransitions => fail fit_error("proposal may change only transitions"),
+        saved.ScopeError.InvalidExit => fail fit_error("exit must be a positive tick within the ride"),
+        saved.ScopeError.ChangedSuffix(l) => fail fit_error("${lane_name(l)} controls at or after exit tick $exit change, including inherited values"),
+        saved.ScopeError.MissingTransition(l,start) => fail fit_error("no hand transition at ${lane_name(l)} $start"),
+        saved.ScopeError.OutsideBounds(f,x) => fail fit_error("${lane_name(f.lane)} ${f.start} hand target ${decimal.plain(x)} is outside its bounds"),
+        saved.ScopeError.AffectsSuffix(f) => fail fit_error("${lane_name(f.lane)} ${f.start} target bounds can affect controls after exit tick $exit (hold or next transition)"),
+        saved.ScopeError.InvalidTiming => fail fit_error("end bounds must contain the hand end, follow the start, and not pass the next start or exit"),
+        saved.ScopeError.Budget => fail fit_error("search exceeds the 32000000-step replay budget; narrow the timing range or select fewer targets"),
+        saved.ScopeError.InvalidLimits | saved.ScopeError.InvalidTargets | saved.SearchError.InvalidSearch => fail fit_error("invalid search"),
+        saved.SearchError.NonFiniteCost => fail fit_error("nonfinite cost"),
+        saved.ScopeError.Incomplete(_) | saved.ReplayError.Prescription(_) | saved.ReplayError.Publication(_) | saved.ReplayError.Evaluation(_) =>
+            return refused_fit(d,hand,r,"Original or hand replay refused; no operations exported.\n")?,
+        e => return refused_fit(d,hand,r,"Original distance correspondence refused: ${station_reason(e)}; no operations exported.\n")?
+    }
+    let out = fit_header(d,hand,r)
+    out.push("Original replay:\n${verdict(fit.reference.prefix)?}Hand replay:\n${verdict(fit.initial.prefix)?}")
+    let _ = errors(mut out,exit,fit.reference,fit.initial)
+    trials(mut out,fit,r)?
+    let .Some(best) = fit.best else { out.push("No candidate could be scored; no operations exported.\n"); return out }
+    changes(mut out,"Hand",hand,"Fitted",best.document)
+    out.push("Fitted replay:\n${verdict(best.replay.prefix)?}")
+    let _ = errors(mut out,exit,fit.reference,best.replay)
+    score(mut out,"Fitted",best.score,r)
+    if !fit.accepted { out.push("Search did not meet the exit limits; no operations exported.\n") }
+    else { try { export_ops(mut out,destination,d,best.document)? } catch { Failure { message,.. } => fail fit_error(message), _ => ? } }
+    out
+}
+
+fn refused_fit(d: saved.Document,hand: saved.Document,r: saved.Request,reason: str) -> str fails { Failure } {
+    let out = fit_header(d,hand,r)
+    let a = replay(mut out,"Original",d)?
+    let b = replay(mut out,"Hand",hand)?
+    compare(mut out,r.exit,a,b)
+    out.push(reason)
+    out
+}

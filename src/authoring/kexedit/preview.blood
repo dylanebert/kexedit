@@ -1,0 +1,108 @@
+namespace kexedit
+
+struct Proposal { document: saved.Document, lane: kinematics.Lane, window: saved.Window, exit: u64 }
+fn structural(move document: saved.Document,lane: kinematics.Lane,start: u64,end: u64) -> Proposal {
+    Proposal { document,lane,window: saved.Window { start,end },exit: end }
+}
+
+fn driven(mut out: str,d: saved.Document,start: u64,limit: u64,station: f64,recipe: saved.Recipe) -> Proposal fails { saved.DistanceError,saved.ReplayError,saved.ProposalError } {
+    let profile: [f64;2] = if recipe is .YawRamp(_) { [0.0,1.0] } else { [1.0,1.0] }
+    let edit = saved.driven_edit(d,start,limit,station,recipe,profile)?
+    let c = edit.crossing
+    let exit = c.end
+    let lane = edit.transition.lane
+    let rate = edit.transition.to
+    let axis = saved.axis(lane)
+    let old = d.seeds[axis].value
+    let hold = d.length
+    for i in saved.commands(d,axis) {
+        let t = d.transitions[i]
+        if t.start.to_u64() >= exit { hold = t.start.to_u64(); break }
+        old = t.to
+    }
+    out.push("Stations relative to tick $start\nRequested station [m]: ${decimal.plain(c.requested)}\nCrossing step: ${exit-1} -> $exit\n")
+    out.push("Before crossing [m]: ${decimal.plain(c.before)}\nCrossing station [m]: ${decimal.plain(c.meters)}\nOvershoot [m]: ${decimal.plain(c.meters-c.requested)}\n")
+    if exit < hold { out.push("Post-crossing ${lane_name(lane)} rate [rad/s]: ${decimal.plain(rate)} on steps [$exit, $hold)\n") }
+    else { out.push("Post-crossing hold: none\n") }
+    let end = if old != rate { hold } else { exit }
+    Proposal { document: edit.document,lane,window: saved.Window { start,end },exit }
+}
+
+fn propose(mut out: str,d: saved.Document,edit: Edit) -> Proposal fails { saved.ProposalError,saved.DistanceError,saved.ReplayError } {
+    match edit {
+        .Split(l,at) => {
+            let next = saved.split_transition(d,l,at)?
+            for i in saved.commands(d,saved.axis(l)) {
+                let t = d.transitions[i]
+                if t.start < at.to_f64() && at.to_f64() < t.end { return structural(next,l,t.start.to_u64(),t.end.to_u64()) }
+            }
+        },
+        .Smooth(l,at) => {
+            let next = saved.smooth_join(d,l,at)?
+            let ids = saved.commands(d,saved.axis(l))
+            for k in 1..ids.len() {
+                let t = d.transitions[ids[k-1]]
+                if t.end == at.to_f64() { return structural(next,l,t.start.to_u64(),d.transitions[ids[k]].end.to_u64()) }
+            }
+        },
+        .Zero(start,end) => return structural(saved.zero_lateral_hold(d,start,end)?,.Yaw,start,end),
+        .Merge(start,at,peak) => {
+            let next = saved.merge_normal_rises(d,start,at,peak)?
+            let ids = saved.commands(d,0)
+            for k in 1..ids.len() {
+                if d.transitions[ids[k-1]].start.to_u64() != start { continue }
+                let second = d.transitions[ids[k]]
+                let end = second.end.max(at.to_f64()).to_u64()
+                if peak.to_bits() != second.to.to_bits() { end = if k+1 < ids.len() { d.transitions[ids[k+1]].end.to_u64() } else { d.length } }
+                return structural(next,.Pitch,start,end)
+            }
+        },
+        .Driven(start,limit,station,r) => return driven(mut out,d,start,limit,station,r)?,
+        .Refit(_,_) => {}
+    }
+    fail saved.ProposalError.InvalidSelection
+}
+
+fn structural_error(e: saved.ProposalError) -> str {
+    match e {
+        .InvalidSelection => "invalid transition or window selection", .UnsupportedShape => "selected transition is not cubic",
+        .NonFiniteControl => "proposal has nonfinite controls", .NotLateral => "yaw lane must author Lateral (lateralG)",
+        .NonzeroBoundary => "both Lateral boundaries must be zero", .NotTwoNormalRises => "expected two consecutive rising Normal transitions",
+        .InvalidPeak => "peak must exceed the incoming Normal value", .InvalidDocument(err) => std.utf16.utf16_to_utf8_lossy(err.diagnostic)
+    }
+}
+fn refused(reason: str) -> Failure { input("preview refused: $reason") }
+fn native_failure(message: str) -> Failure { Failure { code: 2,message: "Native evaluation error: $message" } }
+
+fn preview(ride: saved.Ride,request: Preview) -> str needs { std.sys.Fs,std.os.Libc } fails { Failure,saved.Invalid } {
+    let .Shaped(d) = ride else { fail input("preview requires a version 5 ride") }
+    if request.edit is .Refit(path,r) { return fit_report(d,path,r,request.destination)? }
+    let out = ""
+    let p = try { propose(mut out,d,request.edit)? } catch {
+        saved.DistanceError.Refused(v) => return "Native replay refused:\n${refusal_verdict(v,d.length)?}No operations exported.\n",
+        saved.DistanceError.InvalidScope => fail refused("expected start < limit <= ride length"),
+        saved.DistanceError.InvalidDistance => fail refused("distance must be positive"),
+        saved.DistanceError.InvalidProfile => fail refused("invalid cubic profile"),
+        saved.DistanceError.UnsupportedMotion => fail refused("requires driven body-rate lanes and no reverse travel through the crossing"),
+        saved.DistanceError.NoCrossing => fail refused("requested distance not reached by the limit tick"),
+        saved.DistanceError.CoupledRotation => fail refused("other angular axes must be still during the edit"),
+        saved.DistanceError.NotUpright => fail refused("level requires an upright, unbanked, nonvertical entry"),
+        saved.DistanceError.StraddlingTransition => fail refused("a selected-lane transition straddles the start or crossing"),
+        saved.DistanceError.WouldChangeFollowingTransition => fail refused("exit rate would change a following transition's incoming rate"),
+        saved.DistanceError.NonFiniteControl => fail refused("proposal has nonfinite controls"),
+        saved.DistanceError.AngleMismatch { end,requested,actual } => fail refused("angle mismatch at tick $end: requested ${decimal.plain(requested)} rad, realized ${decimal.plain(actual)} rad"),
+        saved.ReplayError.Prescription(s) | saved.ReplayError.Publication(s) => fail native_failure(s),
+        saved.ReplayError.Evaluation(e) => fail native_failure(evaluation_message(e)),
+        e => fail refused(structural_error(e))
+    }
+    let w = p.window
+    out.push("Affected lane: ${lane_name(p.lane)} (${d.seeds[saved.axis(p.lane)].quantity})\nAffected steps: [${w.start}, ${w.end})\n")
+    transitions(mut out,"Original",d,saved.commands(d,saved.axis(p.lane)),w)
+    transitions(mut out,"Proposal",p.document,saved.commands(p.document,saved.axis(p.lane)),w)
+    let before = replay(mut out,"Original",d)?
+    let after = replay(mut out,"Proposal",p.document)?
+    compare(mut out,p.exit,before,after)
+    if after is .Some(result) && result.prefix.verdict is .Complete { export_ops(mut out,request.destination,d,p.document)? }
+    else { out.push("Proposal refused; no operations exported.\n") }
+    out
+}

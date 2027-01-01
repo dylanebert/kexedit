@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import expected from "./cli-contract-results.json";
@@ -195,6 +195,15 @@ function previewEdit(ride: string, location: string[], live: boolean) {
         [[0, 160], [160, 325], [325, 650]]);
     diagnostic(["preview", ...location, ...edit], 1, /cannot export operations/);
     bytes(opsFile, artifact);
+
+    if (!live && process.platform !== "win32") {
+        // The name is occupied even if following it would find no file.
+        const link = "dangling.json";
+        symlinkSync("absent.json", join(cwd, link));
+        diagnostic(["preview", ...location, ...edit.slice(0, -1), link], 1, /cannot export operations/);
+        assert(lstatSync(join(cwd, link)).isSymbolicLink());
+        assert(!existsSync(join(cwd, "absent.json")));
+    }
 
     // A style change is unrelated to the selected pitch transition but must
     // invalidate the full snapshot. Refusal must not add an undo entry.

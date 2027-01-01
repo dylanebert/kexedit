@@ -1,0 +1,95 @@
+namespace kexedit
+
+enum Edit {
+    Split(kinematics.Lane,u64), Smooth(kinematics.Lane,u64), Zero(u64,u64), Merge(u64,u64,f64),
+    Driven(u64,u64,f64,saved.Recipe), Refit(str,saved.Request)
+}
+struct Preview { edit: Edit, destination: Option<str> }
+
+fn lane_name(l: kinematics.Lane) -> str {
+    match l { .Pitch => "pitch", .Yaw => "yaw", .Roll => "roll", .Speed => "speed" }
+}
+fn lane(s: str) -> kinematics.Lane fails { Failure } {
+    for l in [kinematics.Lane.Pitch,.Yaw,.Roll,.Speed] { if lane_name(l) == s { return l } }
+    fail input("invalid lane")
+}
+fn tick(s: str) -> u64 fails { Failure } { read_tick(s,"preview")?.to_u64() }
+fn filename(s: str) -> bool { !s.is_empty() && !s.starts_with("--") }
+
+fn fit_options(a: [str]) -> saved.Request fails { Failure } {
+    let bad = input("invalid refit options")
+    let exit: Option<u64> = .None
+    let limits: Option<saved.PoseError> = .None
+    let matching: Option<saved.Matching> = .None
+    let timing: Option<saved.Timing> = .None
+    let targets = Vec.new<saved.FreeTarget>()
+    let i = 0u64
+    while i < a.len() {
+        let n = a.len()-i
+        let key = a[i]
+        if key == "--exit" && n >= 2 && exit is .None {
+            exit = .Some(tick(a[i+1])?)
+            i += 2
+        } else if key == "--match" && n >= 2 && matching is .None {
+            let mode = a[i+1]
+            if mode == "exit" { matching = .Some(.Exit) }
+            else if mode == "time" { matching = .Some(.Time) }
+            else if mode == "distance" { matching = .Some(.Distance) }
+            else { fail bad }
+            i += 2
+        } else if key == "--limits" && n >= 4 && limits is .None {
+            let l = saved.PoseError { meters: meters(a[i+1])?,radians: meters(a[i+2])?,mps: meters(a[i+3])? }
+            if l.meters < 0.0 || l.radians < 0.0 || l.mps < 0.0 { fail bad }
+            limits = .Some(l)
+            i += 4
+        } else if n >= 5 {
+            let l = lane(a[i+1])?
+            let start = tick(a[i+2])?
+            if key == "--free" && targets.len() < 4 {
+                for f in targets { if saved.axis(f.lane) == saved.axis(l) && f.start == start { fail bad } }
+                let bounds = saved.Bounds { low: meters(a[i+3])?,high: meters(a[i+4])? }
+                if bounds.low > bounds.high || !(bounds.high-bounds.low).is_finite() { fail bad }
+                targets.push(saved.FreeTarget { lane: l,start,bounds })
+            } else if key == "--end" && timing is .None {
+                let low = tick(a[i+3])?
+                let high = tick(a[i+4])?
+                if low > high || high-low >= 16 { fail bad }
+                timing = .Some(saved.Timing { lane: l,start,low,high })
+            } else { fail bad }
+            i += 5
+        } else { fail bad }
+    }
+    let .Some(at) = exit else { fail bad }
+    let .Some(l) = limits else { fail bad }
+    if targets.len() == 0 && timing is .None { fail bad }
+    saved.Request { exit: at,limits: l,matching: matching ?? .Exit,targets,timing }
+}
+
+fn recipe(a: [str]) -> Edit fails { Failure } {
+    let n = a.len()
+    if n == 3 {
+        if a[0] == "split" { return .Split(lane(a[1])?,tick(a[2])?) }
+        if a[0] == "smooth" { return .Smooth(lane(a[1])?,tick(a[2])?) }
+        if a[0] == "zero-lateral" { return .Zero(tick(a[1])?,tick(a[2])?) }
+    }
+    if n == 4 && a[0] == "merge-normal" {
+        let start = tick(a[1])?
+        let peak = tick(a[2])?
+        if start <= 4294967295 && peak <= 4294967295 { return .Merge(start,peak,meters(a[3])?) }
+    }
+    if n == 4 && a[0] == "level" { return .Driven(tick(a[1])?,tick(a[2])?,meters(a[3])?,.Level) }
+    if n == 5 && a[0] == "yaw-ramp" { return .Driven(tick(a[1])?,tick(a[2])?,meters(a[3])?,.YawRamp(meters(a[4])?)) }
+    if n == 6 && a[0] == "tapered-arc" && (a[1] == "pitch" || a[1] == "yaw") {
+        return .Driven(tick(a[2])?,tick(a[3])?,meters(a[4])?,.TaperedArc { lane: lane(a[1])?,radians: meters(a[5])? })
+    }
+    if n >= 2 && a[0] == "refit" && filename(a[1]) { return .Refit(a[1].clone(),fit_options(a[2..])?) }
+    fail input("invalid preview")
+}
+
+fn parse_preview(a: [str]) -> Preview fails { Failure } {
+    let n = a.len()
+    if n >= 2 && a[n-2] == "--ops-out" && filename(a[n-1]) {
+        return Preview { edit: recipe(a[..n-2])?,destination: .Some(a[n-1].clone()) }
+    }
+    Preview { edit: recipe(a)?,destination: .None }
+}

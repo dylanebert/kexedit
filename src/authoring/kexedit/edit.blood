@@ -39,8 +39,7 @@ fn refusal(e: saved.ComponentError, ops: codec.Json, count: u64) -> Failure {
     input("Edit refused at $at (op ${e.index}): expected $old, found $actual.\nNo changes written. $advice")
 }
 
-fn prepare(ride: saved.Ride, verb: str, source: Ops) -> saved.Batch needs { std.sys.Fs } fails { Failure, saved.Invalid, std.sys.IoError } {
-    let .Shaped(doc) = ride else { fail input("$verb requires a version 5 ride") }
+fn prepare(doc: saved.Document, verb: str, source: Ops) -> saved.Batch needs { std.sys.Fs } fails { Failure, saved.Invalid, std.sys.IoError } {
     let text = match source {
         .Inline(s) => s.clone(),
         .File(p) => try { std.sys.Fs.read_text(p)? } catch { std.Malformed { .. } => fail input("$p: expected UTF-8"), _ => ? }
@@ -48,7 +47,11 @@ fn prepare(ride: saved.Ride, verb: str, source: Ops) -> saved.Batch needs { std.
     let ops = try { saved.read_edit_ops(text)? } catch { saved.BadOps { message } => fail input(message) }
     let .Array(items) = ops.nodes[ops.root] else { fail input("expected ops array") }
     try { saved.apply_lane_batch(doc,ops,items)? } catch {
-        saved.ComponentError { index,reason } => fail refusal(saved.ComponentError { index,reason },ops,items.len()),
+        saved.ComponentError { index,reason } => {
+            let e = saved.ComponentError { index,reason }
+            if verb == "refit" { fail input(std.utf16.utf16_to_utf8_lossy(saved.diagnostic(e))) }
+            fail refusal(e,ops,items.len())
+        },
         _ => ?
     }
 }
@@ -71,7 +74,8 @@ fn commit(path: str, verb: str, source: Ops, expected: Option<str>) -> str needs
         while std.sys.Fs.read_some(ride,mut bytes)? != 0 {}
         let (text,warning) = saved.ride_text(bytes.view_of())?
         if warning is .Some(message) { std.sys.Stdio.eprintln(message) }
-        let batch = prepare(saved.open_saved_ride(text)?,verb,source)?
+        let .Shaped(doc) = saved.open_saved_ride(text)? else { fail input("$verb requires a version 5 ride") }
+        let batch = prepare(doc,verb,source)?
         let output = saved.stamped_document(batch.document)
         let next = try { publish(w,ride,before,output)? } catch {
             std.os.Errno { code } => fail input("$path: cannot replace ride: ${std.os.Errno { code }.message()}\nNo changes written."),

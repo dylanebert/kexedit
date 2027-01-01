@@ -19,15 +19,20 @@ fn unknown(verb: str) -> Failure {
     input("Unknown command '$verb'. Run kexedit --help for available commands.")
 }
 
+fn read_tick(arg: str,verb: str) -> i64 fails { Failure } {
+    let tick = std.num.parse_i64(arg) ?? -1
+    if tick < 0 || tick > 9007199254740991 || arg.starts_with("+") || arg.starts_with("-") {
+        fail input("$verb tick: expected a nonnegative integer")
+    }
+    tick
+}
+
 fn parse_read(verb: str, args: [str]) -> Read fails { Failure } {
     let i = 0u64
     let tick = 0i64
     if verb == "sample" || verb == "observe" {
         let arg = if args.len() == 0 { "" } else { args[0].clone() }
-        tick = std.num.parse_i64(arg) ?? -1
-        if tick < 0 || tick > 9007199254740991 || arg.starts_with("+") || arg.starts_with("-") {
-            fail input("$verb tick: expected a nonnegative integer")
-        }
+        tick = read_tick(arg,verb)?
         i = 1
     }
     let offset: Option<f64> = .None
@@ -64,6 +69,12 @@ fn dispatch(args: [str]) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio }
             else if args.len() == 4 && args[2] == "--ops-file" && !args[3].is_empty() && !args[3].starts_with("--") { .File(args[3].clone()) }
             else { fail input(guide.trim()) }
         return commit(args[1],verb,ops,.None)?
+    }
+    if verb == "preview" {
+        let request = try { parse_preview(args[2..])? } catch { _ => fail input(guide.trim()) }
+        let (text,warning) = saved.ride_text(std.sys.Fs.read(args[1])?.view_of())?
+        if warning is .Some(message) { std.sys.Stdio.eprintln(message) }
+        return preview(saved.open_saved_ride(text)?,request)?
     }
     let request = parse_read(verb,args[2..])?
     let bytes = std.sys.Fs.read(args[1])?

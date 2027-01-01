@@ -1,0 +1,74 @@
+namespace kexedit
+
+fn target(x: f64) -> str {
+    let s = ""
+    std.text.push_f64_shortest(mut s,x)
+    s
+}
+
+fn transitions(mut out: str,label: str,d: saved.Document,ids: [u64],w: saved.Window) {
+    out.push("$label transitions:\n")
+    let any = false
+    let lo = std.slice.partition_point(ids,{ i => d.transitions[i].end.to_u64() <= w.start })
+    for i in ids[lo..] {
+        let t = d.transitions[i]
+        if t.start.to_u64() >= w.end { break }
+        any = true
+        out.push("  [${decimal.plain(t.start)}, ${decimal.plain(t.end)}) to ${target(t.to)} ${t.id}")
+        if t.params is .Pair { first,second } { out.push(" [${target(first)}, ${target(second)}]") }
+        out.push("\n")
+    }
+    if !any { out.push("  none (hold)\n") }
+}
+
+fn changes(mut out: str,left: str,a: saved.Document,right: str,b: saved.Document) {
+    out.push("Affected steps ($left -> $right):\n")
+    let any = false
+    for l in [kinematics.Lane.Pitch,.Yaw,.Roll,.Speed] {
+        let windows = saved.affected(a,b,l)
+        if windows.len() == 0 { continue }
+        let first = saved.commands(a,saved.axis(l))
+        let second = saved.commands(b,saved.axis(l))
+        any = true
+        for w in windows {
+            out.push("${lane_name(l)} (${a.seeds[saved.axis(l)].quantity}) [${w.start}, ${w.end})\n")
+            transitions(mut out,left,a,first,w)
+            transitions(mut out,right,b,second,w)
+        }
+    }
+    if !any { out.push("  none\n") }
+}
+
+fn native_error(e: saved.ReplayError) -> str {
+    match e {
+        .Prescription(s) => s.clone(), .Publication(s) => s.clone(),
+        .Evaluation(reason) => evaluation_message(reason)
+    }
+}
+
+fn refusal_verdict(v: kinematics.Verdict,length: u64) -> str fails { Failure } {
+    let end = match v { .Complete => length,.Stalled { tick,.. } => tick,.UnsatisfiableSpeedMagnitude { tick,.. } => tick }
+    publication(v,end,length)?
+}
+
+fn replay(mut out: str,label: str,d: saved.Document) -> Option<saved.Replay> fails { Failure } {
+    out.push("$label replay:\n")
+    let r = try { saved.preview(d)? } catch {
+        e => { out.push("Native evaluation error: ${native_error(e)}\n"); return .None }
+    }
+    out.push(verdict(r.prefix)?)
+    .Some(r)
+}
+
+fn metric(e: saved.PoseError) -> str {
+    "${decimal.plain(e.meters)} m, ${decimal.plain(e.radians)} rad, ${decimal.plain(e.mps)} m/s"
+}
+fn errors(mut out: str,exit: u64,a: saved.Replay,b: saved.Replay) -> bool {
+    let .Some(c) = saved.compare_suffix(a,b,exit) else { return false }
+    out.push("Exit error at tick $exit: ${metric(c.exit)}\nSuffix max error at ticks $exit..=${c.last}: ${metric(c.maximum)}\n")
+    true
+}
+fn compare(mut out: str,exit: u64,before: Option<saved.Replay>,after: Option<saved.Replay>) {
+    if before is .Some(a) && after is .Some(b) && errors(mut out,exit,a,b) { return }
+    out.push("Exit and suffix errors unavailable: tick $exit not retained by both replays.\n")
+}

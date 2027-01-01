@@ -2,15 +2,21 @@ namespace decimal
 
 // ECMAScript Number::toString, radix 10. Blood's compact shortest spelling
 // switches to scientific earlier at both ends of the plain interval.
-pub fn number(x: f64) -> str {
-    if x == 0.0 { return "0" }
+pub fn number(x: f64) -> str { render(x,false) }
+
+// Human-readable preview measurements keep the shortest digits but spell
+// out the exponent and preserve the sign of zero.
+pub fn plain(x: f64) -> str { render(x,true) }
+
+fn render(x: f64,plain: bool) -> str {
+    if x == 0.0 { return if plain && x.to_bits() != 0 { "-0" } else { "0" } }
     if x.is_nan() { return "NaN" }
     if !x.is_finite() { return if x < 0.0 { "-Infinity" } else { "Infinity" } }
     let text = ""
     std.text.push_f64_shortest_compact(mut text, x)
-    if !text.contains("e") || x.abs() < 1e-6 { return text }
+    if !text.contains("e") || (!plain && x.abs() < 1e-6) { return text }
     let parts = text.split("e")
-    if x.abs() >= 1e21 { return "${parts[0]}e+${parts[1]}" }
+    if !plain && x.abs() >= 1e21 { return "${parts[0]}e+${parts[1]}" }
     let digits = parts[0].replace("-", "").replace(".", "")
     let result = if x < 0.0 { "-" } else { "" }
     let exponent = std.num.parse_i64(parts[1]) ?? 0

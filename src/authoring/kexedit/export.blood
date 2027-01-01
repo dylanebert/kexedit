@@ -1,0 +1,47 @@
+namespace kexedit
+
+// A preview has no authority to replace anything. A hard link, not an
+// existence check followed by rename, arbitrates concurrent exporters.
+fn link_ops(parent: std.os.DirFd,leaf: str,text: str) needs { std.os.Libc } fails { std.os.Errno,Failure } {
+    let i = 0u64
+    while true {
+        let name = ".kexedit-preview-$i.tmp"
+        i += 1
+        if name == std.text.ascii_lower_str(leaf) { continue }
+        try { parent.mkdir_at_bytes(name,0o700)? } catch {
+            e => { if e.code == std.os.EEXIST { continue }; fail e }
+        }
+        let id = std.sys.stat_meta(parent.fstatat(name,std.os.AT_SYMLINK_NOFOLLOW)?)
+        defer { let _ = (try remove_owned(parent,name,id,std.os.AT_REMOVEDIR)).ok() }
+        let dir = parent.open_dir_at_nofollow(name)?
+        defer dir.close_quiet()
+        if !same(id,std.sys.stat_meta(dir.borrow().fstat()?)) { fail input("staging directory changed") }
+        let file = stage(dir,"ops.json",text,0o600)?
+        defer std.os.close_quiet(move file)
+        defer discard_stage(dir,"ops.json",file)
+        if !in_place(dir,"ops.json",file.borrow())? { fail input("staged operations changed") }
+        dir.link_at_bytes("ops.json",parent,leaf,0)?
+        return
+    }
+}
+
+fn export_ops(mut out: str,destination: Option<str>,original: saved.Document,next: saved.Document) needs { std.os.Libc,std.sys.Fs } fails { Failure,saved.Invalid } {
+    let .Some(path) = destination else { return }
+    let text = saved.replacement_ops(original,next)?
+    let prefix = "$path: cannot export operations: "
+    try {
+        // Resolve only the parent. Even a dangling symlink occupies the leaf.
+        let leaf = std.path.file_name(path) ?? ""
+        if leaf.is_empty() || path.ends_with("/") || path.ends_with("/.") || path.ends_with("/..") { fail input("expected a filename") }
+        let directory = std.path.parent(path) ?? ""
+        if directory.is_empty() { directory = "." }
+        let parent = std.os.DirFd.open_dir_nofollow(std.sys.Fs.resolve(directory)?)?
+        defer parent.close_quiet()
+        link_ops(parent,leaf,text)?
+    } catch {
+        Failure { message,.. } => fail input("$prefix$message"),
+        std.sys.IoError { kind,.. } => fail input("$prefix${kind.message()}"),
+        e => fail input("$prefix${e.message()}")
+    }
+    out.push("Operations written: $path\n")
+}

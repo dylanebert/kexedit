@@ -32,8 +32,12 @@ fn sample(ride: saved.Ride, tick: i64) -> str fails { Failure } {
 }
 
 fn verdict(p: kinematics.Prefix) -> str fails { Failure } {
-    let ticks = "Ticks: ${p.accepted.len()} of ${p.length}\n"
-    match p.verdict {
+    publication(p.verdict,p.accepted.len(),p.length)?
+}
+
+fn publication(result: kinematics.Verdict,end: u64,length: u64) -> str fails { Failure } {
+    let ticks = "Ticks: $end of $length\n"
+    match result {
         .Complete => "Verdict: complete\n$ticks",
         .Stalled { tick,need,have } => "Verdict: stalled\n${ticks}Refusal tick: $tick\nRefusal lane: energy\nNeed [m/s]: ${number(need)?}\nHave [m/s]: ${number(have)?}\n",
         .UnsatisfiableSpeedMagnitude { tick,need,have } => "Verdict: unsatisfiable\n${ticks}Refusal tick: $tick\nRefusal lane: forces\nRefusal quantity: speed magnitude\nNeed [m/s]: >= ${number(need)?}\nHave [m/s]: ${number(have)?}\n"
@@ -97,9 +101,21 @@ fn trace(mut out: str, rows: [f32], h: kinematics.Header, result: kinematics.Ver
     }
 }
 
+fn evaluation_message(e: kinematics.EvaluationError) -> str {
+    match e {
+        .Length => "ride source: expected one intent per authored tick and a positive integer length",
+        .Rate => "ride source: expected finite positive rate",
+        .GeometryCruise => "geometry: only driven forward cruise is supported",
+        .NonfiniteForceRate => "forces: nonfinite angular rate"
+    }
+}
+
 fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
+    let p = try { saved.solve_ride(ride)? } catch {
+        kinematics.PrescriptionError { diagnostic } => fail evaluation(diagnostic),
+        e => fail evaluation(evaluation_message(e))
+    }
     try {
-        let p = saved.solve_ride(ride)?
         let rows = Vec.filled<f32>((p.accepted.len()+1)*16,0.0)
         let h = kinematics.publish(p,.Bits64,mut rows)?
         let out = verdict(p)?
@@ -113,13 +129,8 @@ fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
         } else { summary(mut out,rows,h.constants.g)? }
         out
     } catch {
-        kinematics.PrescriptionError { diagnostic } => fail evaluation(diagnostic),
         kinematics.PublicationError { diagnostic } => fail evaluation(diagnostic),
         kinematics.CapacityError { diagnostic } => fail evaluation(diagnostic),
-        kinematics.EvaluationError.Length => fail evaluation("ride source: expected one intent per authored tick and a positive integer length"),
-        kinematics.EvaluationError.Rate => fail evaluation("ride source: expected finite positive rate"),
-        kinematics.EvaluationError.GeometryCruise => fail evaluation("geometry: only driven forward cruise is supported"),
-        kinematics.EvaluationError.NonfiniteForceRate => fail evaluation("forces: nonfinite angular rate"),
         kinematics.QueryError.NonFiniteOffset => fail bad_offset(),
         kinematics.QueryError.NonForwardTraversal => fail input(kinematics.query_message(.NonForwardTraversal)),
         Failure { code,message } => fail Failure { code,message }

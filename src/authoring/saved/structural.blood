@@ -5,11 +5,11 @@ pub enum ProposalError {
     NotTwoNormalRises, InvalidPeak, InvalidDocument(Invalid)
 }
 
-fn axis(lane: kinematics.Lane) -> u64 {
+pub fn axis(lane: kinematics.Lane) -> u64 {
     match lane { .Pitch => 0, .Yaw => 1, .Roll => 2, .Speed => 3 }
 }
 
-fn commands(d: Document, a: u64) -> Vec<u64> {
+pub fn commands(d: Document, a: u64) -> Vec<u64> {
     let out = Vec.new<u64>()
     for i in d.order { if axis(d.transitions[i].lane) == a { out.push(i) } }
     out
