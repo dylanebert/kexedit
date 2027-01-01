@@ -60,7 +60,8 @@ jobs:
 
   editor:
     needs: select
-    runs-on: ubuntu-latest
+    # LLVM 22's Linux wasm-ld links libxml2.so.2.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       PLAN: ${{ needs.select.outputs.plan }}
@@ -71,9 +72,13 @@ jobs:
         run: bash checks.sh run selection
       # Release qualification packages in release.yml, not in its test.yml call.
       - uses: ./.github/actions/check-packages
+        id: packages
         if: ${{ !inputs.full && (contains(env.PLAN, '|blender-package|') || contains(env.PLAN, '|runtime-package|') || contains(env.PLAN, '|blender-viewport|')) }}
         with:
           plan: ${{ env.PLAN }}
+      - name: Install Blood and LLVM
+        if: needs.select.outputs.needs-bun == 'true' && steps.packages.outcome == 'skipped'
+        run: bash .github/unix-toolchain.sh
       - uses: oven-sh/setup-bun@v2
         if: needs.select.outputs.needs-bun == 'true' && (inputs.full || !contains(env.PLAN, '|runtime-package|'))
         with:
@@ -129,6 +134,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v7
+      - run: bash .github/unix-toolchain.sh
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: .bun-version

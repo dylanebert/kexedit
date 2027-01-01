@@ -7,6 +7,9 @@ inputs:
 runs:
   using: composite
   steps:
+    - name: Install Blood and LLVM
+      shell: bash
+      run: bash .github/unix-toolchain.sh
     - uses: oven-sh/setup-bun@v2
       if: contains(inputs.plan, '|runtime-package|')
       with:
@@ -26,7 +29,6 @@ runs:
       env:
         PLAN: ${{ inputs.plan }}
       run: |
-        rustup component add rust-docs rust-src
         runtime=()
         if [[ $PLAN == *'|runtime-package|'* ]]; then
           bun install --frozen-lockfile

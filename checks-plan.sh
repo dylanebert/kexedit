@@ -72,8 +72,8 @@ select_checks() {
             src/trajectory/traces/*.blood|src/*_tests.blood|src/authoring/flat-turn.kex) core=blood-core; continue ;;
             src/authoring/kexedit/*.blood)
                 core=blood-core; native_cli=native-cli; native_presentation=native-presentation
-                workers=blood-workers; blender_package=blender-package
-                if [[ $hosted == true ]]; then windows=native-windows; fi
+                workers=blood-workers; browser=browser; blender_package=blender-package
+                if [[ $hosted == true ]]; then windows=native-windows; blender_viewport=blender-viewport; fi
                 continue ;;
             src/authoring/viewer/*.blood)
                 core=blood-core; view_wasm=view-wasm; application=application; gpu=gpu; browser=browser

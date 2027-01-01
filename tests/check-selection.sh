@@ -288,7 +288,7 @@ host_input src/authoring/shuttle.kex blood-workers ''
 expect_local blood-workers "$previous^" "$previous"
 host_input src/authoring/solver/main.blood 'blood-core blood-workers runtime-package' ''
 host_input src/authoring/native/lib.blood 'blood-core blood-workers blender-package' ''
-host_input src/authoring/kexedit/windows.blood 'blood-core blood-workers native-cli native-presentation blender-package' native-windows
+host_input src/authoring/kexedit/windows.blood 'blood-core blood-workers native-cli native-presentation browser blender-package' 'native-windows blender-viewport'
 expect_local native-cli "$previous^" "$previous"
 file_edit_presentation=$previous
 host_input src/package.lock "$shared" 'native-windows presentation-windows blender-viewport'
@@ -528,13 +528,10 @@ fi
 for route in "$(bash "$runner" plan "$file_edit_presentation^" "$file_edit_presentation")" \
     "$(bash "$runner" plan "$presentation_only^" "$presentation_only")" "$(bash "$runner" plan)"; do
     commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $route)
-    if [[ " $route " == *' gpu '* ]]; then
-        capture='bun test .gpu.test.ts'
-        browser='bunx playwright test --workers=1'
-    else
-        capture='bun test src/authoring/capture.gpu.test.ts'
-        browser='bunx playwright test --workers=1 tests/host-view.e2e.ts'
-    fi
+    capture='bun test src/authoring/capture.gpu.test.ts'
+    browser='bunx playwright test --workers=1 tests/host-view.e2e.ts'
+    if [[ " $route " == *' gpu '* ]]; then capture='bun test .gpu.test.ts'; fi
+    if [[ " $route " == *' browser '* ]]; then browser='bunx playwright test --workers=1'; fi
     for required in 'bun run build:view' 'bunx --no-install vite build' \
         "bun tests/native-host-view.ts $tmp/.artifacts/blood/kexedit" "$capture" "$browser" \
         'browser prebuilt: 1'; do
