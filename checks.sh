@@ -166,8 +166,8 @@ case "${1:-}" in
                 native-cli)
                     if [[ ${KEXEDIT_CORE:-rust} == blood ]]; then
                         build_native
-                        python -B tests/file-edit.py "$binary"
-                        python -B tests/live-session.py "$binary"
+                        python3 -B tests/file-edit.py "$binary"
+                        python3 -B tests/live-session.py "$binary"
                     else
                         cargo test --locked --manifest-path "$manifest" --features cli --bin kexedit --test live_socket
                         build_native

@@ -49,6 +49,21 @@ def has_pe_certificate(path):
         return any(stream.read(8))  # PE32+ certificate table directory entry
 
 
+def musl_sysroot(work, target):
+    # Reuse the release target's musl, not its LLVM crtbegin/end or unwind library.
+    rustc = os.environ.get('RUSTC', 'rustc')
+    lib = Path(subprocess.check_output([rustc, '--print', 'target-libdir', '--target', target],
+                                       text=True).strip()) / 'self-contained'
+    sysroot = work / 'musl'
+    dest = sysroot / 'usr/lib/x86_64-linux-musl'
+    dest.mkdir(parents=True)
+    for name in ('crt1.o', 'crti.o', 'crtn.o', 'libc.a'):
+        shutil.copyfile(lib / name, dest / name)
+    # musl implements libm in libc; its compatibility archive is empty.
+    run('ar', 'rcs', dest / 'libm.a')
+    return sysroot
+
+
 def package(output, work, package_id, target, label, node, license_file, target_dir):
     windows = package_id == 'windows-x64'
     suffix = '.exe' if windows else ''
@@ -64,22 +79,13 @@ def package(output, work, package_id, target, label, node, license_file, target_
         cargo[1] = 'rustc'
         cargo += ['--', '-C', 'target-feature=+crt-static']
     if os.environ.get('KEXEDIT_CORE') == 'blood':
-        if package_id != 'linux-x64':
-            raise SystemExit('Blood runtime packaging requires Linux x64')
-        # Reuse the release target's musl, not its LLVM crtbegin/end or unwind library.
-        rustc = os.environ.get('RUSTC', 'rustc')
-        lib = Path(subprocess.check_output([rustc, '--print', 'target-libdir', '--target', target],
-                                           text=True).strip()) / 'self-contained'
-        sysroot = work / 'musl'
-        dest = sysroot / 'usr/lib/x86_64-linux-musl'
-        dest.mkdir(parents=True)
-        for name in ('crt1.o', 'crti.o', 'crtn.o', 'libc.a'):
-            shutil.copyfile(lib / name, dest / name)
-        # musl implements libm in libc; its compatibility archive is empty.
-        run('ar', 'rcs', dest / 'libm.a')
+        if windows:
+            raise SystemExit('Blood runtime packaging requires Linux x64 or macOS arm64')
+        env = dict(os.environ, BLOOD_CPU='generic')
+        if package_id == 'linux-x64':
+            env['BLOOD_MUSL_SYSROOT'] = str(musl_sysroot(work, target))
         run('blood', 'build', 'solver.main', '--release', '--offline', '--target', target,
-            '-o', staging / solve, cwd=ROOT / 'src',
-            env=dict(os.environ, BLOOD_CPU='generic', BLOOD_MUSL_SYSROOT=str(sysroot)))
+            '-o', staging / solve, cwd=ROOT / 'src', env=env)
     else:
         run(*cargo)
         shutil.copyfile(target_dir / target / 'release' / solve, staging / solve)
