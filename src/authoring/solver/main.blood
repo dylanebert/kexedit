@@ -1,0 +1,130 @@
+namespace solver
+
+fn reason(lane: str, need: f64, have: f64) -> str {
+    let text = "\"$lane: need "
+    std.text.push_f64_shortest(mut text,need)
+    text.push(", have ")
+    std.text.push_f64_shortest(mut text,have)
+    text.push("\"")
+    text
+}
+
+fn vector(mut out: str, values: [f32]) {
+    out.push("[")
+    for i in 0..values.len() {
+        if i != 0 { out.push(",") }
+        if values[i].is_finite() { std.text.push_f32_shortest(mut out,values[i]) }
+        else { out.push("null") }
+    }
+    out.push("]")
+}
+
+fn cars(mut out: str, path: kinematics.Path, tick: u64) {
+    out.push("[")
+    let offsets = [3.675f64,1.225,-1.225,-3.675]
+    for i in 0..offsets.len() {
+        if i != 0 { out.push(",") }
+        let pose = kinematics.place_asset(path,tick,offsets[i],1.8,math.DVec3.new(0.0,-0.5,0.0))
+        let p = pose.position
+        let q = pose.rotation
+        out.push("[")
+        vector(mut out,[p.x.to_f32(),p.y.to_f32(),p.z.to_f32()])
+        out.push(",")
+        vector(mut out,[q.x.to_f32(),q.y.to_f32(),q.z.to_f32(),q.w.to_f32()])
+        out.push("]")
+    }
+    out.push("]")
+}
+
+fn flush_chunk(mut out: str) needs { std.sys.Stdio } fails { std.sys.IoError } {
+    if out.len() >= 65536 {
+        std.sys.Stdio.write_out_no_sigpipe(out)?
+        out = ""
+    }
+}
+
+fn write_solve(prefix: kinematics.Prefix, preview: bool) needs { std.sys.Stdio } fails { kinematics.PublicationError, kinematics.CapacityError, std.sys.IoError } {
+    let n = prefix.accepted.len()
+    let rows = Vec.filled<f32>((n+1)*16,0.0)
+    let _ = kinematics.publish(prefix,.Bits64,mut rows)?
+    let path = kinematics.spatial_path(prefix.length,rows)?
+    let (end,why) = match prefix.verdict {
+        .Complete => ("complete","null"),
+        .Stalled { need,have,.. } => ("stalled",reason("Energy",need,have)),
+        .UnsatisfiableSpeedMagnitude { need,have,.. } => ("unsatisfiable",reason("Forces(SpeedMagnitude)",need,have))
+    }
+    let out = "{\"end\":\"$end\",\"tick\":$n,\"reason\":$why,\"path\":"
+    if path is .Some(p) {
+        out.push("{\"spacing\":")
+        std.text.push_f64_shortest(mut out,p.spacing)
+        out.push(",\"poses\":[")
+        for i in 0..p.poses.len() {
+            if i != 0 { out.push(",") }
+            vector(mut out,p.poses[i])
+            flush_chunk(mut out)?
+        }
+        out.push("]}")
+    } else { out.push("null") }
+    if !preview {
+        out.push(",\"ticks\":[")
+        if path is .Some(_) {
+            for i in 0..(n+1) {
+                if i != 0 { out.push(",") }
+                let row = rows[16*i..16*i+16]
+                out.push("[")
+                vector(mut out,row[0..3])
+                out.push(",")
+                vector(mut out,row[4..8])
+                out.push(",")
+                std.text.push_f32_shortest(mut out,row[9])
+                out.push(",")
+                std.text.push_f32_shortest(mut out,row[8])
+                out.push("]")
+                flush_chunk(mut out)?
+            }
+        }
+        out.push("],\"cars\":[")
+        if path is .Some(p) && p.length >= 1.8 {
+            for i in 0..(n+1) {
+                if i != 0 { out.push(",") }
+                cars(mut out,p,i)
+                flush_chunk(mut out)?
+            }
+        }
+        out.push("]")
+    }
+    out.push("}")
+    std.sys.Stdio.write_out_no_sigpipe(out)?
+}
+
+fn run(mode: str) -> u8 needs { std.sys.Stdio } {
+    let error = try {
+        let bytes = std.sys.Stdio.read_all_bytes(std.u64.MAX)?
+        let (text,warning) = saved.ride_text(bytes.view_of())?
+        let ride = saved.open_saved_ride(text)?
+        if warning is .Some(message) { std.sys.Stdio.eprintln(message) }
+        if mode == "--import" { std.sys.Stdio.write_out_no_sigpipe(text)? }
+        else { write_solve(saved.solve_ride(ride)?,mode == "--preview")? }
+        return 0
+    } catch {
+        saved.GraphError { diagnostic } => diagnostic,
+        saved.Invalid { diagnostic } => std.utf16.utf16_to_utf8_lossy(diagnostic),
+        kinematics.PrescriptionError { diagnostic } => diagnostic,
+        kinematics.PublicationError { diagnostic } => diagnostic,
+        kinematics.CapacityError { diagnostic } => diagnostic,
+        kinematics.EvaluationError.Length => "ride source: expected one intent per authored tick and a positive integer length",
+        kinematics.EvaluationError.Rate => "ride source: expected finite positive rate",
+        kinematics.EvaluationError.GeometryCruise => "geometry: only driven forward cruise is supported",
+        kinematics.EvaluationError.NonfiniteForceRate => "forces: nonfinite angular rate",
+        std.sys.IoError { path,kind } => "$path: ${kind.message()}"
+    }
+    std.sys.Stdio.eprintln(error)
+    1
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        run(if args.len() == 0 { "" } else { args[0].clone() })
+    }
+}

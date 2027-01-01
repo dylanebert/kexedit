@@ -1,1 +1,1 @@
-Workspace { members: ["decimal", "trajectory/kinematics", "authoring/codec", "authoring/saved"] }
+Workspace { members: ["decimal", "trajectory/kinematics", "authoring/codec", "authoring/saved", "authoring/solver"] }
