@@ -73,9 +73,7 @@ jobs:
       # Release qualification packages in release.yml, not in its test.yml call.
       - uses: ./.github/actions/check-packages
         id: packages
-        if: ${{ !inputs.full && (contains(env.PLAN, '|blender-package|') || contains(env.PLAN, '|runtime-package|') || contains(env.PLAN, '|blender-viewport|')) }}
-        with:
-          plan: ${{ env.PLAN }}
+        if: ${{ !inputs.full && contains(env.PLAN, '|runtime-package|') }}
       - name: Install Blood and LLVM
         if: needs.select.outputs.needs-bun == 'true' && steps.packages.outcome == 'skipped'
         run: bash .github/unix-toolchain.sh

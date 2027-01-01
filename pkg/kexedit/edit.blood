@@ -60,7 +60,7 @@ fn prepare(doc: saved.Document, verb: str, source: Ops) -> saved.Batch needs { s
     }
 }
 
-fn commit(path: str, verb: str, source: Ops, expected: Option<str>) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError, saved.GraphError, saved.Invalid } {
+fn commit(path: str, verb: str, source: Ops) -> str needs { std.os.Libc, std.sys.Fs, std.sys.Stdio } fails { Failure, std.sys.IoError, saved.GraphError, saved.Invalid } {
     try {
         let w = acquire(path)?
         defer {
@@ -68,8 +68,8 @@ fn commit(path: str, verb: str, source: Ops, expected: Option<str>) -> str needs
                 e => fail input("$path: ride replaced, but cannot release ride lock: ${e.message()}")
             }
         }
-        let (ride,session,before) = load(w,path,expected)?
+        let (ride,session,before) = load(w,path)?
         defer std.os.close_quiet(move ride)
-        edit(w,mut ride,mut session,before,verb,.Some(source.clone()),expected is .Some(_))?
+        edit(w,mut ride,mut session,before,verb,.Some(source.clone()))?
     } catch { std.os.Errno { code } => fail input("$path: ${std.os.Errno { code }.message()}"), _ => ? }
 }

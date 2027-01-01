@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-all='selection blood-core blood-workers native-cli view-wasm application native-presentation gpu browser blender-package'
-hosted_tiers='runtime-package native-windows presentation-windows blender-viewport'
+all='selection blood-core blood-workers native-cli view-wasm application native-presentation gpu browser'
+hosted_tiers='runtime-package native-windows presentation-windows'
 
 case "${1:-}" in
     plan|plan-local)
@@ -72,17 +72,15 @@ case "${1:-}" in
             fi
             output+="$tier|"
             case "$tier" in
-                selection|blender-package|runtime-package|blender-viewport|native-windows|presentation-windows) ;;
+                selection|runtime-package|native-windows|presentation-windows) ;;
                 *) needs_bun=true ;;
             esac
         done
         printf 'plan=%s\nneeds-bun=%s\n' "$output" "$needs_bun"
         ;;
     blood)
-        [[ $(uname -s):$(uname -m) == Linux:x86_64 ]] || { echo 'Blood Blender checks require Linux x64' >&2; exit 2; }
         exec bash "$0" run blood-core native-cli view-wasm blood-workers native-presentation ;;
-    run|run-local)
-        mode=$1
+    run)
         shift
         native_built=0
         view_built=0
@@ -123,10 +121,6 @@ case "${1:-}" in
         }
         tiers=" $* "
         for tier in "$@"; do
-            if [[ $mode == run-local && ( $tier == blender-package || $tier == blood-workers ) && $(uname -s):$(uname -m) != Linux:x86_64 ]]; then
-                echo "Deferred $tier: runs in Linux x64 hosted CI (test and release)." >&2
-                continue
-            fi
             printf '\n== %s ==\n' "$tier"
             case "$tier" in
                 selection) bash tests/check-selection.sh ;;
@@ -162,20 +156,11 @@ case "${1:-}" in
                     bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
                         ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
                 blood-workers)
-                    build_native
+                    mkdir -p "$stage"
                     blood build solver.main --release -o "$stage/kexedit-solve"
-                    python3 -B tests/solve-streams.py "$stage/kexedit-solve"
-                    blood build native --emit cdylib --release -o "$stage/libkexedit_authoring.so"
-                    python3 -B blender/check-native.py "$stage/libkexedit_authoring.so"
-                    cp blender/native.py blender/extension/*.py "$stage/"
-                    python3 -B blender/check.py "$stage" ;;
+                    python3 -B tests/solve-streams.py "$stage/kexedit-solve" ;;
                 gpu) capture_checks .gpu.test.ts ;;
                 browser) build_native; browser_checks ;;
-                blender-package) (
-                    work=$(mktemp -d)
-                    trap 'rm -rf "$work"' EXIT
-                    bash scripts/package-release.sh "$work/release"
-                ) ;;
                 runtime-package) (
                     work=$(mktemp -d)
                     trap 'rm -rf "$work"' EXIT
@@ -185,5 +170,5 @@ case "${1:-}" in
             esac
         done
         ;;
-    *) echo 'Usage: bash checks.sh blood | plan [--hosted] [BASE HEAD] | plan-local [BASE HEAD] | {run|run-local} [TIER ...]' >&2; exit 2 ;;
+    *) echo 'Usage: bash checks.sh blood | plan [--hosted] [BASE HEAD] | plan-local [BASE HEAD] | run [TIER ...]' >&2; exit 2 ;;
 esac

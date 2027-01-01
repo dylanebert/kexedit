@@ -1,6 +1,5 @@
 """File-writer contract. Run with the native executable as the only argument."""
 import errno
-import json
 import os
 from pathlib import Path
 import subprocess
@@ -131,14 +130,11 @@ with tempfile.TemporaryDirectory() as scratch:
     ride = Path(scratch).resolve() / 'ride'
     ride.write_bytes(original)
     ride.chmod(0o640)
-    start = revision(ride)
     with ride.open('rb') as old:
-        reply = run('apply-for-file', ride, start, edit)
-        assert json.loads(reply) == revision(ride) != start
+        assert run('apply', ride, edit) == inverse
         assert old.read() == original and ride.read_bytes() == changed
         assert ride.stat().st_mode & 0o777 == 0o640
     assert run('undo', ride, inverse) == original
-    run('apply-for-file', ride, start, edit, error=b'saved again')
     assert ride.read_bytes() == original
     for data, ops, reason in [
         (b'{', edit, b'malformed JSON'),
@@ -150,4 +146,4 @@ with tempfile.TemporaryDirectory() as scratch:
         before = revision(ride)
         run('apply', ride, ops, error=reason)
         assert revision(ride) == before and ride.read_bytes() == data and list(ride.parent.iterdir()) == [ride]
-print('file writer: alias exclusion, four intervening saves/ownership changes, revision ABA, atomic replacement and refusal cleanup passed')
+print('file writer: alias exclusion, four intervening saves/ownership changes, atomic replacement and refusal cleanup passed')

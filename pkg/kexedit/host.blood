@@ -11,7 +11,7 @@ fn listen(path: str,endpoint: str,view: Option<View>,mut stop: Option<std.os.Fd>
     if (try std.os.lstat(endpoint)).ok() is .Some(_) { fail input("target already exists: $endpoint") }
     let w = acquire(path)?
     defer release(move w)?
-    let (ride,session,before) = load(w,path,.None)?
+    let (ride,session,before) = load(w,path)?
     defer std.os.close_quiet(move ride)
     if saved.version(session.ride) < 5 { fail input("host requires a version 5 or 6 ride") }
     // The runtime publishes a listening socket atomically without replacing a leaf.
@@ -24,7 +24,7 @@ fn listen(path: str,endpoint: str,view: Option<View>,mut stop: Option<std.os.Fd>
     }
     defer unlink_endpoint(endpoint,id)?
     std.os.set_nonblocking(listener)?
-    current(w,ride,revision(before))?
+    current(w,ride,before)?
     let record = stage(w.lock,"host-target",std.sys.Fs.resolve(endpoint)?,0o600)?
     defer std.os.close_quiet(move record)
     defer remove_owned(w.lock,"host-target",std.sys.stat_meta(record.fstat()?),0)?

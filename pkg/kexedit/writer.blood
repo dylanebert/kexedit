@@ -54,10 +54,6 @@ fn acquire(path: str) -> Writer needs { std.os.Libc, std.sys.Fs } fails { Failur
     Writer { path: file, directory, leaf, lock_name, parent: move parent, lock: move lock }
 }
 
-fn revision(info: std.sys.Stat) -> str {
-    "${info.dev}:${info.inode}:${info.len}:${info.modified.ns}:${info.changed.ns}"
-}
-
 fn verify_owner(w: Writer, ride: std.os.Fd) needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
     if !same(std.sys.Fs.stat(w.directory)?,std.sys.stat_meta(w.parent.borrow().fstat()?)) ||
        !in_place(w.parent,w.lock_name,w.lock.borrow())? || !in_place(w.parent,w.leaf,ride.borrow())? {
@@ -65,10 +61,11 @@ fn verify_owner(w: Writer, ride: std.os.Fd) needs { std.os.Libc, std.sys.Fs } fa
     }
 }
 
-fn current(w: Writer, ride: std.os.Fd, expected: str) needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
+fn current(w: Writer, ride: std.os.Fd, expected: std.sys.Stat) needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
     verify_owner(w,ride)?
-    if revision(std.sys.stat_meta(ride.fstat()?)) != expected {
-        fail input("The ride was saved again; Blender did not apply this edit.")
+    let actual = std.sys.stat_meta(ride.fstat()?)
+    if !same(actual,expected) || actual.len != expected.len || actual.modified.ns != expected.modified.ns || actual.changed.ns != expected.changed.ns {
+        fail input("The ride was saved again; no changes written.")
     }
 }
 
@@ -90,13 +87,13 @@ fn stage(dir: std.os.DirFd, leaf: str, text: str, mode: u32) -> std.os.Fd needs 
 // Stage inside the private lock. Return the new pin at rename, before sync:
 // a session must advance its snapshot even if durability is unconfirmed.
 fn publish(w: Writer, ride: std.os.Fd, before: std.sys.Stat, text: str) -> std.os.Fd needs { std.os.Libc, std.sys.Fs } fails { Failure, std.os.Errno, std.sys.IoError } {
-    current(w,ride,revision(before))?
+    current(w,ride,before)?
     let next = stage(w.lock,"ride",text,before.mode.to_u32() & 0o7777)?
     errdefer std.os.close_quiet(move next)
     errdefer discard_stage(w.lock,"ride",next)
     if !in_place(w.lock,"ride",next.borrow())? { fail input("staged ride changed") }
     // An uncooperative external writer can still race this final check.
-    current(w,ride,revision(before))?
+    current(w,ride,before)?
     w.lock.rename_at_bytes("ride",w.parent,w.leaf)?
     move next
 }

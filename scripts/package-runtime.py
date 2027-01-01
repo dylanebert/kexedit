@@ -105,7 +105,7 @@ def package(output, work, package_id, target, label, node, license_file):
     if windows and has_pe_certificate(staging / blitz):
         raise SystemExit('Modified Blitz has an unexpected Authenticode certificate table')
     with (staging / notices).open('wb') as stream:
-        run(sys.executable, '-B', 'scripts/generate-runtime-notices.py', 'runtime', target,
+        run(sys.executable, '-B', 'scripts/generate-runtime-notices.py', target,
             metafile, license_file, label, NODE_VERSION, stdout=stream)
     (staging / notices).chmod(0o644)
 

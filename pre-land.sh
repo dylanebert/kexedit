@@ -9,4 +9,4 @@ else
     plan=$(bash checks.sh plan-local "$base" HEAD)
 fi
 # The planner emits only fixed tier names.
-bash checks.sh run-local $plan
+bash checks.sh run $plan

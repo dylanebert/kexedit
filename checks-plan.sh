@@ -9,7 +9,7 @@ select_local_checks() {
             pkg/kexedit/*.blood) cli=native-cli ;;
             src/authoring/view-wasm.ts|src/view-scene.check.ts) view=view-wasm; static=static ;;
             pkg/viewer/*.blood) view=view-wasm ;;
-            pkg/solver/*.blood|pkg/native/*.blood|tests/solve-streams.py|src/authoring/shuttle.kex) workers=blood-workers ;;
+            pkg/solver/*.blood|tests/solve-streams.py|src/authoring/shuttle.kex) workers=blood-workers ;;
             workspace.blood|package.lock|pkg/*/*.blood|src/authoring/flat-turn.kex|tests/resolved-march/*|tests/driven-policy/*) core=blood-core ;;
             docs/driven-preview.kex|src/authoring/pullout.kex|scripts/build-native-cli.sh|bin/kexedit|tests/file-edit.py|tests/live-session.py) cli=native-cli ;;
             scripts/build-view-wasm.sh|tests/blood-view.check.ts|oracle/rust-core/view-wasm.check.ts|oracle/rust-core/*motion-reference.jsonl|oracle/rust-core/saved-ride-release-reference.jsonl) view=view-wasm ;;
@@ -25,26 +25,16 @@ select_local_checks() {
 }
 
 select_checks() {
-    local path core= workers= native_cli= native_presentation= view_wasm= focus= application= gpu= browser= blender_package= runtime_package=
-    local windows= windows_presentation= blender_viewport=
+    local path core= workers= native_cli= native_presentation= view_wasm= focus= application= gpu= browser= runtime_package=
+    local windows= windows_presentation=
     while IFS= read -r -d '' path; do
         case "$path" in
             src/track/kexedit-blitz.ts|src/track/assets/*-LICENSE.md|\
-            scripts/package-runtime.sh|scripts/package-runtime.py|scripts/smoke-runtime.py|scripts/runtime-notices/*)
+            scripts/package-runtime.sh|scripts/package-runtime.py|scripts/smoke-runtime.py|scripts/runtime-notices/*|\
+            scripts/generate-runtime-notices.py|.github/workflows/release.yml|.github/actions/check-packages/action.yml)
                 runtime_package=runtime-package; continue ;;
-            scripts/generate-runtime-notices.py)
-                blender_package=blender-package; runtime_package=runtime-package; continue ;;
-            scripts/package-release.sh|.github/workflows/release.yml|.github/actions/check-packages/action.yml)
-                blender_package=blender-package; runtime_package=runtime-package
-                if [[ $hosted == true ]]; then blender_viewport=blender-viewport; fi
-                continue ;;
         esac
         if [[ $hosted == true ]]; then
-            case "$path" in
-                blender/extension/*|blender/native.py|blender/build.sh|blender/check.py|\
-                blender/check-viewport.py|blender/check-installed.sh|src/authoring/first-drop.kex)
-                    blender_viewport=blender-viewport ;;
-            esac
             case "$path" in
                 src/timeline/*.test.ts|src/track/*.test.ts|src/authoring/view-module-headless.ts) ;; # Not browser inputs
                 index.html|vite.config.ts|package.json|bun.lock|.bun-version|playwright.config.ts|\
@@ -72,20 +62,19 @@ select_checks() {
             pkg/traces/*.blood|pkg/*_tests.blood|src/authoring/flat-turn.kex) core=blood-core; continue ;;
             pkg/kexedit/*.blood)
                 core=blood-core; native_cli=native-cli; native_presentation=native-presentation
-                workers=blood-workers; browser=browser; blender_package=blender-package
-                if [[ $hosted == true ]]; then windows=native-windows; blender_viewport=blender-viewport; fi
+                browser=browser
+                if [[ $hosted == true ]]; then windows=native-windows; fi
                 continue ;;
             pkg/viewer/*.blood)
                 core=blood-core; view_wasm=view-wasm; application=application; gpu=gpu; browser=browser
                 if [[ $hosted == true ]]; then windows_presentation=presentation-windows; fi
                 continue ;;
             pkg/solver/*.blood) core=blood-core; workers=blood-workers; runtime_package=runtime-package; continue ;;
-            pkg/native/*.blood) core=blood-core; workers=blood-workers; blender_package=blender-package; continue ;;
             workspace.blood|package.lock|pkg/*/*.blood)
                 core=blood-core; workers=blood-workers; native_cli=native-cli; view_wasm=view-wasm
                 application=application; native_presentation=native-presentation; gpu=gpu; browser=browser
-                blender_package=blender-package; runtime_package=runtime-package
-                if [[ $hosted == true ]]; then windows=native-windows; windows_presentation=presentation-windows; blender_viewport=blender-viewport; fi
+                runtime_package=runtime-package
+                if [[ $hosted == true ]]; then windows=native-windows; windows_presentation=presentation-windows; fi
                 continue ;;
             tests/solve-streams.py|src/authoring/shuttle.kex) workers=blood-workers; continue ;;
         esac
@@ -112,18 +101,14 @@ select_checks() {
             tests/native-cli.ts) native_cli=native-cli ;;
         esac
         case "$path" in
-            src/authoring/first-drop.kex|src/authoring/stalled.kex|oracle/rust-core/canonical/*.kex|\
-            blender/extension/*|blender/build.sh|blender/native.py|blender/check.py|blender/check-native.py|\
-            blender/native-expectations.json.gz) workers=blood-workers; blender_package=blender-package ;;
+            src/authoring/stalled.kex|oracle/rust-core/canonical/straight.kex) workers=blood-workers ;;
         esac
-        # Archive inputs overlap the editor and Path; keep those consumers' routes too.
+        # Archive inputs also feed the editor.
         case "$path" in
             src/track/blitz.ts|src/track/paint-arc.kex|src/track/assets/*.json|\
             src/path/path.ts|src/trajectory/trajectory.ts) runtime_package=runtime-package ;;
         esac
         case "$path" in
-            blender/README.md|blender/check-viewport.py|blender/check-installed.sh|blender/extension/*|blender/build.sh|\
-            blender/native.py|blender/check.py|blender/check-native.py|blender/native-expectations.json.gz) ;;
             src/track/fixture.ts) application=application; gpu=gpu ;;
             src/track/blitz.ts|src/track/mesh.ts|src/track/view.ts|src/track/wall-frames.ts|src/track/wall-gpu.ts|\
             src/track/assets/*.json) application=application; gpu=gpu; browser=browser ;;
@@ -173,5 +158,5 @@ select_checks() {
             *) printf '%s\n' "$all"; return ;;
         esac
     done
-    printf '%s\n' "$core $workers $native_cli $view_wasm ${application:-$focus} $native_presentation $gpu $browser $blender_package $runtime_package $windows $windows_presentation $blender_viewport"
+    printf '%s\n' "$core $workers $native_cli $view_wasm ${application:-$focus} $native_presentation $gpu $browser $runtime_package $windows $windows_presentation"
 }

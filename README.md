@@ -15,6 +15,6 @@ bin/kexedit solve src/authoring/first-drop.kex
 
 ## more
 
-- [edit a ride](CONTRIBUTING.md#edit-a-ride) · [watch it in the browser](CONTRIBUTING.md#watch-a-hosted-ride-in-the-browser) · [inspect it in Blender](blender/README.md)
+- [edit a ride](CONTRIBUTING.md#edit-a-ride) · [watch it in the browser](CONTRIBUTING.md#watch-a-hosted-ride-in-the-browser)
 - [CLI examples](docs/cli-contract.md) · [contributing](CONTRIBUTING.md)
 - [legacy download on itch.io](https://individualkex.itch.io/kexedit)

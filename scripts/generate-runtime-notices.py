@@ -1,4 +1,4 @@
-"""Collect third-party notices for the runtime archive or the Blender Path ZIP."""
+"""Collect third-party notices for the runtime archive."""
 import json
 from pathlib import Path
 import shutil
@@ -53,17 +53,7 @@ def write_native_notices(target):
         include('musl 1.2.5 | COPYRIGHT', Path('scripts/runtime-notices/musl-1.2.5-COPYRIGHT'))
 
 
-if len(sys.argv) == 7 and sys.argv[1] == 'runtime':
-    _, _, target, metafile, license_file, platform, node_version = sys.argv
-    sys.stdout.buffer.write(f'KexEdit {platform} runtime: third-party notices\n\n'.encode())
-    write_blitz_notices(Path(metafile), Path(license_file), platform, node_version)
-elif len(sys.argv) == 3 and sys.argv[1] == 'path':
-    _, _, target = sys.argv
-    sys.stdout.buffer.write(b'''KexEdit Path: third-party notices
-
-Native inputs: kexedit CLI and libkexedit_authoring.so.
-Host shared libraries are not included in this ZIP.
-''')
-else:
-    raise SystemExit('Usage: generate-runtime-notices.py {path TARGET | runtime TARGET BLITZ_METAFILE NODE_LICENSE PLATFORM NODE_VERSION}')
+_, target, metafile, license_file, platform, node_version = sys.argv
+sys.stdout.buffer.write(f'KexEdit {platform} runtime: third-party notices\n\n'.encode())
+write_blitz_notices(Path(metafile), Path(license_file), platform, node_version)
 write_native_notices(target)

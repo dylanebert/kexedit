@@ -18,7 +18,6 @@ For new, imported and reconstructed rides, check the saved controls before judgi
 | Track assembly | [Blitz](src/track/blitz.ts) |
 | Headless runtime | [Solve](pkg/solver), [track](src/track/kexedit-blitz.ts), [package](#headless-runtime) |
 | Browser viewer | [App](src/App.svelte), [scene](src/world.ts), [timeline](src/timeline) |
-| Blender Path | [Extension and checks](blender/README.md) |
 
 ## Layout
 
@@ -65,7 +64,7 @@ kexedit solve src/authoring/first-drop.kex # scene-free motion
 
 From the repository root, run `blood test` for workspace tests. Run `bash checks.sh run blood-core` to test the native release build and run the [native and WASM physics checks](docs/solver-correctness.md).
 
-On Linux x64 with Python 3, Dawn and Playwright Chromium installed, `bash checks.sh blood` runs those checks first, then checks the CLI, viewer, headless solver, unpacked Blender worker, capture and live updates in Chromium without installing the products.
+On Linux x64 with Python 3, Dawn and Playwright Chromium installed, `bash checks.sh blood` runs those checks first, then checks the CLI, viewer, headless solver, capture and live updates in Chromium without installing the products.
 
 To run the unpacked solver, use `bash checks.sh run blood-workers`, then `.artifacts/blood/kexedit-solve --preview < src/authoring/first-drop.kex`.
 
@@ -84,11 +83,7 @@ export BLOOD_OBJ_CACHE=0 BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_CC=clang
 bash checks.sh blood
 ```
 
-To rehearse both Linux archives without publishing, run `bash scripts/package-release.sh release --runtime` with a new output directory. Use the [runtime prerequisites](#headless-runtime), `zip`, `unzip`, GNU binutils and the Blood distribution with its notices. The static solver uses only the musl startup files and libc from the Rust target. For Path alone, omit `--runtime`; it needs neither Node nor Rust.
-
 A failed scratch allocation leaves existing rides usable. A WASM trap invalidates every live publication on that reader. Reopen the saved text before querying it again; already copied streams and prepared observations survive.
-
-`kex_ride_v1_solve` borrows input only during the call. Each non-null handle owns its JSON and pose bytes, including error responses. Threads may read concurrently. After the last read, call `kex_ride_v1_free` once on any thread.
 
 ### Edit a ride
 
@@ -189,8 +184,8 @@ On Unix, follow the [capture setup](#commands) and run `bun run build:view`. Run
 - `bash checks.sh plan --hosted BASE HEAD` selects Linux and Windows checks for pushes and pull requests. Windows tests run the `.exe` directly for file operations and use Chromium for editor interaction
 - macOS is opt-in. Run `gh workflow run test.yml --ref <branch> -f mac_only=true` for the Mac native CLI, Unix sessions, Dawn PNG capture and Chromium editor interaction and live updates. This dispatch runs no other platform
 - Check the adapter and granted capabilities in the rendering job’s log. Dawn capture and Chromium can use different devices on the same runner. Headless checks do not establish real Safari behavior or physical display quality
-- Compare the routine plan (`bash checks.sh plan-local BASE HEAD`) with qualification (`bash checks.sh plan BASE HEAD`). Shared Blood changes run `blood-core`; CLI and viewer changes run `native-cli` and `view-wasm` respectively. `blood-workers` checks the solver and Blender library on Linux x64. Editor changes run static diagnostics
-- Use `bash checks.sh run TIER ...` for the specific integration behavior under test, such as saved rides, browser interaction or Blender packaging. Reserve `bash pre-land.sh --full` for release rehearsal
+- Compare the routine plan (`bash checks.sh plan-local BASE HEAD`) with qualification (`bash checks.sh plan BASE HEAD`). Shared Blood changes run `blood-core`; CLI and viewer changes run `native-cli` and `view-wasm` respectively. `blood-workers` checks the headless solver streams. Editor changes run static diagnostics
+- Use `bash checks.sh run TIER ...` for the specific integration behavior under test, such as saved rides, browser interaction or runtime packaging. Reserve `bash pre-land.sh --full` for release rehearsal
 - Aim for 20 s or less on a warm Omarchy checkout. Before widening pre-land, compare plans for the same affected edit, an unfamiliar path and both together. Time the whole affected route with a changed input and warm dependencies. Name the failure that cannot wait for CI. The budget guides which checks block landing, not whether a run passes
 
 ## Headless runtime
@@ -211,19 +206,15 @@ Bun bundles the track code. Node.js packages it as a standalone executable. Cons
 
 ## Releases
 
-`main` carries the next unpublished version in `package.json`. A push of the matching `v<version>` tag runs the full checks and packages the Blender Path extension and headless runtime for Linux x64 before creating a GitHub Release. `-next.N` releases are prereleases and never Latest; stable releases are Latest. Advance the version on `main` after publishing. The release attaches `kexedit_path.zip`, `kexedit-runtime-linux-x64.tar.gz` and `SHA256SUMS`; it does not publish to npm or package the editor separately.
+`main` carries the next unpublished version in `package.json`. A push of the matching `v<version>` tag runs the full checks and packages the headless runtime for Linux x64 before creating a GitHub Release. `-next.N` releases are prereleases and never Latest; stable releases are Latest. Advance the version on `main` after publishing. The release attaches `kexedit-runtime-linux-x64.tar.gz` and `SHA256SUMS`; it does not publish to npm or package the editor separately.
 
-To rehearse on GitHub, run the `release` workflow manually on the candidate ref. It runs the same qualification and packaging as a tag push but uploads only a workflow artifact, even when dispatched on a tag. Publication requires Linux and Windows qualification and the Linux x64 package job. Neither a rehearsal nor a tag requests a Mac runner. The package job verifies the official Blender archive checksum and checks the release zip in background Blender and an isolated Xvfb viewport. A green push or Mac-only run does not qualify a release.
+To rehearse on GitHub, run the `release` workflow manually on the candidate ref. It runs the same qualification and packaging as a tag push but uploads only a workflow artifact, even when dispatched on a tag. Publication requires Linux and Windows qualification and the Linux x64 package job. Neither a rehearsal nor a tag requests a Mac runner. A green push or Mac-only run does not qualify a release.
 
-Pushes and pull requests run the [package checks](.github/actions/check-packages/action.yml) for affected Linux x64 archives without publishing:
+Pushes and pull requests run the [package checks](.github/actions/check-packages/action.yml) when the Linux x64 runtime is affected, without publishing:
 
 - `bash checks.sh run runtime-package` builds the [runtime](#headless-runtime) and exercises preview, full solve and Blitz from the extracted archive without tools on `PATH`
-- `bash checks.sh run blender-package` checks the Path ZIP, manifest, file follower and checksum without launching Blender. It requires Blood with its distribution notices, Clang, Python 3.11 or newer, `zip` and `unzip`
-- `blender-viewport` installs Path on an isolated display in CI and uses the CLI from the same ZIP
 
-For a local release rehearsal on Linux x64, install the project dependencies and test prerequisites, then run `bash tests/release-mode.sh && bash pre-land.sh --full`. The full run checks Path only at the packaging step. With the [runtime prerequisites](#headless-runtime) installed, run `bash scripts/package-release.sh release --runtime` to check both archives and their digests in a new `release/` directory.
-
-For in-Blender checks of the packaged extension, see [Blender build and check](blender/README.md#build-and-check-from-the-repository-root).
+For a local release rehearsal on Linux x64, install the project dependencies and test prerequisites, then run `bash tests/release-mode.sh && bash pre-land.sh --full`. With the [runtime prerequisites](#headless-runtime) installed, run `bash scripts/package-runtime.sh release` to check the archive and its digest in a new `release/` directory.
 
 ## Shallot
 

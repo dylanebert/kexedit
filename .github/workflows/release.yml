@@ -44,8 +44,6 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/check-packages
-        with:
-          plan: '|blender-viewport|runtime-package|'
       - uses: actions/upload-artifact@v7
         with:
           name: kexedit-release
@@ -76,4 +74,4 @@ jobs:
             *) exit 1 ;;
           esac
           gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes "${flags[@]}" \
-            kexedit_path.zip kexedit-runtime-linux-x64.tar.gz SHA256SUMS
+            kexedit-runtime-linux-x64.tar.gz SHA256SUMS

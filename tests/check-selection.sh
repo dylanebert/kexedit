@@ -34,7 +34,7 @@ put docs/notes.md
 put tests/resolved-march/targets.check.ts
 put pkg/saved/lib.blood
 base=$(commit)
-full='selection blood-core blood-workers native-cli view-wasm application native-presentation gpu browser blender-package'
+full='selection blood-core blood-workers native-cli view-wasm application native-presentation gpu browser'
 expect '' "$base" HEAD
 put checks-plan.sh
 selector=$(commit)
@@ -44,7 +44,7 @@ git branch fixture-base "$base"
 git branch --set-upstream-to=fixture-base >/dev/null
 put checks.sh 'case $1 in
     plan|plan-local) printf "%s %s\n" "$1" "${2:-no-base}" ;;
-    run-local) shift; echo "$*" ;;
+    run) shift; echo "$*" ;;
     *) exit 2 ;;
 esac'
 expect_base() {
@@ -64,7 +64,7 @@ rm checks.sh
 expect "$full"
 expect "$full" missing HEAD
 presentation_hosts=presentation-windows
-hosted_full="$full runtime-package native-windows $presentation_hosts blender-viewport"
+hosted_full="$full runtime-package native-windows $presentation_hosts"
 expect "$hosted_full" --hosted
 expect "$hosted_full" --hosted missing HEAD
 expect "$hosted_full" --hosted "$base" missing
@@ -99,7 +99,7 @@ rename=$(commit)
 expect 'blood-core focus' "$interaction" "$rename"
 git rm -q pkg/saved/lib.blood
 deletion=$(commit)
-shared='blood-core blood-workers native-cli view-wasm application native-presentation gpu browser blender-package runtime-package'
+shared='blood-core blood-workers native-cli view-wasm application native-presentation gpu browser runtime-package'
 expect "$shared" "$rename" "$deletion"
 put oracle/rust-core/v6-motion-reference.jsonl
 sampled=$(commit)
@@ -110,7 +110,7 @@ expect 'view-wasm' "$sampled" "$saved"
 put pkg/kinematics/march.blood
 native=$(commit)
 expect "$shared" "$saved" "$native"
-expect "$shared native-windows presentation-windows blender-viewport" --hosted "$saved" "$native"
+expect "$shared native-windows presentation-windows" --hosted "$saved" "$native"
 put oracle/rust-core/policy-targets.check.ts
 oracle_execution=$(commit)
 expect 'blood-core focus' "$native" "$oracle_execution"
@@ -130,8 +130,8 @@ preload=$(commit)
 expect 'blood-core view-wasm application gpu' "$native_documents" "$preload"
 put src/authoring/first-drop.kex
 fixture=$(commit)
-expect 'blood-workers native-cli view-wasm application gpu browser blender-package' "$preload" "$fixture"
-expect "blood-workers native-cli view-wasm application gpu browser blender-package native-windows $presentation_hosts blender-viewport" --hosted "$preload" "$fixture"
+expect 'native-cli view-wasm application gpu browser' "$preload" "$fixture"
+expect "native-cli view-wasm application gpu browser native-windows $presentation_hosts" --hosted "$preload" "$fixture"
 put src/trajectory/fixtures.fixture.ts
 trajectory_fixture=$(commit)
 expect 'blood-core application gpu browser' "$fixture" "$trajectory_fixture"
@@ -283,16 +283,15 @@ expect_local blood-core "$previous^" "$previous"
 host_input src/authoring/shuttle.kex blood-workers ''
 expect_local blood-workers "$previous^" "$previous"
 host_input pkg/solver/main.blood 'blood-core blood-workers runtime-package' ''
-host_input pkg/native/lib.blood 'blood-core blood-workers blender-package' ''
-host_input pkg/kexedit/windows.blood 'blood-core blood-workers native-cli native-presentation browser blender-package' 'native-windows blender-viewport'
+host_input pkg/kexedit/windows.blood 'blood-core native-cli native-presentation browser' 'native-windows'
 expect_local native-cli "$previous^" "$previous"
 file_edit_presentation=$previous
 for manifest in workspace.blood package.lock; do
-    host_input "$manifest" "$shared" 'native-windows presentation-windows blender-viewport'
+    host_input "$manifest" "$shared" 'native-windows presentation-windows'
     expect_local blood-core "$previous^" "$previous"
 done
 [[ $(bash "$runner" plan --hosted "$previous^" "$previous" | bash "$runner" ci-outputs) == \
-    $'plan=|blood-core|blood-workers|native-cli|view-wasm|application|native-presentation|gpu|browser|blender-package|runtime-package|native-windows|presentation-windows|blender-viewport|\nneeds-bun=true' ]]
+    $'plan=|blood-core|blood-workers|native-cli|view-wasm|application|native-presentation|gpu|browser|runtime-package|native-windows|presentation-windows|\nneeds-bun=true' ]]
 view_base=$previous
 host_input pkg/viewer/lib.blood 'blood-core view-wasm application gpu browser' presentation-windows
 expect_local view-wasm "$previous^" "$previous"
@@ -350,13 +349,8 @@ view_check=$previous
             fi
         done
     }
-    package_inputs 'blood-workers blender-package blender-viewport' blender/extension/__init__.py \
-        blender/extension/worker.py blender/native.py blender/build.sh blender/check.py
-    package_inputs 'blood-workers blender-package' blender/check-native.py blender/native-expectations.json.gz
-    package_inputs 'blender-package runtime-package' scripts/generate-runtime-notices.py
-    package_inputs 'blender-package runtime-package blender-viewport' scripts/package-release.sh \
+    package_inputs runtime-package scripts/generate-runtime-notices.py \
         .github/workflows/release.yml .github/actions/check-packages/action.yml
-    package_inputs blender-viewport blender/check-viewport.py blender/check-installed.sh
     package_inputs runtime-package src/track/kexedit-blitz.ts \
         scripts/package-runtime.sh scripts/package-runtime.py scripts/smoke-runtime.py scripts/runtime-notices/musl-1.2.5-COPYRIGHT \
         scripts/runtime-notices/node-v26.13.1-supplement.txt src/track/assets/Open-Coasters-LICENSE.md
@@ -365,12 +359,9 @@ view_check=$previous
     package_inputs 'application gpu' src/track/fixture.ts
     package_inputs 'gpu browser runtime-package' src/track/paint-arc.kex
 )
-host_input blender/check-viewport.py '' blender-viewport
 host_input src/track/kexedit-blitz.ts runtime-package ''
 host_input src/App.svelte 'application gpu browser' "$presentation_hosts"
-for plan in runtime-package blender-viewport 'blender-package runtime-package blender-viewport'; do
-    [[ $(printf '%s\n' "$plan" | bash "$runner" ci-outputs) == "plan=|${plan// /|}|"$'\nneeds-bun=false' ]]
-done
+[[ $(echo runtime-package | bash "$runner" ci-outputs) == $'plan=|runtime-package|\nneeds-bun=false' ]]
 put src/track/kexedit-blitz.ts mixed
 mixed_runtime=$(commit)
 expect "application gpu browser runtime-package $presentation_hosts" --hosted "$previous^" "$mixed_runtime"
@@ -380,11 +371,10 @@ unknown_runtime=$(commit)
 expect "$hosted_full" --hosted "$previous" "$unknown_runtime"
 expect_local 'selection static' "$previous" "$unknown_runtime"
 previous=$unknown_runtime
-view_input oracle/rust-core/canonical/first-drop.kex 'blood-workers native-cli blender-package'
-host_input oracle/rust-core/canonical/manual.kex 'blood-workers native-cli browser blender-package' native-windows
-view_input oracle/rust-core/canonical/straight.kex 'blood-workers native-cli application gpu blender-package'
-view_input src/authoring/stalled.kex 'blood-workers application gpu browser blender-package'
-view_input blender/export.ts "$full"
+view_input oracle/rust-core/canonical/first-drop.kex 'native-cli'
+host_input oracle/rust-core/canonical/manual.kex 'native-cli browser' native-windows
+view_input oracle/rust-core/canonical/straight.kex 'blood-workers native-cli application gpu'
+view_input src/authoring/stalled.kex 'blood-workers application gpu browser'
 host_input scripts/build-native-cli.sh 'native-cli application native-presentation browser' native-windows
 host_input bin/kexedit 'native-cli application native-presentation browser' ''
 host_input scripts/native-inspection.ts 'native-cli application native-presentation browser' native-windows
@@ -430,7 +420,7 @@ expect_local 'static' "$previous^" "$previous"
 git reset -q --hard "$runner_change"
 put checks.sh 'case $1 in
     plan|plan-local) exec bash "$REAL_RUNNER" "$@" ;;
-    run-local) shift; echo "$*" ;;
+    run) shift; echo "$*" ;;
     *) exit 2 ;;
 esac'
 export REAL_RUNNER="$runner"
@@ -441,30 +431,11 @@ expect_base "$local_full" missing 2>/dev/null
 rm -f checks.sh
 
 # Record commands instead of building. The release-target suites are not run by bun test discovery.
-put scripts/package-release.sh 'echo blender-package-fixture'
-[[ $(bash "$runner" run blender-package) == $'\n== blender-package ==\nblender-package-fixture' ]]
 put scripts/package-runtime.sh 'echo runtime-package-fixture'
 [[ $(bash "$runner" run runtime-package) == $'\n== runtime-package ==\nruntime-package-fixture' ]]
 put tests/check-selection.sh 'echo selector-fixture'
 [[ $(bash "$runner" run selection | tail -n 1) == selector-fixture ]]
 mkdir bin
-printf '#!/usr/bin/env bash\ncase "$1" in -s) echo "$MODEL_OS" ;; -m) echo "$MODEL_ARCH" ;; *) exit 2 ;; esac\n' > bin/uname
-chmod +x bin/uname
-for host in 'Linux x86_64' 'Linux aarch64' 'Darwin arm64' 'Darwin x86_64'; do
-    read -r os arch <<< "$host"
-    model=(env PATH="$tmp/bin:$PATH" MODEL_OS="$os" MODEL_ARCH="$arch" bash "$runner")
-    result=$("${model[@]}" run-local blender-package selection 2>&1)
-    if [[ $host == 'Linux x86_64' ]]; then
-        grep -Fxq blender-package-fixture <<< "$result"
-        [[ $result != *Deferred* ]]
-    else
-        grep -Fxq 'Deferred blender-package: runs in Linux x64 hosted CI (test and release).' <<< "$result"
-        [[ $result != *blender-package-fixture* ]]
-    fi
-    grep -Fxq selector-fixture <<< "$result"
-    # Explicit requests and hosted CI use run, never the local filter.
-    [[ $("${model[@]}" run blender-package) == $'\n== blender-package ==\nblender-package-fixture' ]]
-done
 put scripts/build-native-cli.sh 'blood build kexedit.main --release -o .artifacts/blood/kexedit'
 put tests/native-launcher.sh 'echo launcher-control'
 for tool in bun bunx blood python3 cmp cp; do
@@ -491,10 +462,7 @@ if grep -Eq 'native-cli|bun check|typecheck|== gpu ==' <<< "$commands"; then
     exit 1
 fi
 commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run blood-workers)
-for required in "python3 -B tests/solve-streams.py $tmp/.artifacts/blood/kexedit-solve" \
-    "python3 -B blender/check-native.py $tmp/.artifacts/blood/libkexedit_authoring.so" "python3 -B blender/check.py $tmp/.artifacts/blood"; do
-    grep -Fxq "$required" <<< "$commands" || { echo "Missing worker command: $required" >&2; exit 1; }
-done
+grep -Fxq "python3 -B tests/solve-streams.py $tmp/.artifacts/blood/kexedit-solve" <<< "$commands" || { echo 'Missing solver stream check' >&2; exit 1; }
 for route in "$(bash "$runner" plan "$runner_change" "$cli_only")" "$(bash "$runner" plan)"; do
     commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $route)
     for required in \

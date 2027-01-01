@@ -109,13 +109,6 @@ with TemporaryDirectory() as directory:
                     malformed.sendall(br'["get","\ud800"]')
                     malformed.shutdown(socket.SHUT_WR)
                     assert reply(malformed)['error'] == 'invalid host request'
-                # A new revision of this same inode cannot authorize edits to a stale tree.
-                ride.write_bytes(document(12))
-                s = ride.stat()
-                revision = f'{s.st_dev}:{s.st_ino}:{s.st_size}:{s.st_mtime_ns}:{s.st_ctime_ns}'
-                assert 'stale ride snapshot' in reply(send('apply-for-file', str(ride), revision, edit(6.7, 0)))['error']
-                assert reply(send('get'))['stdout'].encode() == original
-                assert ride.read_bytes() == document(12)
                 stop = connect()
                 target.unlink()
                 target.write_bytes(b'replacement')

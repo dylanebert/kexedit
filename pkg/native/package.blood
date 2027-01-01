@@ -1,5 +1,0 @@
-Package {
-    name: "native"
-    deps: [Dep { name: "saved" }, Dep { name: "kinematics" }]
-    ffi: Ffi { symbols: ["kex_ride_v1_*", "malloc", "free"] }
-}
