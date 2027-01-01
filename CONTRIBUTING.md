@@ -74,7 +74,23 @@ bash checks.sh run blood-workers
 unset KEXEDIT_CORE
 ```
 
-`bin/kexedit` runs the last selected build without rebuilding. The candidate uses `.artifacts/blood/` for native products and the built editor, and `src/authoring/viewer/target/` for WASM. Rebuild after Blood edits. Use a Clang without the 23.1.5 loop-vectorization bug for qualification.
+`bin/kexedit` runs the last selected build without rebuilding. The candidate uses `.artifacts/blood/` for native products and the built editor, and `src/authoring/viewer/target/` for WASM. Rebuild after Blood edits. For qualification, avoid the Clang 23.1.5 loop-vectorization bug. Pin both compilers: `BLOOD_CC` selects Clang, but `wasm-ld` runs ThinLTO. The default Rust linker may use a different LLVM major.
+
+For example, with verified Arch `clang22`, `compiler-rt22` and `llvm22-libs` packages extracted together under `.artifacts/llvm22` and Rust 1.98.1 installed, run in a fresh Bash shell:
+
+```bash
+lib=$PWD/.artifacts/llvm22/usr/lib
+export LD_LIBRARY_PATH=$lib BLOOD_CC=$lib/llvm22/bin/clang-22
+export BLOOD_WASM_LD=$(rustc +1.98.1 --print sysroot)/lib/rustlib/x86_64-unknown-linux-gnu/bin/gcc-ld/wasm-ld
+"$BLOOD_CC" --version; "$BLOOD_WASM_LD" --version  # both 22.1.8
+export PLAYWRIGHT_BROWSERS_PATH=${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}
+export XDG_CACHE_HOME=$(mktemp -d "$PWD/.artifacts/qualification.XXXXXX")
+export BLOOD_OBJ_CACHE=0 BLOOD_NO_VERDICT_CACHE=1 BLOOD_TEST_CC=clang
+(cd src && blood test --release --engine native)
+KEXEDIT_BLOOD=1 bun test ./tests/resolved-march/{targets,path}.check.ts \
+  ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts
+bash checks.sh blood
+```
 
 To rehearse both Linux archives without publishing, run `KEXEDIT_CORE=blood bash scripts/package-release.sh .artifacts/blood-packages --runtime` with a new output directory. Use the [runtime prerequisites](#headless-runtime), `zip`, `unzip`, GNU binutils and the Blood distribution with its notices. Build the local candidate first to cache Blood dependencies. The static solver uses only the musl startup files and libc from the Rust target. For Path alone, omit `--runtime`; it needs neither Node nor Rust.
 
