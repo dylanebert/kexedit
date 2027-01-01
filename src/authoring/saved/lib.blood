@@ -1,0 +1,85 @@
+namespace saved
+
+pub struct Invalid { pub diagnostic: Vec<u16> }
+pub struct Envelope { pub stamped: bool, pub version: u64, pub fields: codec.Json }
+
+fn invalid(at: str, reason: str) -> Invalid {
+    Invalid { diagnostic: std.utf16.utf8_to_utf16("ride document $at: $reason") }
+}
+
+fn path_error(prefix: str, key: Vec<u16>, reason: str) -> Invalid {
+    let diagnostic = std.utf16.utf8_to_utf16("ride document $prefix")
+    for u in key { diagnostic.push(u) }
+    std.utf16.utf8_to_utf16_into(": $reason", mut diagnostic)
+    Invalid { diagnostic }
+}
+
+// Only ASCII schema names are compared. Unknown keys stay in UTF-16.
+fn member(j: codec.Json, n: u64, name: str) -> Option<u64> {
+    if j.nodes[n] is .Object(entries) {
+        let key = std.utf16.utf8_to_utf16(name)
+        for e in entries { if e.key == key { return .Some(e.child) } }
+    }
+    .None
+}
+
+// Required members have already been checked by fields.
+fn get(j: codec.Json, n: u64, name: str) -> u64 { member(j,n,name) ?? j.nodes.len() }
+
+fn fields(j: codec.Json, n: u64, at: str, required: [str], optional: [str]) fails { Invalid } {
+    let .Object(entries) = j.nodes[n] else { fail invalid(at,"expected an object") }
+    let first = entries.len()
+    for i in 0..entries.len() {
+        let key = std.utf16.utf16_to_utf8_lossy(entries[i].key)
+        if required.any({ s => s == key }) || optional.any({ s => s == key }) { continue }
+        if first == entries.len() || codec.index_order(entries[i].key) < codec.index_order(entries[first].key) { first = i }
+    }
+    if first < entries.len() { fail path_error("$at.",entries[first].key,"unknown member") }
+    for key in required {
+        if member(j,n,key) is .None { fail invalid("$at.$key","missing member") }
+    }
+}
+
+pub fn envelope(text: str) -> Envelope fails { Invalid } {
+    let j = try { codec.parse(text)? } catch {
+        codec.Malformed { .. } => fail invalid("JSON","malformed JSON text"),
+        codec.Duplicate { path, .. } => fail path_error("",path,"duplicate JSON member")
+    }
+    let root = j.root
+    let .Object(entries) = j.nodes[root] else { fail invalid("root","expected an object") }
+    if member(j,root,"track") is .Some(_) { fail invalid("root.track","Kex2D documents are not KexEdit rides") }
+    let stamp = member(j,root,"kex")
+    if stamp is .Some(n) {
+        let revision = match j.nodes[n] { .Number(x) => x, _ => 0.0 }
+        if revision != 1.0 { fail invalid("kex","unsupported file revision; expected 1") }
+        let rest = Vec.new<codec.Field>()
+        for e in entries { if e.child != n { rest.push(e.clone()) } }
+        j.nodes[root] = .Object(rest)
+    }
+    if member(j,root,"version") is .Some(v) {
+        if j.nodes[v] is .Number(x) && x >= 1.0 && x <= 6.0 && x.floor() == x {
+            return Envelope { stamped: stamp is .Some(_), version: x.to_u64(), fields: j }
+        }
+    }
+    fail invalid("version","unsupported version; expected 1, 2, 3, 4, 5 or 6")
+}
+
+fn finite(j: codec.Json, n: u64, at: str) -> f64 fails { Invalid } {
+    if j.nodes[n] is .Number(x) && x.is_finite() { return x }
+    fail invalid(at,"expected a finite number")
+}
+
+fn tick(j: codec.Json, n: u64, at: str) -> f64 fails { Invalid } {
+    let x = finite(j,n,at)?
+    if x < 0.0 || x > 9007199254740991.0 || x.floor() != x { fail invalid(at,"expected a nonnegative safe integer tick") }
+    x
+}
+
+fn tuple(j: codec.Json, n: u64, at: str, count: u64) -> Vec<f64> fails { Invalid } {
+    if j.nodes[n] is .Array(items) && items.len() == count {
+        let values = Vec.new<f64>()
+        for i in 0..count { values.push(finite(j,items[i],"$at[$i]")?) }
+        return values
+    }
+    fail invalid(at,"expected $count components")
+}

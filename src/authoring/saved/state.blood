@@ -1,0 +1,68 @@
+namespace saved
+
+pub struct State { pub initial: kinematics.State, pub constants: kinematics.Constants }
+
+// Running-scale hypot, including the single rounding at the unit boundary.
+fn unit(q: [f64], packed: bool) -> bool {
+    let scale: f64 = 0.0
+    let sum: f64 = 0.0
+    for v in q {
+        let x = if packed { v.to_f32().to_f64().abs() } else { v.abs() }
+        if x > scale {
+            let r = scale/x
+            sum = sum.fma(r*r,1.0)
+            scale = x
+        } else if scale != 0.0 {
+            let r = x/scale
+            sum = r.fma(r,sum)
+        }
+    }
+    (sum.sqrt()*scale-1.0).abs() <= 1e-4
+}
+
+pub fn state(j: codec.Json) -> State fails { Invalid } {
+    if !(j.nodes[j.root] is .Object(_)) { fail invalid("root","expected an object") }
+    let .Some(i) = member(j,j.root,"initial") else { fail invalid("initial","expected an object") }
+    fields(j,i,"initial",["position","rotation","speed"],[])?
+    let p = tuple(j,get(j,i,"position"),"initial.position",3)?
+    let q = tuple(j,get(j,i,"rotation"),"initial.rotation",4)?
+    if !unit(q,false) { fail invalid("initial.rotation","expected a unit quaternion") }
+    let speed = finite(j,get(j,i,"speed"),"initial.speed")?
+    for x in p {
+        if !x.to_f32().is_finite() { fail invalid("initial.position","expected finite Float32 components") }
+    }
+    if !speed.to_f32().is_finite() { fail invalid("initial.speed","expected a finite Float32 value") }
+    if !unit(q,true) { fail invalid("initial.rotation","expected a unit quaternion after Float32 packing") }
+    let initial = kinematics.State {
+        position: math.DVec3.new(p[0],p[1],p[2])
+        rotation: math.DQuat { x: q[0], y: q[1], z: q[2], w: q[3] }
+        speed, distance: 0.0
+    }
+    let .Some(c) = member(j,j.root,"constants") else { fail invalid("constants","expected an object") }
+    fields(j,c,"constants",["g","heartToCom","mass","friction","drag"],["heartToRail"])?
+    let g = finite(j,get(j,c,"g"),"constants.g")?
+    let heart_to_com = finite(j,get(j,c,"heartToCom"),"constants.heartToCom")?
+    let mass = finite(j,get(j,c,"mass"),"constants.mass")?
+    let friction = finite(j,get(j,c,"friction"),"constants.friction")?
+    let drag = finite(j,get(j,c,"drag"),"constants.drag")?
+    let heart_to_rail: Option<f64> = match member(j,c,"heartToRail") {
+        .Some(n) => .Some(finite(j,n,"constants.heartToRail")?),
+        .None => .None
+    }
+    if g <= 0.0 { fail invalid("constants.g","expected a positive number") }
+    if mass <= 0.0 { fail invalid("constants.mass","expected a positive number") }
+    if friction < 0.0 { fail invalid("constants.friction","expected a nonnegative number") }
+    if drag < 0.0 { fail invalid("constants.drag","expected a nonnegative number") }
+    State { initial, constants: kinematics.Constants { g, heart_to_com, mass, friction, drag, heart_to_rail } }
+}
+
+fn extensions(j: codec.Json) -> Option<codec.Json> fails { Invalid } {
+    let .Some(n) = member(j,j.root,"extensions") else { return .None }
+    if !(j.nodes[n] is .Object(_)) { fail invalid("extensions","expected an object") }
+    let copy = codec.Json { root: 0, nodes: [] }
+    let _root = codec.copy_from(mut copy,j,n)
+    for value in copy.nodes {
+        if value is .Number(x) && !x.is_finite() { fail invalid("extensions","expected finite JSON values") }
+    }
+    .Some(copy)
+}

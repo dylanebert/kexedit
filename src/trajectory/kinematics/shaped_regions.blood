@@ -59,6 +59,12 @@ fn expand(length: u64, lane: u64, seed: Seed, spans: [Transition], order: [u64])
 // nonempty, in-range spans matching their seed. Stable ties retain file order.
 pub fn shaped_regions(length: u64, seeds: [Seed; 4], spans: [Transition], energy: Energy) -> Lanes fails { PrescriptionError } {
     check_intent_capacity(length)?
+    let order = transition_order(spans)?
+    ordered_regions(length, seeds, spans, order, energy)?
+}
+
+// Also used before motion validation, on safe-integer authored ticks.
+pub fn transition_order(spans: [Transition]) -> Vec<u64> fails { PrescriptionError } {
     let order = Vec.with_capacity<u64>(spans.len())
     for i in 0..spans.len() { order.push(i) }
     order.sort_by { i, j => (4*spans[i].start+ordinal(spans[i].lane)).cmp(4*spans[j].start+ordinal(spans[j].lane)) }
@@ -70,6 +76,12 @@ pub fn shaped_regions(length: u64, seeds: [Seed; 4], spans: [Transition], energy
         }
         ends[k] = spans[i].end
     }
+    order
+}
+
+// Order from transition_order. Reading compact holds requires only a u32
+// length; materializing intents has a separate, smaller capacity.
+pub fn ordered_regions(length: u64, seeds: [Seed; 4], spans: [Transition], order: [u64], energy: Energy) -> Lanes fails { PrescriptionError } {
     let a = seeds[0].quantity
     let b = seeds[1].quantity
     let c = seeds[2].quantity

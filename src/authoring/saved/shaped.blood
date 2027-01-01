@@ -1,0 +1,162 @@
+namespace saved
+
+// Keep signed tick zero and source indices for edits. The canonical order is
+// a permutation, not a rewrite of the submitted transition array.
+pub struct Transition {
+    pub lane: kinematics.Lane
+    pub quantity: str
+    pub start: f64
+    pub end: f64
+    pub to: f64
+    pub id: str
+    pub params: kinematics.ShapeParams
+}
+
+pub struct Document {
+    pub state: State
+    pub length: u64
+    pub seeds: [kinematics.Seed; 4]
+    pub transitions: Vec<Transition>
+    pub order: Vec<u64>
+    pub energy: kinematics.Energy
+    pub extensions: Option<codec.Json>
+    pub style: Option<[Option<[f64; 3]>; 3]>
+}
+
+fn name(j: codec.Json, n: u64) -> str {
+    if j.nodes[n] is .Text(s) { return std.utf16.utf16_to_utf8_lossy(s) }
+    ""
+}
+
+fn quantity(j: codec.Json, n: u64, lane: u64, at: str) -> str fails { Invalid } {
+    let options: Vec<str> = match lane {
+        0 => ["normalG","pitchRadPerSecond","pitchRad"],
+        1 => ["lateralG","yawRadPerSecond","yawRad"],
+        2 => ["rollRadPerSecond","rollRad"],
+        _ => ["accelerationMps2","speedMps"]
+    }
+    let q = name(j,get(j,n,"quantity"))
+    if !options.contains(q) { fail invalid("$at.quantity","expected ${std.text.join(options,", ")}") }
+    q
+}
+
+fn shape(j: codec.Json, n: u64, at: str) -> (str,kinematics.ShapeParams) fails { Invalid } {
+    fields(j,n,at,["id","params"],[])?
+    let id = name(j,get(j,n,"id"))
+    let p = get(j,n,"params")
+    if id == "bezier" {
+        let pair = tuple(j,p,"$at.params",2)?
+        return (id,.Pair { first: pair[0], second: pair[1] })
+    }
+    let presets = ["linear","smoothstep","sineInOut","quadIn","quadOut","smootherstep"]
+    if !presets.any({ s => s == id }) { fail invalid("$at.id","expected a built-in shape") }
+    if !(j.nodes[p] is .Null) { fail invalid("$at.params","expected null for $id") }
+    (id,.Null)
+}
+
+fn transition(j: codec.Json, n: u64, i: u64, length: u64, seeds: [kinematics.Seed; 4]) -> Transition fails { Invalid } {
+    let at = "transitions[$i]"
+    fields(j,n,at,["lane","quantity","start","end","to","shape"],[])?
+    let label = name(j,get(j,n,"lane"))
+    let lanes = [kinematics.Lane.Pitch,kinematics.Lane.Yaw,kinematics.Lane.Roll,kinematics.Lane.Speed]
+    let .Some(k) = ["pitch","yaw","roll","speed"].find_index({ s => s == label }) else {
+        fail invalid("$at.lane","expected pitch, yaw, roll, speed")
+    }
+    let q = quantity(j,n,k,at)?
+    let from = seeds[k].quantity
+    if from == "none" { fail invalid("$at.lane","missing initial value for $label") }
+    if from != q { fail invalid("$at.quantity","unsupported handoff from $from to $q") }
+    let start = tick(j,get(j,n,"start"),"$at.start")?
+    let end = tick(j,get(j,n,"end"),"$at.end")?
+    if end <= start || end > length.to_f64() { fail invalid("$at.end","expected end after start and at most length") }
+    let to = finite(j,get(j,n,"to"),"$at.to")?
+    let (id,params) = shape(j,get(j,n,"shape"),"$at.shape")?
+    Transition { lane: lanes[k], quantity: q, start, end, to, id, params }
+}
+
+fn energy(j: codec.Json, n: u64) -> kinematics.Energy fails { Invalid } {
+    if !(j.nodes[n] is .Object(_)) { fail invalid("energy","expected an object") }
+    if member(j,n,"kind") is .Some(k) {
+        let kind = name(j,k)
+        if kind == "free" {
+            fields(j,n,"energy",["kind"],[])?
+            return .Free
+        }
+        if kind == "driven" {
+            fields(j,n,"energy",["kind","target","accel"],[])?
+            let target = finite(j,get(j,n,"target"),"energy.target")?
+            let accel = finite(j,get(j,n,"accel"),"energy.accel")?
+            if accel < 0.0 { fail invalid("energy.accel","acceleration limit must be nonnegative") }
+            return .Driven { target, accel }
+        }
+    }
+    fail invalid("energy.kind","expected driven or free")
+}
+
+fn style(j: codec.Json) -> Option<[Option<[f64; 3]>; 3]> fails { Invalid } {
+    let .Some(n) = member(j,j.root,"style") else { return .None }
+    let slots = ["rail","spine","tie"]
+    fields(j,n,"style",[],slots)?
+    let colors: [Option<[f64; 3]>; 3] = [.None,.None,.None]
+    for i in 0..3 {
+        if member(j,n,slots[i]) is .Some(v) {
+            let at = "style.${slots[i]}"
+            let rgb = tuple(j,v,at,3)?
+            for x in rgb { if x < 0.0 || x > 1.0 { fail invalid(at,"expected sRGB channels in [0, 1]") } }
+            colors[i] = .Some([rgb[0],rgb[1],rgb[2]])
+        }
+    }
+    .Some(colors)
+}
+
+fn spans(entries: [Transition]) -> Vec<kinematics.Transition> {
+    let out = Vec.new<kinematics.Transition>()
+    for t in entries {
+        out.push(kinematics.Transition { lane: t.lane, start: t.start.to_u64(), end: t.end.to_u64(), to: t.to, id: t.id.clone(), params: t.params })
+    }
+    out
+}
+
+pub fn shaped(j: codec.Json) -> Document fails { Invalid } {
+    let root = j.root
+    fields(j,root,"root",["version","initial","constants","length","initialLanes","transitions","energy"],["style","extensions"])?
+    let version = match j.nodes[get(j,root,"version")] { .Number(x) => x, _ => 0.0 }
+    if version != 5.0 { fail invalid("version","expected 5") }
+    let ride = state(j)?
+    let length = tick(j,get(j,root,"length"),"length")?.to_u64()
+    if length == 0 { fail invalid("length","expected a positive tick length") }
+    let lanes = get(j,root,"initialLanes")
+    let names = ["pitch","yaw","roll","speed"]
+    fields(j,lanes,"initialLanes",[],names)?
+    let seeds = [kinematics.Seed {},kinematics.Seed {},kinematics.Seed {},kinematics.Seed {}]
+    for i in 0..4 {
+        if member(j,lanes,names[i]) is .Some(n) {
+            let at = "initialLanes.${names[i]}"
+            fields(j,n,at,["quantity","value"],[])?
+            let q = quantity(j,n,i,at)?
+            let value = finite(j,get(j,n,"value"),"$at.value")?
+            seeds[i] = kinematics.Seed { quantity: q, value }
+        }
+    }
+    let .Array(items) = j.nodes[get(j,root,"transitions")] else { fail invalid("transitions","expected an array") }
+    let transitions = Vec.new<Transition>()
+    for i in 0..items.len() { transitions.push(transition(j,items[i],i,length,seeds)?) }
+    let order = try { kinematics.transition_order(spans(transitions))? } catch {
+        kinematics.PrescriptionError { diagnostic } => fail Invalid { diagnostic: std.utf16.utf8_to_utf16(diagnostic) }
+    }
+    let policy = energy(j,get(j,root,"energy"))?
+    let extra = extensions(j)?
+    let colors = style(j)?
+    Document { state: ride, length, seeds, transitions, order, energy: policy, extensions: extra, style: colors }
+}
+
+pub fn prescriptions(d: Document) -> kinematics.Lanes fails { kinematics.PrescriptionError } {
+    if d.length > 4294967295 { fail kinematics.PrescriptionError { diagnostic: "ride samples: authored length exceeds the target index range" } }
+    kinematics.ordered_regions(d.length,d.seeds,spans(d.transitions),d.order,d.energy)?
+}
+
+pub fn solve(d: Document) -> kinematics.Prefix fails { kinematics.PrescriptionError, kinematics.EvaluationError } {
+    kinematics.check_intent_capacity(d.length)?
+    let intents = kinematics.resolve(d.length,prescriptions(d)?)?
+    kinematics.evaluate_prefix(d.length.to_f64(),d.state.initial,intents,100.0,d.state.constants)?
+}
