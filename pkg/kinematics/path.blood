@@ -7,9 +7,6 @@ pub struct Path {
     pub length: f64
     pub poses: Vec<[f32; 8]>
     pub stations: Vec<f64>
-    pub order: f64
-    pub start_direction: f64
-    pub end_direction: f64
 }
 
 @derive(Copy)
@@ -45,11 +42,9 @@ fn knot(i: u64, spacing: f64, length: f64) -> f64 {
     if s < length { s } else { length }
 }
 
-fn interpolate_span(rows: [f32], i: u64, h: f64, t: f64) -> [f32; 8] {
+fn interpolate_span(rows: [f32], i: u64, d: f64, t: f64) -> [f32; 8] {
     let a = unpack_pose(rows[16*i..16*i+8])
     let b = unpack_pose(rows[16*i+16..16*i+24])
-    // Derivatives are with respect to unsigned station, not signed distance.
-    let d = if distance(rows, i+1) > distance(rows, i) { h } else { -h }
     // Hermite as chord plus slope residuals: no cancellation between
     // cubic weights when both tangents already equal the chord.
     let chord = b.position.sub(a.position)
@@ -62,55 +57,31 @@ fn interpolate_span(rows: [f32], i: u64, h: f64, t: f64) -> [f32; 8] {
     [p.x.to_f32(), p.y.to_f32(), p.z.to_f32(), 0.0, q.x.to_f32(), q.y.to_f32(), q.z.to_f32(), q.w.to_f32()]
 }
 
-// Called before the last moving span. Station sums can round away motion.
-fn next_moving(rows: [f32], j: u64) -> u64 {
-    let k = j+1
-    while distance(rows,k) == distance(rows,k+1) { k += 1 }
-    k
-}
-
 // Exact validated prefix, including tick zero. The authored length still
 // determines the tick budget even if only a short prefix was accepted.
 pub fn spatial_path(authored: u64, rows: [f32], spacing: f64 = 0.5) -> Option<Path> fails { CapacityError } {
     let .Some(_) = execution_capacity(authored, rows, spacing)? else { return .None }
     let ticks = rows.len()/16
     let stations = Vec.filled<f64>(ticks, 0.0)
-    let first = ticks
-    let last = 0u64
-    let order: f64 = -1.0
-    let start: f64 = 1.0
-    let end: f64 = 1.0
-    for i in 1..ticks {
-        let d = distance(rows, i)-distance(rows, i-1)
-        stations[i] = stations[i-1]+d.abs()
-        if d == 0.0 { continue }
-        end = if d > 0.0 { 1.0 } else { -1.0 }
-        if first == ticks { first = i-1; start = end }
-        if d > 0.0 { order = 1.0 }
-        last = i-1
-    }
+    for i in 1..ticks { stations[i] = distance(rows,i)-distance(rows,0) }
     let length = stations[ticks-1]
     let count = (length/spacing).ceil().to_u64()+1
     let poses = Vec.filled<[f32; 8]>(count, [0.0; 8])
-    if first == ticks {
-        order = 1.0
+    if length == 0.0 {
         for i in 0..8 { poses[0][i] = rows[i] }
         poses[0][3] = 0.0
     } else {
-        let j = first
+        let j = 0u64
         for i in 0..count {
             let s = knot(i, spacing, length)
-            while j < last && stations[j+1] < s { j = next_moving(rows,j) }
-            // Only a gap at an interior knot selects the departing frame.
-            if j < last && stations[j+1] == s && distance(rows,j+1) == distance(rows,j+2) {
-                j = next_moving(rows,j)
-            }
+            // Depart after a pause, except at the final station where
+            // the first arrival owns the frame. Both leave a positive span.
+            while stations[j+1] < s || (s < length && stations[j+1] == s) { j += 1 }
             let h = stations[j+1]-stations[j]
-            let t = if h == 0.0 { 0.0 } else { (s-stations[j])/h }
-            poses[i] = interpolate_span(rows, j, h, t)
+            poses[i] = interpolate_span(rows,j,h,(s-stations[j])/h)
         }
     }
-    .Some(Path { spacing, length, poses, stations, order, start_direction: start, end_direction: end })
+    .Some(Path { spacing, length, poses, stations })
 }
 
 // Typed read only. Raw consumers need no second scan.

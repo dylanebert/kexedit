@@ -33,9 +33,12 @@ pub fn capacities(length: u64, travel: f64, spacing: f64) -> Capacity fails { Ca
 // Requires the exact validated slice. Immediate refusal needs no execution.
 pub fn execution_capacity(length: u64, ticks: [f32], spacing: f64) -> Option<Capacity> fails { CapacityError } {
     if ticks.len() == 16 { return .None }
-    let travel = 0.0
-    for i in 1..(ticks.len()/16) {
-        travel = travel + (ticks[i*16+9].to_f64()-ticks[(i-1)*16+9].to_f64()).abs()
+    let n = ticks.len()/16
+    for i in 1..n {
+        if distance(ticks,i) < distance(ticks,i-1) {
+            fail CapacityError { diagnostic: "path distance: expected nondecreasing distance at tick $i" }
+        }
     }
+    let travel = distance(ticks,n-1)-distance(ticks,0)
     .Some(capacities(length, travel, spacing)?)
 }

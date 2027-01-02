@@ -5,7 +5,7 @@ fn axle(path: Path, s: f64) -> Pose {
     if count == 1 || s <= 0.0 || s >= path.length {
         let last = count > 1 && s > 0.0
         let p = unpack_pose(path.poses[if last { count-1 } else { 0 }])
-        let d = if last { (s-path.length)*path.end_direction } else { s*path.start_direction }
+        let d = if last { s-path.length } else { s }
         return Pose { position: p.position.add(tangent(p.rotation).scale(d)), rotation: p.rotation }
     }
     let index = (s/path.spacing).to_u64()
@@ -17,9 +17,9 @@ fn axle(path: Path, s: f64) -> Pose {
     Pose { position: a.position.add(b.position.sub(a.position).scale(t)), rotation: blend(a.rotation, b.rotation, t) }
 }
 
-// Metres from a solved tick. Nose-to-tail order stays fixed across reversals.
+// Metres from a solved tick, positive along the body’s forward axis.
 pub fn place_asset(path: Path, tick: u64, noseward: f64, wheelbase: f64, offset: math.DVec3) -> Pose {
-    let s = path.stations[tick]+path.order*noseward
+    let s = path.stations[tick]+noseward
     let rear = axle(path, s-wheelbase/2.0)
     let front = if wheelbase == 0.0 { rear } else { axle(path, s+wheelbase/2.0) }
     let q = blend(rear.rotation, front.rotation, 0.5)

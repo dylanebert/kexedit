@@ -57,31 +57,33 @@ pub fn stationary_path() -> u64 {
 
 test "stationary path uses the first frame and respects capacity and norm limits" { assert stationary_path() == 0 }
 
-@export("checkRollback")
-pub fn rollback() -> u64 {
+@export("checkPathStops")
+pub fn path_stops() -> u64 {
     let zero = math.DVec3.new(0.0,0.0,0.0)
-    let rows = path_rows([0.0,0.0,-1.0,-1.0,0.25,0.25])
+    let rows = path_rows([0.0,0.0,1.0,1.0,2.25,2.25])
     for i in [0u64,3,4] { rows[16*i+6] = -1.0; rows[16*i+7] = 0.0 }
     let .Some(path) = try { kinematics.spatial_path(5,rows)? } catch { _ => return 1 } else { return 2 }
     if path.poses.len() != 6 || path.length != 2.25 { return 3 }
-    let z = [0.0f32,0.5,1.0,0.5,0.0,-0.25]
+    let z = [0.0f32,-0.5,-1.0,-1.5,-2.0,-2.25]
     for i in 0..6 {
         let bank = if i < 2 { 0.0f32 } else { 1.0f32 }
         let expected = [0.0f32,0.0,z[i],0.0,0.0,0.0,-bank,1.0-bank]
         for j in 0..8 { if path.poses[i][j] != expected[j] { return 10+i } }
     }
-    if !car(kinematics.place_asset(path,0,-1.0,0.0,zero),0.0,0.0,-1.0,false) { return 4 }
-    if !car(kinematics.place_asset(path,2,0.0,0.0,math.DVec3.new(1.0,2.0,3.0)),-1.0,-2.0,4.0,true) { return 5 }
-    if !car(kinematics.place_asset(path,4,1.0,0.0,zero),0.0,0.0,-1.25,true) { return 6 }
-    if !car(kinematics.place_asset(path,3,1.125,0.0,zero),0.0,0.0,-0.125,true) { return 7 }
-    let reverse = path_rows([0.0,-2.0])
-    let .Some(back) = try { kinematics.spatial_path(1,reverse)? } catch { _ => return 20 } else { return 21 }
-    if back.poses[1][2] != 0.5 || !car(kinematics.place_asset(back,0,-4.0,0.0,zero),0.0,0.0,4.0,false) { return 22 }
-    if !car(kinematics.place_asset(back,1,3.675,1.8,math.DVec3.new(0.0,-0.5,0.0)),0.0,-0.5,-1.675,false) { return 23 }
+    if !car(kinematics.place_asset(path,0,-1.0,0.0,zero),0.0,0.0,1.0,false) { return 4 }
+    if !car(kinematics.place_asset(path,2,0.0,0.0,math.DVec3.new(1.0,2.0,3.0)),-1.0,-2.0,2.0,true) { return 5 }
+    if !car(kinematics.place_asset(path,4,1.0,0.0,zero),0.0,0.0,-3.25,true) { return 6 }
+    if !car(kinematics.place_asset(path,3,1.125,0.0,zero),0.0,0.0,-2.125,true) { return 7 }
+    rows[41] = 1.5
+    try { let _bad = kinematics.spatial_path(5,rows)?; return 8 } catch {
+        kinematics.CapacityError { diagnostic } => {
+            if diagnostic != "path distance: expected nondecreasing distance at tick 3" { return 9 }
+        }
+    }
     0
 }
 
-test "moving spans own the ends and interior holds depart in traversal order" { assert rollback() == 0 }
+test "moving spans own the ends and interior holds depart in traversal order" { assert path_stops() == 0 }
 
 // Unit-speed yaw integrates to (cos s-1,0,-sin s). Cubic Hermite
 // remainder per axis <= h^4/384. Four binary32 units cover packing
@@ -93,15 +95,15 @@ pub fn path_arc() -> u64 {
         let previous = 1.0f64
         for h in [1.0f64,0.5,0.25] {
             let s = dir*h
-            let rows = path_rows([0.0,s.to_f32()])
-            rows[16] = (s.cos()-1.0).to_f32(); rows[18] = -s.sin().to_f32()
+            let rows = path_rows([0.0,h.to_f32()])
+            rows[16] = (dir*(s.cos()-1.0)).to_f32(); rows[18] = -h.sin().to_f32()
             rows[21] = -(s/2.0).sin().to_f32(); rows[23] = -(s/2.0).cos().to_f32()
             let .Some(path) = try { kinematics.spatial_path(1,rows,h/4.0)? } catch { _ => return 1 } else { return 2 }
             if path.poses.len() != 5 { return 3 }
             let remainder = h*h*h*h/384.0
             for i in 1..4 {
                 let a = i.to_f64()*s/4.0
-                let expected = [a.cos()-1.0,0.0,-a.sin(),0.0,0.0,(a/2.0).sin(),0.0,(a/2.0).cos()]
+                let expected = [dir*(a.cos()-1.0),0.0,-dir*a.sin(),0.0,0.0,(a/2.0).sin(),0.0,(a/2.0).cos()]
                 for j in 0..8 {
                     // Half-angle <= 0.5: sinc >= 0.95. Allow eight units
                     // for the sine weights, normalization and repacking.
@@ -109,7 +111,7 @@ pub fn path_arc() -> u64 {
                     if !((path.poses[i][j].to_f64()-expected[j]).abs() <= limit) { return 100+10*i+j }
                 }
             }
-            let error = (path.poses[2][0].to_f64()-((s/2.0).cos()-1.0)).abs()
+            let error = (path.poses[2][0].to_f64()-dir*((s/2.0).cos()-1.0)).abs()
             if !(error >= h.cos()*remainder-4.0*unit && error < previous/8.0) { return 4 }
             previous = error
         }
@@ -133,4 +135,4 @@ pub fn path_arc() -> u64 {
     0
 }
 
-test "signed Hermite arcs converge and axle chords use the blended frame" { assert path_arc() == 0 }
+test "left and right Hermite arcs converge and axle chords use the blended frame" { assert path_arc() == 0 }

@@ -20,12 +20,13 @@ test "authored tail and initial row consume tick capacity" {
     }
 }
 
-test "packed out and back travel reserves both pose endpoints" {
+test "packed travel reserves both pose endpoints" {
     let ticks = Vec.filled<f32>(48, 0.0)
     for i in 0..3 { ticks[16*i+7] = 1.0 }
     let .None = execution_capacity(2048, ticks[0..16], 0.0)? else { assert false; return }
     for i in 0..2 {
         ticks[25] = 511.0+i.to_f32()
+        ticks[41] = 2.0*ticks[25]
         let .Some(cap) = execution_capacity(2048, ticks, 1.0)? else { assert false; return }
         assert cap.ticks == 3072 && cap.poses == (i+1)*1024
     }
