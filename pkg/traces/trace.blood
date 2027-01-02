@@ -1,34 +1,285 @@
 namespace traces
 
-// Test transport only: dt, initial row, then four scalars per hold.
-@export("resolvedTrace")
-pub fn trace(src: [f64], mut rows: [f64]) -> u32 {
-    let dt = src[0]
-    let s = kinematics.State {
-        position: math.DVec3.new(src[1], src[2], src[3])
-        rotation: math.DQuat { x: src[4], y: src[5], z: src[6], w: src[7] }
-        speed: src[8], distance: src[9]
+// Independent small-angle reference. Integrate the Rodrigues series
+// against 1+a*s. Moment m weights (s/n)^m over n one-second holds.
+fn weighted(n: f64, a: f64, m: f64) -> f64 { n*(1.0/(m+1.0)+a*n/(m+2.0)) }
+
+fn series(w: f64, mixed: bool, a: f64) -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let start = if mixed { math.DQuat { x: 1.0, y: 0.0, z: 0.0, w: 0.0 } } else { math.DQuat {} }
+    let omega = if mixed { math.DVec3.new(2.0*w/3.0,2.0*w/3.0,w/3.0) } else { math.DVec3.new(0.0,w,0.0) }
+    let state = kinematics.State { position: zero, rotation: start, speed: 1.0, distance: 0.0 }
+    let u = 1.0f64/9007199254740992.0
+    let bound = 0.0f64
+    let count = if a < 0.0 { 1u64 } else { 16u64 }
+    for tick in 1..(count+1) {
+        state = kinematics.step(state,kinematics.Input { omega, a },1.0)
+        let n = tick.to_f64()
+        let t = n*w
+        let b = t*t
+        let travel = n*(1.0+a*n/2.0)
+        let sine = t*(weighted(n,a,1.0)-b*weighted(n,a,3.0)/6.0+b*b*weighted(n,a,5.0)/120.0)
+        let defect = b*(weighted(n,a,2.0)/2.0-b*weighted(n,a,4.0)/24.0+b*b*weighted(n,a,6.0)/720.0)
+        let p = if mixed { math.DVec3.new(-2.0*sine/3.0+2.0*defect/9.0,-2.0*sine/3.0-2.0*defect/9.0,travel-8.0*defect/9.0) }
+            else { math.DVec3.new(-sine,0.0,defect-travel) }
+        let s = t/2.0*(1.0-b/24.0+b*b/1920.0)
+        let c = 1.0-b/8.0+b*b/384.0-b*b*b/46080.0
+        let q = state.rotation
+        let norm = q.length()
+        let expected = if mixed { math.DQuat { x: c, y: s/3.0, z: 2.0*s/3.0, w: -2.0*s/3.0 } }
+            else { math.DQuat { x: 0.0, y: s, z: 0.0, w: c } }
+        let sign = if (if mixed { q.x } else { q.w }) < 0.0 { -1.0f64 } else { 1.0f64 }
+        let dx = sign*q.x/norm-expected.x; let dy = sign*q.y/norm-expected.y
+        let dz = sign*q.z/norm-expected.z; let dw = sign*q.w/norm-expected.w
+        let chord = dx.hypot(dy).hypot(dz.hypot(dw))
+        let budget = if mixed { 48.0f64 } else { 32.0f64 }
+        if state.speed != 1.0+a*n || state.distance != travel { return 10*tick+1 }
+        if !((norm-1.0).abs() <= 16.0*u && chord <= (budget*n+16.0)*u) { return 10*tick+2 }
+        // The centered acceleration moment is included even on reversal.
+        // Charge at least a meter of arithmetic per step, not net travel.
+        let scale = if mixed { 1.0+a*(n-0.5) } else { 1.0f64 }
+        bound += scale*(if mixed { 512.0+128.0*(n-1.0) } else { 256.0+64.0*(n-1.0) })*u
+        if !(state.position.sub(p).length() <= bound) { return 10*tick+3 }
     }
-    let count = (src.len() - 10) / 4 + 1
-    for i in 0..count {
-        if i > 0 {
-            let j = 10 + (i-1)*4
-            let w = math.DVec3.new(src[j], src[j+1], src[j+2])
-            s = kinematics.step(s, kinematics.Input { omega: w, a: src[j+3] }, dt)
-        }
-        store(mut rows, i*9, s)
-    }
-    count.to_u32()
+    0
 }
 
-fn store(mut rows: [f64], k: u64, s: kinematics.State) -> () {
-    rows[k] = s.position.x
-    rows[k+1] = s.position.y
-    rows[k+2] = s.position.z
-    rows[k+3] = s.rotation.x
-    rows[k+4] = s.rotation.y
-    rows[k+5] = s.rotation.z
-    rows[k+6] = s.rotation.w
-    rows[k+7] = s.speed
-    rows[k+8] = s.distance
+@export("checkSmallTurns")
+pub fn small_turns() -> u64 {
+    let ulp = 1.0f64/73786976294838206464.0
+    let edge = 0.0001f64
+    let index = 0u64
+    for w in [0.0f64,1.0/8192.0,2.0*(edge-ulp),2.0*edge,2.0*(edge+ulp),4.0*(edge-ulp),4.0*edge,4.0*(edge+ulp),3.0/8192.0] {
+        let mixed = index == 8
+        for a in [0.0f64,if mixed { 2.0 } else { -2.0 }] {
+            let failure = series(w,mixed,a)
+            if failure != 0 { return 1000*index+(if a == 0.0 { 0u64 } else { 200u64 })+failure }
+        }
+        index += 1
+    }
+    0
+}
+
+test "small turns preserve the acceleration moment and compose in body order" { assert small_turns() == 0 }
+
+// One-second holds with unit initial speed. At quarter yaw k, integrate
+// (1-2t)(-sin kt,0,-cos kt). At pitch b with unit gravity the speed is
+// 1+(cos bt-1)/b. Over a full pitch cycle only the cos² term survives
+// in z. The full helical revolution leaves only the axial projection.
+@export("checkTurnMoments")
+pub fn turn_moments() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let start = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 1.0, distance: 0.0 }
+    let k = std.f64.HALF_PI
+    let b = 4.0*k
+    let eps = 1.0f64/17592186044416.0 // 256 binary64 epsilons for unit-scale turns
+    let reverse = kinematics.step(start,kinematics.Input { omega: math.DVec3.new(0.0,k,0.0), a: -2.0 },1.0)
+    let c = 2.0/(k*k)-1.0/k
+    if !(reverse.speed == -1.0 && reverse.distance == 0.0 && reverse.position.sub(math.DVec3.new(c,0.0,-c)).length() < eps) { return 1 }
+    let pitch = kinematics.Input { omega: math.DVec3.new(k,0.0,0.0), a: 0.0, gravity: 1.0 }
+    let up = kinematics.step(start,pitch,1.0)
+    if !((up.speed-(1.0-1.0/k)).abs() < eps && (up.distance-(1.0-1.0/k+1.0/(k*k))).abs() < eps) { return 2 }
+    if !((kinematics.acceleration(up.rotation,pitch)+1.0).abs() < eps) { return 3 }
+    let drive = kinematics.step(up,kinematics.Input { omega: zero, a: 2.0 },1.0)
+    if !((drive.speed-up.speed-2.0).abs() < eps && (drive.position.y-up.position.y-up.speed-1.0).abs() < eps) { return 4 }
+    let looped = kinematics.step(start,kinematics.Input { omega: math.DVec3.new(b,0.0,0.0), a: 0.0, gravity: 1.0 },1.0)
+    if !((looped.speed-1.0).abs() < eps && looped.position.sub(math.DVec3.new(0.0,0.0,-0.5/b)).length() < eps) { return 5 }
+    let rate = std.f64.PI*2.0f64.sqrt()
+    let helix = kinematics.step(start,kinematics.Input { omega: math.DVec3.new(0.0,rate,rate), a: 0.0 },1.0)
+    if !(helix.position.sub(math.DVec3.new(0.0,0.5,-0.5)).length() < eps && (helix.rotation.w.abs()-1.0).abs() < eps) { return 6 }
+    0
+}
+
+test "turn moments survive reversal and a full gravity cycle" { assert turn_moments() == 0 }
+
+// Continuous reference in scalar coordinates. Do not use the march's
+// quaternion or geometry operations. See convergence.md for the budget.
+fn signal(t: f64, varying: bool) -> [f64;4] {
+    if varying { [0.3*(2.0*t).sin(),1.2*(1.5*t).cos(),0.8*(3.0*t+0.4).sin(),2.0*t.cos()] }
+    else { [0.0,0.75,0.5,0.0] }
+}
+
+fn derivative(s: [f64;9], input: [f64;4]) -> [f64;9] {
+    let x = s[3]; let y = s[4]; let z = s[5]; let w = s[6]; let v = s[7]
+    let p = input[0]; let b = input[1]; let r = input[2]
+    let n = x*x+y*y+z*z+w*w
+    [-2.0*(x*z+y*w)*v/n,-2.0*(y*z-x*w)*v/n,(2.0*(x*x+y*y)/n-1.0)*v,
+     (w*p-y*r-z*b)/2.0,(w*b+z*p+x*r)/2.0,(-w*r+x*b-y*p)/2.0,(-x*p-y*b+z*r)/2.0,input[3],v]
+}
+
+fn shift(base: [f64;9], d: [f64;9], h: f64) -> [f64;9] {
+    let s = base.clone()
+    for i in 0..9 { s[i] += h*d[i] }
+    s
+}
+
+fn rk4(base: [f64;9], t: f64, h: f64, varying: bool) -> [f64;9] {
+    let s = base.clone()
+    let mid = signal(t+h/2.0,varying)
+    let a = derivative(s,signal(t,varying))
+    let b = derivative(shift(s,a,h/2.0),mid)
+    let c = derivative(shift(s,b,h/2.0),mid)
+    let d = derivative(shift(s,c,h),signal(t+h,varying))
+    for i in 0..9 { s[i] += h*(a[i]+2.0*b[i]+2.0*c[i]+d[i])/6.0 }
+    s
+}
+
+// Second integration: exact midpoint-held rotation and speed, trapezoid
+// for position. Its discretization error is bounded apart from RK4.
+fn midpoint(base: [f64;9], t: f64, h: f64) -> [f64;9] {
+    let s = base.clone()
+    let input = signal(t+h/2.0,true)
+    let before = derivative(s,input)
+    let angle = input[0].hypot(input[1]).hypot(input[2])*h/2.0
+    let k = if angle == 0.0 { h } else { h*angle.sin()/angle }
+    for i in 3..7 { s[i] = angle.cos()*s[i]+k*before[i] }
+    let norm = s[3].hypot(s[4]).hypot(s[5].hypot(s[6]))
+    for i in 3..7 { s[i] = s[i]/norm }
+    s[7] += h*input[3]
+    let after = derivative(s,input)
+    for i in [0u64,1,2,8] { s[i] += h*(before[i]+after[i])/2.0 }
+    s
+}
+
+fn lanes(s: kinematics.State) -> [f64;9] {
+    let q = s.rotation
+    [s.position.x,s.position.y,s.position.z,q.x,q.y,q.z,q.w,s.speed,s.distance]
+}
+
+fn difference(row: [f64;9], expected: [f64;9]) -> [f64;9] {
+    let actual = row.clone()
+    let dot = 0.0f64
+    for j in 3..7 { dot += actual[j]*expected[j] }
+    for j in 0..9 {
+        let x = if dot < 0.0 && j >= 3 && j < 7 { -actual[j] } else { actual[j] }
+        actual[j] = (x-expected[j]).abs()
+    }
+    actual
+}
+
+fn bounds(t: f64, hz: f64) -> [f64;9] {
+    let forward = (2.0*1.5*3.1+4.0)*t*t/24.0+3.1*t/4.0
+    let travel = t*t/24.0+t/2.0
+    let p = 14.0*forward+travel
+    let q = t*(2.0*0.75*1.55+2.0)/12.0
+    let limits = [p,p,p,q,q,q,q,t/12.0,travel]
+    for j in 0..9 { limits[j] = limits[j]/(hz*hz)+1e-6 }
+    limits
+}
+
+// The reference advances continuously at 40 and 20 kHz. Compare each
+// prefix on the 400 Hz lattice, subsampling for the coarser marches.
+fn convergence(varying: bool) -> u64 {
+    let initial = kinematics.State { position: math.DVec3.new(3.0,1.0,-2.0), rotation: math.DQuat {}, speed: 10.0, distance: 0.0 }
+    let fine = lanes(initial); let coarse = fine; let cross = fine
+    let states = [initial.clone(),initial.clone(),initial]
+    let errors = [0.0f64;3]
+    for tick in 1..801 {
+        for j in 0..50 {
+            let i = (tick-1)*50+j
+            let h = 1.0f64/20000.0
+            let t = i.to_f64()*h
+            coarse = rk4(coarse,t,h,varying)
+            fine = rk4(fine,t,h/2.0,varying)
+            fine = rk4(fine,t+h/2.0,h/2.0,varying)
+            if varying { cross = midpoint(cross,t,h) }
+        }
+        let refinement = difference(coarse,fine)
+        let second = difference(cross,fine)
+        for j in 0..9 {
+            if !(refinement[j] <= 1e-10) { return tick*100+10+j }
+            if varying && !(second[j] <= 5e-7) { return tick*100+20+j }
+        }
+        for level in 0..3 {
+            let stride = 4u64 >> level
+            if tick%stride != 0 || (!varying && level != 0) { continue }
+            let hz = 400.0f64/stride.to_f64()
+            let n = (tick/stride).to_f64()
+            let u = signal((n-0.5)/hz,varying)
+            let input = kinematics.Input { omega: math.DVec3.new(u[0],u[1],u[2]), a: u[3] }
+            states[level] = kinematics.step(states[level],input,1.0/hz)
+            let delta = difference(lanes(states[level]),fine)
+            let budget = if varying { bounds(n/hz,hz) } else { [1e-9f64;9] }
+            for j in 0..9 {
+                if !(delta[j] <= budget[j]) { return tick*100+30+10*level+j }
+                if tick == 800 && delta[j] > errors[level] { errors[level] = delta[j] }
+            }
+        }
+    }
+    if varying {
+        if !(errors[2] > 1e-9) { return 90001 }
+        for i in 0..2 {
+            let ratio = errors[i]/errors[i+1]
+            // 2^1.8 and 2^2.2, respectively.
+            if !(ratio >= 3.4822022531844965 && ratio <= 4.59479341998814) { return 90002+i }
+        }
+    }
+    0
+}
+
+@export("checkVarying")
+pub fn varying_holds() -> u64 { convergence(true) }
+@export("checkConstant")
+pub fn constant_holds() -> u64 { convergence(false) }
+
+test "varying holds meet prefix bounds and second order against refined RK4" { assert varying_holds() == 0 }
+test "constant helix meets refined RK4 at every arrival" { assert constant_holds() == 0 }
+
+// One second at 128 Hz: exact straight handoff, circle, accelerating
+// turn, and helix. Integrate -(3+a*t) times sine and cosine directly.
+fn closed_form(id: u64, t: f64) -> [f64;9] {
+    if id == 0 {
+        let u = t-0.5
+        let d = if u <= 0.0 { 3.0*t+t*t } else { 1.75+4.0*u-0.5*u*u }
+        let v = if u <= 0.0 { 3.0+2.0*t } else { 4.0-u }
+        return [1.0,2.0,3.0+d,0.0,1.0,0.0,0.0,v,8.0+d]
+    }
+    let s = (t/2.0).sin(); let c = (t/2.0).cos()
+    if id == 3 {
+        return [1.8*(t.cos()-1.0),1.44*(t-t.sin()),-1.92*t-1.08*t.sin(),0.0,0.6*s,-0.8*s,c,3.0,3.0*t]
+    }
+    let a = if id == 2 { 2.0f64 } else { 0.0f64 }
+    let v = 3.0+a*t
+    [v*t.cos()-3.0-a*t.sin(),0.0,-v*t.sin()+a*(1.0-t.cos()),0.0,s,0.0,c,v,3.0*t+a*t*t/2.0]
+}
+
+// Keep parity independent of the analytic checks. The host transports
+// native rows to WASM; the verdict identifies fixture, tick and lane.
+@export("resolvedTrace")
+pub fn trace(src: [f64], mut rows: [f64]) -> u32 {
+    let k = 0u64
+    for id in 0..8 {
+        let hz = if id < 4 { 128u64 } else if id < 6 { 100u64 } else if id == 6 { 200u64 } else { 400u64 }
+        let count = if id < 4 { hz } else { 2*hz }
+        let rate = hz.to_f64()
+        let state = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed: 3.0, distance: 0.0 }
+        if id == 0 {
+            state.position = math.DVec3.new(1.0,2.0,3.0); state.distance = 8.0
+            state.rotation = math.DQuat { x: 0.0, y: 1.0, z: 0.0, w: 0.0 }
+        } else if id >= 4 {
+            state.position = math.DVec3.new(3.0,1.0,-2.0); state.speed = 10.0
+        }
+        for tick in 0..(count+1) {
+            if tick > 0 {
+                let u = if id == 0 { [0.0f64,0.0,0.0,if tick <= 64 { 2.0 } else { -1.0 }] }
+                    else if id == 3 { [0.0f64,0.6,0.8,0.0] }
+                    else if id < 3 { [0.0f64,1.0,0.0,if id == 2 { 2.0 } else { 0.0 }] }
+                    else { signal((tick.to_f64()-0.5)/rate,id >= 5) }
+                state = kinematics.step(state,kinematics.Input { omega: math.DVec3.new(u[0],u[1],u[2]), a: u[3] },1.0/rate)
+            }
+            let row = lanes(state)
+            let label = (id+1)*10000+tick*10
+            if id < 4 {
+                let delta = difference(row,closed_form(id,tick.to_f64()/rate))
+                let limit = if id == 0 { 0.0f64 } else { 1e-9f64 }
+                for j in 0..9 { if !(delta[j] <= limit) { return (label+j).to_u32() } }
+            }
+            for j in 0..9 {
+                if !src.is_empty() && row[j] != src[k] { return (100000+label+j).to_u32() }
+                rows[k] = row[j]
+                k += 1
+            }
+        }
+    }
+    0
 }
