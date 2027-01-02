@@ -124,8 +124,7 @@ fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
         let _ = kinematics.execution_capacity(p.length,rows,0.5)?
         if request is .Observe { tick,offset } {
             let x = offset ?? 0.0
-            let free = kinematics.free_steps(p)
-            let reader = kinematics.stations(rows,p.verdict,h.constants.g,h.rate,x,free)?
+            let reader = kinematics.stations(rows,p,x)?
             let station = Station { result: outcome(p),tick,offset: x,observation: loads(kinematics.read_station(reader,tick.to_f64())) }
             return "${std.json.encode(station)}\n"
         }

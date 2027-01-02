@@ -437,14 +437,34 @@ pub fn launch() -> u64 {
         if !(o.longitudinal.abs() < 1e-9) { code = code+(if i == 0 { 32 } else { 64 }) }
     }
     // Looking back from arrival to the point reached at 5 ms must use
-    // its speed, not interpolation linear in squared speed. The offset
-    // uses the packed endpoint, the station distance uses the integral.
-    let offset = 5.41664614577e-7-rows[25].to_f64()
-    let free = kinematics.free_steps(prefix)
-    let reader = try { kinematics.stations(rows,prefix.verdict,10.0,100.0,offset,free)? } catch { _ => return 2048 }
+    // its speed, not interpolation linear in squared speed.
+    let offset = 5.41664614577e-7-end.distance
+    let reader = try { kinematics.stations(rows,prefix,offset)? } catch { _ => return 2048 }
     let .Some(load) = kinematics.read_station(reader,1.0) else { return 4096 }
     let expected = 0.00009999956666725778/0.00017499946041721337
     if !((load.normal-0.001f64.cos()-expected*end.speed/10.0).abs() < 1e-9) { return 8192 }
+    // Pitch .001-t. Integrate v=u+10(cos(.001)-cos(.001-t)); its
+    // minimum is 6.67e-15 m/s. The packed fit reverses near 1 ms.
+    let near = s.clone()
+    near.rotation = math.DQuat { x: 0.0005f64.sin(), y: 0.0, z: 0.0, w: 0.0005f64.cos() }
+    near.speed = 4.99999959e-6
+    let crest = kinematics.Intent { shape: .Rates(math.DVec3.new(-1.0,0.0,0.0)), energy: .Free }
+    let pass = try { kinematics.evaluate_prefix(1.0,near,[crest],100.0,c)? } catch { _ => return 16384 }
+    if !(pass.verdict is .Complete) { return 16385 }
+    let _packed = try { kinematics.publish(pass,.Bits32,mut rows)? } catch { _ => return 16386 }
+    for off in [1.6666663088714244e-9f64,1.666666589999988e-9,1e-6] {
+        let probe = try { kinematics.stations(rows,pass,off)? } catch { _ => return 16387 }
+        let .Some(o) = kinematics.read_station(probe,0.0) else { return 16388 }
+        // Longitudinal identifies time via sin(.001-t)-sin(.001);
+        // normal identifies station speed via cos(.001-t)-u²/(10v).
+        let t = if off == 1e-6 { 0.009429648293809108f64 } else if off < 1.6666665e-9 { 0.000994474989516264 } else { 0.001 }
+        if !((o.longitudinal-((0.001-t).sin()-0.001f64.sin())).abs() < 1e-9) { return 16389 }
+        if off == 1e-6 {
+            if !((o.normal-0.99996446368876).abs() < 1e-9) { return 16390 }
+        } else if off < 1.6666665e-9 {
+            if !((o.normal-0.98362109923845).abs() < 1e-7) { return 16391 }
+        } else if !(o.normal < -373.0 && o.normal > -375.0) { return 16392 }
+    }
     // Reverse the grade change. Speed now reaches its minimum at 6 ms,
     // losing 10*(1-cos(.006)) between .00017999 and .00018 m/s.
     // Both endpoint speeds are positive, even when the train reversed.

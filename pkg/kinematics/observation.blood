@@ -49,51 +49,46 @@ pub struct StationReader {
     g: f64
     rate: f64
     offset: f64
-    free: [bool]
+    initial: State
+    steps: [Accepted]
 }
 
-// The two endpoint speeds do not identify a driven versus free hold.
-// Keep this with the reader, not in the reserved lanes of the tick ABI.
-pub fn free_steps(p: Prefix) -> Vec<bool> {
-    let flags = Vec.new<bool>()
-    for step in p.accepted { flags.push(step.input.gravity != 0.0) }
-    flags
-}
-
-// Validated packed prefix. Validate traversal once, before any coverage test.
-pub fn stations(rows: [f32], verdict: Verdict, g: f64, rate: f64, offset: f64, free: [bool]) -> StationReader fails { QueryError } {
+// The requested tick reports the published channels. Locate the displaced
+// station in the solve, before either distances or hold inputs are packed.
+pub fn stations(rows: [f32], p: Prefix, offset: f64) -> StationReader fails { QueryError } {
     if !offset.is_finite() { fail .NonFiniteOffset }
-    let n = rows.len()/16
-    if offset != 0.0 && n > 1 {
-        for i in 0..n {
-            if speed(rows, i) < 0.0 || (i > 0 && distance(rows, i) < distance(rows, i-1)) { fail .NonForwardTraversal }
+    if offset != 0.0 && !p.accepted.is_empty() {
+        if p.initial.speed < 0.0 { fail .NonForwardTraversal }
+        let last = p.initial.distance
+        for step in p.accepted {
+            if step.end.speed < 0.0 || step.end.distance < last { fail .NonForwardTraversal }
+            last = step.end.distance
         }
     }
-    StationReader { rows, verdict, g, rate, offset, free }
+    StationReader { rows, verdict: p.verdict, g: p.constants.g, rate: p.rate, offset, initial: p.initial.clone(), steps: p.accepted }
+}
+
+fn station_distance(reader: StationReader, i: u64) -> f64 {
+    if i == 0 { reader.initial.distance } else { reader.steps[i-1].end.distance }
 }
 
 pub fn at_tick(rows: [f32], verdict: Verdict, g: f64, tick: f64) -> Option<Observation> {
-    read_station(StationReader { rows, verdict, g, rate: 1.0, offset: 0.0, free: [] }, tick)
+    let n = rows.len()/16
+    if !(tick >= 0.0 && tick < n.to_f64() && tick == tick.trunc()) { return .None }
+    if n == 1 { let .Complete = verdict else { return .None } }
+    let i = tick.to_u64()
+    .Some(reading(rows,i,g,frame(rows,i),rates(rows,i)))
 }
 
-// Invert the integrated distance on a nonreversing free hold. Fit the
-// constant part to the packed endpoint speeds and scale the requested
-// fraction by the same integral to meet both packed station knots.
-fn free_station(reader: StationReader, hi: u64, f: f64, w: math.DVec3) -> (f64,f64) {
-    let q = frame(reader.rows,hi-1)
-    let u = speed(reader.rows,hi-1)
-    let v = speed(reader.rows,hi)
-    let h = 1.0/reader.rate
-    let full = geometry(q,w,h)
-    let a = (v-u)*reader.rate+reader.g*full.chord.y
-    let target = f*h*((u+v)*0.5+reader.g*h*full.moment.y)
+// Invert the solved hold in meters. The station fraction only seeds Newton.
+fn free_station(entry: State, input: Input, h: f64, target: f64, f: f64) -> (f64,f64) {
     let lo: f64 = 0.0
     let high = h
     let t = f*h
     loop {
-        let part = geometry(q,w,t)
-        let speed = u+(a-reader.g*part.chord.y)*t
-        let residual = t*((u+speed)*0.5+reader.g*t*part.moment.y)-target
+        let part = geometry(entry.rotation,input.omega,t)
+        let speed = entry.speed+(input.a-input.gravity*part.chord.y)*t
+        let residual = t*((entry.speed+speed)*0.5+input.gravity*t*part.moment.y)-target
         if residual == 0.0 { return (t,speed) }
         if residual > 0.0 { high = t } else { lo = t }
         let mid = (lo+high)*0.5
@@ -106,18 +101,16 @@ fn free_station(reader: StationReader, hi: u64, f: f64, w: math.DVec3) -> (f64,f
 
 pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
     let rows = reader.rows
-    let n = rows.len()/16
-    if !(tick >= 0.0 && tick < n.to_f64() && tick == tick.trunc()) { return .None }
-    if n == 1 { let .Complete = reader.verdict else { return .None } }
+    if reader.offset == 0.0 { return at_tick(rows,reader.verdict,reader.g,tick) }
+    let n = reader.steps.len()+1
+    if n == 1 || !(tick >= 0.0 && tick < n.to_f64() && tick == tick.trunc()) { return .None }
     let i = tick.to_u64()
-    if reader.offset == 0.0 { return .Some(reading(rows, i, reader.g, frame(rows, i), rates(rows, i))) }
-    let origin = distance(rows, i)
+    let origin = station_distance(reader,i)
     let s = origin+reader.offset
-    let first = distance(rows, 0)
-    let last = distance(rows, n-1)
-    if n == 1 || s < first || s > last { return .None }
-    // Packed distances are exact in binary64. Only equality with the
-    // rounded sum needs its remainder to decide coverage or ownership.
+    let first = station_distance(reader,0)
+    let last = station_distance(reader,n-1)
+    if s < first || s > last { return .None }
+    // Only equality with a knot needs the sum's remainder for ownership.
     let tail = add_tail(origin,reader.offset,s)
     if (s == first && tail < 0.0) || (s == last && tail > 0.0) { return .None }
     // Lower bound: the arriving hold owns its endpoint.
@@ -125,19 +118,23 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
     let hi = n-1
     while lo < hi {
         let mid = (lo+hi)/2
-        let knot = distance(rows, mid)
-        if knot < s || (knot == s && tail > 0.0) { lo = mid+1 } else { hi = mid }
+        let d = station_distance(reader,mid)
+        if d < s || (d == s && tail > 0.0) { lo = mid+1 } else { hi = mid }
     }
-    let w = rates(rows, hi)
-    let v = speed(rows, hi)
-    let q = frame(rows, hi)
-    if s != distance(rows, hi) || tail != 0.0 {
-        let start = distance(rows, hi-1)
-        let end = distance(rows, hi)
-        let f = ((s-start)+tail)/(end-start)
-        let u = speed(rows, hi-1)
-        let (dt,station_speed) = if !reader.free.is_empty() && reader.free[hi-1] {
-            free_station(reader,hi,f,w)
+    let input = reader.steps[if hi == 0 { 0 } else { hi-1 }].input
+    let w = input.omega
+    let state = if hi == 0 { reader.initial } else { reader.steps[hi-1].end }
+    let v = state.speed
+    let q = state.rotation
+    let end = state.distance
+    if s != end || tail != 0.0 {
+        let entry = if hi == 1 { reader.initial } else { reader.steps[hi-2].end }
+        let start = entry.distance
+        let target = (s-start)+tail
+        let f = target/(end-start)
+        let u = entry.speed
+        let (dt,station_speed) = if input.gravity != 0.0 {
+            free_station(entry,input,1.0/reader.rate,target,f)
         } else {
             // A drive holds acceleration, so d(v²)/ds = 2a.
             // Near a braking stop f can round to one while the remaining
@@ -150,9 +147,9 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
         v = station_speed
         if !(v > 0.0) { return .None }
         let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
-        q = turned(frame(rows, hi-1), r, r.length())
-    } else if hi+1 < n && distance(rows,hi+1) == s {
-        // Lower bound chose the first of several poses at this packed knot.
+        q = turned(entry.rotation, r, r.length())
+    } else if hi+1 < n && station_distance(reader,hi+1) == s {
+        // Even solved distances can coincide after rounding.
         return .None
     }
     if v == 0.0 { return .None }

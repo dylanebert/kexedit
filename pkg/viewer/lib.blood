@@ -22,11 +22,8 @@ struct Published {
     header: str
     lanes: str
     ticks: Vec<f32>
-    free: Vec<bool>
+    prefix: kinematics.Prefix
     path: Option<kinematics.Path>
-    verdict: kinematics.Verdict
-    gravity: f64
-    rate: f64
 }
 struct Owner { response: Response, car: Vec<f64>, query_error: str = "" }
 enum Response { Success { value: Published }, Error { diagnostic: Vec<u16> } }
@@ -44,8 +41,7 @@ fn publish(input: [u8]) -> Response {
         let info = header(version,prefix,warning,h,path)
         let wire = if ride is .Regions { lanes: data,.. } { lanes(data,version) }
                    else { lanes(saved.regions(ride)?,version) }
-        return .Success(Published { header: info, lanes: wire, ticks, path, free: kinematics.free_steps(prefix),
-            verdict: prefix.verdict, gravity: h.constants.g, rate: h.rate })
+        return .Success(Published { header: info, lanes: wire, ticks, path, prefix })
     } catch {
         saved.GraphError { diagnostic } => diagnostic,
         saved.Invalid { diagnostic } => return .Error(diagnostic.clone()),
@@ -99,7 +95,7 @@ fn stream_of(response: Response, stream: u32) -> u64 needs { Memory } {
 
 // The reader allocates five aligned doubles per retained row, including tick zero.
 fn observe(r: Published, offset: f64, output: std.ffi.MutPtr<f64>) needs { std.Unsafe } fails { kinematics.QueryError } {
-    let reader = kinematics.stations(r.ticks,r.verdict,r.gravity,r.rate,offset,r.free)?
+    let reader = kinematics.stations(r.ticks,r.prefix,offset)?
     for i in 0..(r.ticks.len()/16) {
         let row = match kinematics.read_station(reader,i.to_f64()) {
             .None => [0.0f64,0.0,0.0,0.0,std.f64.NAN],

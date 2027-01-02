@@ -1,5 +1,22 @@
 namespace traces
 
+// Synthetic knots isolate lookup from the march. These fixtures use
+// exactly the same numbers for the solved and published channels.
+fn station_case(rows: [f32], verdict: kinematics.Verdict, rate: f64) -> kinematics.Prefix {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let initial = kinematics.State { position: zero, rotation: math.DQuat {}, speed: rows[8].to_f64(), distance: rows[9].to_f64() }
+    let accepted = Vec.new<kinematics.Accepted>()
+    for i in 1..(rows.len()/16) {
+        let k = 16*i
+        let rotation = math.DQuat { x: rows[k+4].to_f64(), y: rows[k+5].to_f64(), z: rows[k+6].to_f64(), w: rows[k+7].to_f64() }
+        let end = kinematics.State { position: zero, rotation, speed: rows[k+8].to_f64(), distance: rows[k+9].to_f64() }
+        let omega = math.DVec3.new(rows[k+10].to_f64(),rows[k+11].to_f64(),rows[k+12].to_f64())
+        accepted.push(kinematics.Accepted { input: kinematics.Input { omega, a: rows[k+13].to_f64() }, end })
+    }
+    kinematics.Prefix { length: accepted.len(), origin: zero, initial, rate, constants: c, accepted, verdict }
+}
+
 // Packed quaternions describe an angle, not a rescaling of gravity.
 // An exact quarter turn has equal rounded sine and cosine components.
 @export("checkPackedBank")
@@ -11,7 +28,8 @@ pub fn packed_bank() -> u64 {
         rows[22] = -(angle/2.0).sin().to_f32()
         rows[23] = (angle/2.0).cos().to_f32()
         let bank = 2.0*(-rows[22].to_f64()).atan2(rows[23].to_f64())
-        let reader = try { kinematics.stations(rows,.Complete,8.0,2.0,1.5,[])? } catch { _ => return 1 }
+        let p = station_case(rows,.Complete,2.0)
+        let reader = try { kinematics.stations(rows,p,1.5)? } catch { _ => return 1 }
         let .Some(station) = kinematics.read_station(reader,0.0) else { return 2 }
         let .Some(arrival) = kinematics.at_tick(rows,.Complete,8.0,1.0) else { return 3 }
         let .Some(extrema) = kinematics.extrema(rows,8.0) else { return 4 }
@@ -41,18 +59,20 @@ pub fn station_boundary() -> u64 {
     rows[38] = -0.5f64.sin().to_f32()
     rows[39] = 0.5f64.cos().to_f32()
     let truncated = kinematics.Verdict.UnsatisfiableSpeedMagnitude { tick: 2, need: 5.0, have: 1.0 }
+    let cut = station_case(rows,truncated,1.0)
     for i in [0u64,2] {
         for delta in [0.0f64,0.00390625,0.25] {
             let offset = 1.0-i.to_f64()+delta
-            let reader = try { kinematics.stations(rows,truncated,8.0,1.0,offset,[])? } catch { _ => return 8 }
+            let reader = try { kinematics.stations(rows,cut,offset)? } catch { _ => return 8 }
             let .Some(o) = kinematics.read_station(reader,i.to_f64()) else { return 9 }
             let rate = if delta == 0.0 { 0.0f64 } else { 1.0f64 }
             if !(o.roll_rad_per_second == rate && (o.bank-delta).abs() < 1e-14 && (o.normal-delta.cos()).abs() < 1e-14 && (o.lateral+delta.sin()).abs() < 1e-14) { return 10 }
         }
     }
     for d in [1.0f64/36028797018963968.0,5e-324] {
-        let ahead = try { kinematics.stations(rows,.Complete,8.0,1.0,d,[])? } catch { _ => return 1 }
-        let behind = try { kinematics.stations(rows,.Complete,8.0,1.0,-d,[])? } catch { _ => return 2 }
+        let p = station_case(rows,.Complete,1.0)
+        let ahead = try { kinematics.stations(rows,p,d)? } catch { _ => return 1 }
+        let behind = try { kinematics.stations(rows,p,-d)? } catch { _ => return 2 }
         if !(kinematics.read_station(ahead,2.0) is .None) { return 3 }
         if !(kinematics.read_station(behind,0.0) is .None) { return 4 }
         let .Some(after) = kinematics.read_station(ahead,1.0) else { return 5 }
@@ -79,7 +99,8 @@ pub fn displaced() -> u64 {
     let eps = 1.0f64/4398046511104.0
     for i in [0u64,2] {
         let d = if i == 0 { 0.625f64 } else { -2.875f64 }
-        let reader = try { kinematics.stations(rows,.Complete,8.0,2.0,d,[])? } catch { _ => return 1 }
+        let p = station_case(rows,.Complete,2.0)
+        let reader = try { kinematics.stations(rows,p,d)? } catch { _ => return 1 }
         let .Some(o) = kinematics.read_station(reader,i.to_f64()) else { return 2 }
         let u = if i == 0 { 2.0f64 } else { 4.0f64 }
         let a = if i == 0 { 0.5f64 } else { 0.0f64 }
@@ -87,7 +108,8 @@ pub fn displaced() -> u64 {
         if !((o.normal-(0.25f64.cos()+u*u/24.0)).abs() < eps && (o.longitudinal-(a+0.25f64.sin())).abs() < eps) { return 4 }
     }
     rows[26] = 0.0; rows[28] = 1.0
-    let roll = try { kinematics.stations(rows,.Complete,8.0,2.0,0.625,[])? } catch { _ => return 5 }
+    let rolling = station_case(rows,.Complete,2.0)
+    let roll = try { kinematics.stations(rows,rolling,0.625)? } catch { _ => return 5 }
     let .Some(r) = kinematics.read_station(roll,0.0) else { return 6 }
     if !((r.bank-0.25).abs() < eps && (r.normal-0.25f64.cos()).abs() < eps && (r.lateral+0.25f64.sin()).abs() < eps && r.roll_rad_per_second == 2.0/3.0) { return 7 }
     // Launch with a=2 and yaw rate 1: s=t², so at 1/4 m the
@@ -96,10 +118,11 @@ pub fn displaced() -> u64 {
     rows[24] = 2.0; rows[25] = 1.0; rows[27] = 1.0; rows[28] = 0.0; rows[29] = 2.0
     rows[40] = 0.0; rows[41] = 2.0
     for i in 0..2 {
-        let reader = try { kinematics.stations(rows,.Complete,8.0,1.0,0.25-i.to_f64(),[])? } catch { _ => return 8 }
+        let p = station_case(rows,.Complete,1.0)
+        let reader = try { kinematics.stations(rows,p,0.25-i.to_f64())? } catch { _ => return 8 }
         let .Some(o) = kinematics.read_station(reader,i.to_f64()) else { return 9 }
         if o.speed_mps != 2.0*i.to_f64() || o.lateral != -0.5*i.to_f64() || o.normal != 1.0 || o.longitudinal != 0.25 || o.bank != 0.0 || o.roll_rad_per_second != 0.0 { return 10 }
-        let knot = try { kinematics.stations(rows,.Complete,8.0,1.0,2.0*i.to_f64()-1.0,[])? } catch { _ => return 11 }
+        let knot = try { kinematics.stations(rows,p,2.0*i.to_f64()-1.0)? } catch { _ => return 11 }
         if !(kinematics.read_station(knot,1.0) is .None) { return 12 }
     }
     // One meter braking from 2 to 0, then 1/8 m launching to 1/4.
@@ -107,25 +130,28 @@ pub fn displaced() -> u64 {
     // distance is 2^-54, so v=2^-26 and roll scales by 2^24.
     rows[8] = 2.0; rows[24] = 0.0; rows[27] = 0.0; rows[28] = 1.0
     rows[40] = 0.25; rows[41] = 1.125
-    let near = try { kinematics.stations(rows,.Complete,8.0,1.0,-0.125-1.0/18014398509481984.0,[])? } catch { _ => return 18 }
+    let braking = station_case(rows,.Complete,1.0)
+    let near = try { kinematics.stations(rows,braking,-0.125-1.0/18014398509481984.0)? } catch { _ => return 18 }
     let .Some(brake) = kinematics.read_station(near,2.0) else { return 19 }
     if brake.roll_rad_per_second != 16777216.0 { return 20 }
     // The last brake packs onto its moving entry. A lookup at that
     // distance cannot choose a pose; the preceding span remains usable.
     rows[24] = 0.25; rows[40] = 0.0; rows[41] = 1.0
-    let earlier = try { kinematics.stations(rows,.Complete,8.0,1.0,0.5,[])? } catch { _ => return 21 }
+    let plateau = station_case(rows,.Complete,1.0)
+    let earlier = try { kinematics.stations(rows,plateau,0.5)? } catch { _ => return 21 }
     if !(kinematics.read_station(earlier,0.0) is .Some(_)) { return 22 }
-    let tied = try { kinematics.stations(rows,.Complete,8.0,1.0,1.0,[])? } catch { _ => return 23 }
+    let tied = try { kinematics.stations(rows,plateau,1.0)? } catch { _ => return 23 }
     if !(kinematics.read_station(tied,0.0) is .None) { return 24 }
     // Negative speed or decreasing distance still invalidates the traversal.
     for reverse in [false,true] {
         rows[40] = if reverse { -2.0f32 } else { 0.0f32 }
         rows[41] = if reverse { 2.0f32 } else { 0.5f32 }
-        let direct = try { kinematics.stations(rows,.Complete,8.0,1.0,0.0,[])? } catch { _ => return 13 }
+        let broken = station_case(rows,.Complete,1.0)
+        let direct = try { kinematics.stations(rows,broken,0.0)? } catch { _ => return 13 }
         let .Some(o) = kinematics.read_station(direct,2.0) else { return 14 }
         if o.speed_mps != rows[40].to_f64() { return 15 }
         for d in [0.5f64,99.0,std.f64.NAN,std.f64.INFINITY] {
-            let _bad = try { kinematics.stations(rows,.Complete,8.0,1.0,d,[])? } catch {
+            let _bad = try { kinematics.stations(rows,broken,d)? } catch {
                 err => {
                     let expected = if d.is_finite() { "nonzero offset requires a forward traversal (nonnegative speed and nondecreasing distance)" } else { "offset: expected finite meters" }
                     if kinematics.query_message(err) != expected { return 16 }
@@ -153,7 +179,8 @@ pub fn observations() -> u64 {
         } else if !(reading is .None) { return 3 }
         let .Some(e) = kinematics.extrema(single,8.0) else { return 4 }
         if e.normal.max.value != 1.0 || e.normal.min.tick != 0 { return 5 }
-        let reader = try { kinematics.stations(single,verdict,8.0,1.0,1.0,[])? } catch { _ => return 6 }
+        let p = station_case(single,verdict,1.0)
+        let reader = try { kinematics.stations(single,p,1.0)? } catch { _ => return 6 }
         if !(kinematics.read_station(reader,0.0) is .None) { return 7 }
     }
     for tick in [-1.0f64,0.5,3.0,std.f64.NAN,std.f64.INFINITY] {

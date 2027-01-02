@@ -154,7 +154,7 @@ function focused(read: ReturnType<typeof createSavedRideReader>) {
     const bent = read(bend);
     analyticOffset(bent);
     const launch = read(JSON.stringify({ ...bendDocument, initial: { ...bendDocument.initial, speed: 0 } }));
-    const station = launch.trajectory.ticks[TICK_FLOATS + TICK_LANES.distance];
+    const station = 0.001; // 20 m/s² from rest for 10 ms, not the rounded tick distance
     expect(launch.observe(station)(0)?.speedMps).toBe(0);
     expect(launch.observe(-station)(1)).toBeNull();
     for (const ride of [seams, handoff, short, stalled, bent, launch]) ride.dispose();
@@ -216,7 +216,12 @@ function compareDisplaced(ride: SolvedRide, pin: MotionPin) {
     const ref = release.find(p => p.version === ride.version && p.name === pin.name)!;
     for (const [i, value] of ref.execution ?? ref.policy) rows[i] = Number(value);
     const lane = (tick: number, lane: number) => rows[tick * TICK_FLOATS + lane];
-    const distances = Array.from({ length: count }, (_, tick) => lane(tick, TICK_LANES.distance));
+    // A constant drive travels v/100 per tick. In particular 8/100
+    // reaches the -0.08 boundary even though its packed value falls short.
+    const { initial, energy } = JSON.parse(pin.text);
+    const cruise = energy?.kind === "driven" && energy.accel === 0;
+    const distances = Array.from({ length: count }, (_, tick) => cruise
+        ? tick * initial.speed / 100 : lane(tick, TICK_LANES.distance));
     const speeds = Array.from({ length: count }, (_, tick) => lane(tick, TICK_LANES.speed));
     const forward = speeds.every((speed, tick) => speed >= 0 && (tick === 0 || distances[tick] >= distances[tick - 1]));
     const unavailable = new Set(distances.filter((d, tick) => speeds[tick] === 0 || d === distances[tick - 1]));

@@ -1,18 +1,30 @@
 namespace kinematics
 
 // Unit m/s and one meter per hold. On the half-meter lattice the arriving
-// rate label is ceil(station), independent of the search algorithm.
+// rate label is ceil(station); the first step also supplies tick zero.
 test "closed station coverage and arriving ownership on every prefix" {
     let rows = Vec.filled<f32>(16*9, 0.0)
     for i in 0..9 {
         rows[16*i+7] = 1.0; rows[16*i+8] = 1.0
         rows[16*i+9] = i.to_f32(); rows[16*i+12] = i.to_f32()
     }
-    for n in 0..10 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = Constants { g: 1.0, mass: 1.0, heart_to_com: 0.0, drag: 0.0, friction: 0.0 }
+    let initial = State { position: zero, rotation: math.DQuat {}, speed: 1.0, distance: 0.0 }
+    rows[12] = 1.0
+    for n in 1..10 {
         let prefix = rows[0..16*n]
         for verdict in [Verdict.Complete, Verdict.Stalled { tick: 0, need: 1.0, have: 0.0 }] {
+            let accepted = Vec.new<Accepted>()
+            for i in 1..n {
+                let end = initial.clone()
+                end.distance = i.to_f64()
+                let omega = math.DVec3.new(0.0,0.0,i.to_f64())
+                accepted.push(Accepted { input: Input { omega, a: 0.0 }, end })
+            }
+            let p = Prefix { length: n-1, origin: zero, initial: initial.clone(), rate: 1.0, constants: c, accepted, verdict }
             for d in 0..37 {
-                let reader = stations(prefix, verdict, 1.0, 1.0, d.to_f64()/2.0-9.0, [])?
+                let reader = stations(prefix,p,d.to_f64()/2.0-9.0)?
                 for t in 0..(2*n+3) {
                     let obs = read_station(reader, t.to_f64()/2.0-1.0)
                     let complete = match verdict { .Complete => true, _ => false }
@@ -22,7 +34,7 @@ test "closed station coverage and arriving ownership on every prefix" {
                         .None => assert !covered,
                         .Some(o) => {
                             assert covered
-                            assert o.roll_rad_per_second == ((t+d-19)/2).to_f64()
+                            assert o.roll_rad_per_second == ((t+d-19)/2).to_f64().maximum(1.0)
                         }
                     }
                 }
@@ -62,10 +74,15 @@ test "accelerating roll follows station time not distance fraction" {
     let rows = Vec.filled<f32>(32, 0.0)
     rows[7] = 1.0; rows[8] = 1.0; rows[13] = 2.0
     rows[22] = -0.47942555; rows[23] = 0.87758255; rows[24] = 3.0; rows[25] = 2.0; rows[28] = 1.0
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = Constants { g: 1.0, mass: 1.0, heart_to_com: 0.0, drag: 0.0, friction: 0.0 }
+    let initial = State { position: zero, rotation: math.DQuat {}, speed: 1.0, distance: 0.0 }
+    let roll = Intent { shape: .Rates(math.DVec3.new(0.0,0.0,1.0)), energy: .Driven { target: 3.0, accel: 2.0 } }
+    let p = evaluate_prefix(1.0,initial,[roll],1.0,c)?
     let eps = 64.0*2.220446049250313e-16
     for i in 1..64 {
         let t = i.to_f64()/64.0
-        let reader = stations(rows, .Complete, 1.0, 1.0, t+t*t, [])?
+        let reader = stations(rows,p,t+t*t)?
         let .Some(o) = read_station(reader, 0.0) else { assert false; return }
         assert (o.bank-t).abs() < eps
         assert (o.normal-t.cos()).abs() < eps && (o.lateral+t.sin()).abs() < eps
