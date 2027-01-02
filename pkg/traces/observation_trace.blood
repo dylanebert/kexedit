@@ -1,5 +1,31 @@
 namespace traces
 
+// Packed quaternions describe an angle, not a rescaling of gravity.
+// An exact quarter turn has equal rounded sine and cosine components.
+@export("checkPackedBank")
+pub fn packed_bank() -> u64 {
+    let rows = Vec.filled<f32>(32,0.0)
+    rows[7] = 1.0; rows[8] = 2.0; rows[13] = 4.0
+    rows[24] = 4.0; rows[25] = 1.5; rows[28] = 1.0
+    for angle in [std.f64.HALF_PI,0.5] {
+        rows[22] = -(angle/2.0).sin().to_f32()
+        rows[23] = (angle/2.0).cos().to_f32()
+        let bank = 2.0*(-rows[22].to_f64()).atan2(rows[23].to_f64())
+        let reader = try { kinematics.stations(rows,.Complete,8.0,2.0,1.5,[])? } catch { _ => return 1 }
+        let .Some(station) = kinematics.read_station(reader,0.0) else { return 2 }
+        let .Some(arrival) = kinematics.at_tick(rows,.Complete,8.0,1.0) else { return 3 }
+        let .Some(extrema) = kinematics.extrema(rows,8.0) else { return 4 }
+        if station.speed_mps != 2.0 || station.roll_rad_per_second != 0.5 || station.longitudinal != 0.5 { return 5 }
+        if extrema.lateral.min.tick != 1 || extrema.lateral.min.value != arrival.lateral { return 6 }
+        for o in [station,arrival] {
+            if !((o.bank-bank).abs() < 1e-15 && (o.normal-bank.cos()).abs() < 1e-15 && (o.lateral+bank.sin()).abs() < 1e-15) { return 7 }
+        }
+    }
+    0
+}
+
+test "packed bank preserves unit gravity at an arrival and a displaced station" { assert packed_bank() == 0 }
+
 // Test transport: one binary64 word per packed lane; diagnostic bytes follow results.
 @export("observationTrace")
 pub fn observation_trace(src: [f64], mut out: [f64]) -> u32 {

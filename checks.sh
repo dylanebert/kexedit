@@ -162,11 +162,16 @@ case "${1:-}" in
                         const ptr = e.blood_alloc(bytes.length, 16) >>> 0;
                         if (!ptr) throw new Error("WASM fixture allocation failed");
                         new Uint8Array(e.memory.buffer, ptr, bytes.length).set(bytes);
-                        for (const name of ["checkDrop", "checkDrive", "checkRailWork", "checkRailTangent", "checkFallingCom", "checkCoulomb", "checkLaunch", "checkRollWork", "checkCoastStop", "checkRollBoundary"]) {
-                            const failure = name === "checkDrop" ? e[name](ptr, bytes.length) : e[name]();
+                        const drop = e.checkDrop(ptr, bytes.length);
+                        e.blood_free(ptr, bytes.length);
+                        if (drop) throw new Error(`checkDrop failed: ${drop}`);
+                        const checks = Object.keys(e).filter(name => name.startsWith("check") && name !== "checkDrop");
+                        if (!checks.length) throw new Error("No Blood WASM checks exported");
+                        for (const name of checks) {
+                            const failure = e[name]();
                             if (failure) throw new Error(`${name} failed: ${failure}`);
                         }
-                        e.blood_free(ptr, bytes.length);
+                        console.log(`WASM: ${checks.length + 1} Blood checks passed`);
                     ' "$stage/checks.wasm"
                     bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
                         ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
