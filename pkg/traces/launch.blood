@@ -343,8 +343,74 @@ fn cancellation() -> u64 {
     0
 }
 
+// 100mv/(100m+dv) = 5 exactly at (v,m,d)=(6,3,10) and (11,11,120).
+// Increasing d strictly lowers speed. A zero-limit hold preserves the
+// miss; braking by 5 instead exposes it as rest versus a moving arrival.
+fn drag_decisions() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+    let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
+    // 5+5/100 is not binary64. With d/m=20/101 the coast returns
+    // exactly to 5, despite the incoming drive's nonzero remainder.
+    let start = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 5.0, distance: 0.0 }
+    let push = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 6.0, accel: 5.0 } }
+    let drag = kinematics.Constants { g: 10.0, mass: 101.0, heart_to_com: 0.0, friction: 0.0, drag: 20.0 }
+    let exact = try { kinematics.evaluate_prefix(3.0,start,[push,coast,force],100.0,drag,true)? } catch { _ => return 2 }
+    if !(exact.verdict is .Complete && exact.accepted.len() == 3) { return 3 }
+    // 11 -> 10 -> 0. The coast is not close to either threshold,
+    // but the next brake consumes exactly its entire arrival speed.
+    let eleven = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 11.0, distance: 0.0 }
+    let light = kinematics.Constants { g: 10.0, mass: 11.0, heart_to_com: 0.0, friction: 0.0, drag: 10.0 }
+    let stop = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 1000.0 } }
+    let rest = try { kinematics.evaluate_prefix(3.0,eleven,[coast,stop,force],100.0,light,true)? } catch { _ => return 8 }
+    if !(rest.verdict is .Stalled { tick: 2,.. } && rest.accepted.len() == 2) { return 9 }
+    // Rolling costs 10 m/s². (700-10)/(100+38) is still exactly 5.
+    let seven = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 7.0, distance: 0.0 }
+    let losses = kinematics.Constants { g: 10.0, mass: 7.0, heart_to_com: 0.0, friction: 1.0, drag: 38.0 }
+    let mixed = try { kinematics.evaluate_prefix(2.0,seven,[coast,force],100.0,losses,true)? } catch { _ => return 4 }
+    if !(mixed.verdict is .Complete && mixed.accepted.len() == 2) { return 5 }
+    // Two coasts: 10 -> 43/6 -> 5. Rounding the first quotient or
+    // even its residual before the second comparison can flip equality.
+    let ten = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 10.0, distance: 0.0 }
+    let twice = kinematics.Constants { g: 10.0, mass: 43.0, heart_to_com: 0.0, friction: 15.0, drag: 80.0 }
+    let pair = try { kinematics.evaluate_prefix(3.0,ten,[coast,coast,force],100.0,twice,true)? } catch { _ => return 6 }
+    if !(pair.verdict is .Complete && pair.accepted.len() == 3) { return 7 }
+    for v in [6.0f64,11.0] {
+        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: v, distance: 0.0 }
+        let mass = if v == 6.0 { 3.0f64 } else { 11.0 }
+        let d = if v == 6.0 { 10.0f64 } else { 120.0 }
+        // Multiplying mass by n and coasting n times gives the same
+        // reference speed: each hold adds d/(100m) to reciprocal speed.
+        for j in 0..27 {
+            let i = j%3
+            let n = if j < 24 { j/3+1 } else { 1u64 }
+            // Common scaling leaves the physical law unchanged, even
+            // when the unscaled work products would overflow.
+            let scale = if j < 24 { 1.0f64 } else { std.f64.from_bits(2040u64 << 52) }
+            let m = mass*n.to_f64()*scale
+            let drag = std.f64.from_bits(d.to_bits()-1+i)*scale
+            let c = kinematics.Constants { g: 10.0, mass: m, heart_to_com: 0.0, friction: 0.0, drag }
+            for limit in [0.0f64,500.0] {
+                let drive = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: limit } }
+                let steps = Vec.filled<kinematics.Intent>(n,coast)
+                steps.push(drive)
+                steps.push(force)
+                let p = try { kinematics.evaluate_prefix((n+2).to_f64(),s,steps,100.0,c,true)? } catch { _ => return 1 }
+                if limit == 0.0 && i <= 1 {
+                    if !(p.verdict is .Complete && p.accepted.len() == n+2) { return 100+j }
+                } else if limit == 500.0 && i >= 1 {
+                    if !(p.verdict is .Stalled { tick, need, have } && tick == n+1 && need == 0.0 && have == 0.0 && p.accepted.len() == tick) { return 200+j }
+                } else if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick, need,.. } && tick == n+1 && need == 5.0 && p.accepted.len() == tick) { return 300+j }
+            }
+        }
+    }
+    0
+}
+
 @export("checkCapture")
 pub fn capture() -> u64 {
+    let drag_error = drag_decisions()
+    if drag_error != 0 { return 100+drag_error }
     let miss = cancellation()
     if miss != 0 { return 30+miss }
     let zero = math.DVec3.new(0.0,0.0,0.0)

@@ -141,6 +141,20 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
         // (r + k|V|)u = rV - g*rise - dir*friction*load. Accumulate
         // work before division so the incoming miss survives cancellation.
         let short = arrival.below || (tail == 0.0 && c.friction > 0.0 && load > 0.0)
+        // A level straight repeats the same fractional linear map. Save
+        // its entry once, so decisions can be refined without replaying poses.
+        let level = c.drag > 0.0 && rise == 0.0 && (c.friction == 0.0 || (w.x == 0.0 && w.y == 0.0 && load == c.g))
+        if !level { arrival.den.clear() }
+        else {
+            if arrival.den.is_empty() {
+                arrival.pending = 0
+                arrival.num.clear()
+                for part in arrival.parts { arrival.num.push(part) }
+                rebase(mut arrival.num,v,0.0,rate)
+                arrival.den.push(rate)
+            }
+            arrival.pending += 1
+        }
         let grade = c.g*rise
         accumulate(mut arrival.parts,-grade)
         accumulate(mut arrival.parts,-c.g.fma(rise,-grade))
@@ -163,6 +177,9 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
             arrival.parts.push(residual)
         }
         let speed = corrected(mut arrival.parts,u,rate)
+        if level && (speed.abs() == 5.0 || speed.abs() <= std.f64.EPSILON*v.abs()) {
+            speed = drag_speed(mut arrival,rate,c,dir)
+        }
         arrival.below = short && rise == 0.0 && v.abs() == 5.0 && speed == v
         (speed,(-drag).fma(speed,-coulomb))
     } else {
@@ -270,7 +287,13 @@ pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, 
 }
 
 // Remainder in acceleration units, before division by the tick rate.
-struct Arrival { parts: Vec<f64> = [], below: bool = false }
+struct Arrival {
+    parts: Vec<f64> = []
+    below: bool = false
+    num: Vec<f64> = []
+    den: Vec<f64> = []
+    pending: u64 = 0
+}
 
 // Grow a nonoverlapping expansion, smallest first. FastTwoSum recovers
 // each rounding error; a later cancellation can expose any of them.
@@ -296,14 +319,95 @@ fn remainder(parts: [f64]) -> f64 {
     sum
 }
 
+// Split a product before adding it to the residual, so a rounded
+// quotient cannot change the sign at equality.
+fn add_product(mut parts: Vec<f64>, x: f64, y: f64) {
+    let high = x*y
+    accumulate(mut parts,x.fma(y,-high))
+    accumulate(mut parts,high)
+}
+
+fn binary_scale(x: f64) -> f64 {
+    std.f64.from_bits((x.to_bits() >> 52) << 52).max(std.f64.MIN_POSITIVE)
+}
+
+fn products(x: [f64], y: [f64], z: [f64], w: [f64]) -> Vec<f64> {
+    let parts = Vec.new<f64>()
+    for i in x { for j in y { add_product(mut parts,i,j) } }
+    for i in z { for j in w { add_product(mut parts,i,j) } }
+    parts
+}
+
+fn rescale(mut parts: Vec<f64>, unit: f64) {
+    for i in 0..parts.len() { parts[i] /= unit }
+}
+
+// Carry V=A/B through consecutive level holds without intermediate
+// division: V' = m(rA-dir*μgB)/(mrB+d|A|). The matrix [p q; t p]
+// squares to [p²+qt 2pq; 2pt p²+qt]. Apply powers for the set bits
+// in the hold count, canceling common powers of two before products.
+fn drag_speed(mut a: Arrival, r: f64, c: Constants, dir: f64) -> f64 {
+    let scale = binary_scale(c.mass.max(c.drag))
+    let mass = c.mass/scale
+    let drag = c.drag/scale
+    let p = Vec.new<f64>()
+    let q = Vec.new<f64>()
+    let t = Vec.new<f64>()
+    add_product(mut p,r,mass)
+    if c.friction == 0.0 {
+        // Reciprocal speed increases by d/(mr) per tick.
+        add_product(mut t,dir*drag,a.pending.to_f64())
+        a.pending = 1
+    } else {
+        let loss = -dir*c.friction*c.g
+        add_product(mut q,loss,mass)
+        add_product(mut q,(-dir*c.friction).fma(c.g,-loss),mass)
+        t.push(dir*drag)
+    }
+    while a.pending > 0 {
+        let scale = binary_scale(remainder(p).abs().max(remainder(q).abs()).max(remainder(t).abs()))
+        rescale(mut p,scale)
+        rescale(mut q,scale)
+        rescale(mut t,scale)
+        if a.pending%2 == 1 {
+            let unit = binary_scale(remainder(a.den))
+            rescale(mut a.num,unit)
+            rescale(mut a.den,unit)
+            let num = products(p,a.num,q,a.den)
+            a.den = products(t,a.num,p,a.den)
+            a.num = num
+        }
+        a.pending /= 2
+        if a.pending == 0 { break }
+        let diagonal = products(p,p,q,t)
+        q = products(p,q,p,q)
+        t = products(p,t,p,t)
+        p = diagonal
+    }
+    let divisor = remainder(a.den)
+    let u = remainder(a.num)/divisor
+    for i in 0..2 {
+        a.parts.clear()
+        for term in a.num { accumulate(mut a.parts,term) }
+        for term in a.den { add_product(mut a.parts,term,-u) }
+        let residual = remainder(a.parts)*r/divisor
+        let next = u+residual/r
+        if next == u || i == 1 {
+            a.parts.clear()
+            a.parts.push(residual)
+            break
+        }
+        u = next
+    }
+    u
+}
+
 // Change the reference speed without changing r*v + sum(parts).
 fn rebase(mut parts: Vec<f64>, v: f64, next: f64, rate: f64) {
     let delta = v-next
     for x in [delta,add_tail(v,-next,delta)] {
         if x == 0.0 { continue }
-        let high = x*rate
-        accumulate(mut parts,x.fma(rate,-high))
-        accumulate(mut parts,high)
+        add_product(mut parts,x,rate)
     }
 }
 
@@ -377,6 +481,14 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
     let (end,a) = match energy {
         .Free => coast(s,omega,t,rate,c,tick,mut arrival)?,
         .Driven { target, accel } => {
+            // A later brake can expose a miss even when the coast ends
+            // far from rest and the force floor. Resolve its remainder
+            // before changing laws, still relative to the published entry.
+            if !arrival.den.is_empty() && arrival.pending > 0 {
+                let refined = drag_speed(mut arrival,rate,c,sign(v))
+                rebase(mut arrival.parts,refined,v,rate)
+            }
+            arrival.den.clear()
             // The stored speed can equal the target before capture. Compare
             // in acceleration units so the incoming remainder participates.
             // An overflowing gap exceeds any finite limit. Keep the
