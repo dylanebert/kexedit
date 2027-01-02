@@ -1,11 +1,5 @@
 namespace traces
 
-fn message(mut out: [f64], text: str) -> u32 {
-    let bytes = std.bytes.of_str(text)
-    for i in 0..bytes.len() { out[i+1] = bytes[i].to_f64() }
-    bytes.len().to_u32()
-}
-
 fn validation(h: kinematics.Header, rows: [f32], storage: kinematics.Storage) -> str {
     try { kinematics.validate(h,rows,storage)? } catch {
         kinematics.PublicationError { diagnostic } => return diagnostic

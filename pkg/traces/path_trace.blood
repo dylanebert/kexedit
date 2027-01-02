@@ -1,30 +1,136 @@
 namespace traces
 
-// Test transport: packed rows followed by tick, noseward, wheelbase, xyz queries.
-@export("pathTrace")
-pub fn path_trace(src: [f64], mut out: [f64]) -> u32 {
-    let first = 3+16*src[0].to_u64()
-    let rows = Vec.new<f32>()
-    for i in 3..first { rows.push(src[i].to_f32()) }
-    let result = try { kinematics.spatial_path(src[1].to_u64(), rows, src[2])? } catch {
-        kinematics.CapacityError { diagnostic } => { return message(mut out, diagnostic) }
+fn path_rows(distances: [f32]) -> Vec<f32> {
+    let rows = Vec.filled<f32>(16*distances.len(),0.0)
+    for i in 0..distances.len() {
+        rows[16*i+2] = -distances[i]; rows[16*i+7] = 1.0; rows[16*i+9] = distances[i]
     }
-    let .Some(path) = result else { out[0] = 0.0; return 0 }
-    try { kinematics.validate_path(path)? } catch {
-        kinematics.PublicationError { diagnostic } => { return message(mut out, diagnostic) }
+    rows
+}
+
+fn car(p: kinematics.Pose, x: f64, y: f64, z: f64, bank: bool) -> bool {
+    let q = if bank { math.DQuat { x: 0.0, y: 0.0, z: -1.0, w: 0.0 } } else { math.DQuat {} }
+    p.rotation == q && p.position.sub(math.DVec3.new(x,y,z)).length() <= 8.881784197001252e-16
+}
+
+@export("checkStationaryPath")
+pub fn stationary_path() -> u64 {
+    let rows = path_rows([0.0,1.0])
+    let empty = try { kinematics.spatial_path(1,rows[0..16],0.0)? } catch { _ => return 1 }
+    if !(empty is .None) { return 2 }
+    for big in [false,true] {
+        let n = if big { 3000000u64 } else { 1u64 }
+        let spacing = if big { 0.5f64 } else { 0.0f64 }
+        let _path = try { kinematics.spatial_path(n,rows,spacing)? } catch {
+            kinematics.CapacityError { diagnostic } => {
+                // 2930 tick chunks plus the fixed workspace and one pose chunk.
+                let expected = if big { "ride capacity: 325360224 bytes exceeds the kernel's 268435456" } else { "ride capacity: expected positive chunk counts, got 1, Infinity" }
+                if diagnostic != expected { return 3 }
+                continue
+            }
+        }
+        return 4
     }
-    out[0] = path.poses.len().to_f64()
-    out[1] = path.length
-    for i in 0..path.poses.len() {
-        for j in 0..8 { out[2+8*i+j] = path.poses[i][j].to_f64() }
-    }
-    for i in 0..((src.len()-first)/6) {
-        let k = first+6*i
-        let p = kinematics.place_asset(path, src[k].to_u64(), src[k+1], src[k+2], math.DVec3.new(src[k+3], src[k+4], src[k+5]))
-        let a = p.position
-        let q = p.rotation
-        let lanes = [a.x, a.y, a.z, q.x, q.y, q.z, q.w]
-        for j in 0..7 { out[2+8*path.poses.len()+7*i+j] = lanes[j] }
+    let .Some(end) = try { kinematics.spatial_path(1,rows,std.f64.INFINITY)? } catch { _ => return 5 } else { return 6 }
+    if end.poses.len() != 1 || end.poses[0][2] != -1.0 || end.poses[0][7] != 1.0 { return 7 }
+    rows[18] = 0.0; rows[25] = 0.0; rows[6] = -1.0; rows[7] = 0.0
+    let .Some(fixed) = try { kinematics.spatial_path(1,rows)? } catch { _ => return 8 } else { return 9 }
+    let p = kinematics.place_asset(fixed,1,1.0,4.0,math.DVec3.new(1.0,2.0,3.0))
+    if fixed.poses.len() != 1 || !car(p,-1.0,-2.0,2.0,true) { return 10 }
+    rows[6] = 0.0
+    // Adjacent binary32 words bracketing each unit-norm limit.
+    for bits in [0u32,1065351538,1065351539,1065354054,1065354055] {
+        rows[7] = std.f32.from_bits(bits)
+        let .Some(path) = try { kinematics.spatial_path(1,rows)? } catch { _ => return 11 } else { return 12 }
+        let valid = bits == 1065351539 || bits == 1065354054
+        try { kinematics.validate_path(path)? } catch {
+            kinematics.PublicationError { diagnostic } => {
+                let v = if bits == 0 { "0" } else if bits == 1065351538 { "0.9998999834060669" } else { "1.000100016593933" }
+                if valid || diagnostic != "path rotation: pose 0 quaternion norm $v is not unit" { return 13 }
+                continue
+            }
+        }
+        if !valid || path.poses[0][7] != rows[7] { return 14 }
     }
     0
 }
+
+test "stationary path uses the first frame and respects capacity and norm limits" { assert stationary_path() == 0 }
+
+@export("checkRollback")
+pub fn rollback() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let rows = path_rows([0.0,0.0,-1.0,-1.0,0.25,0.25])
+    for i in [0u64,3,4] { rows[16*i+6] = -1.0; rows[16*i+7] = 0.0 }
+    let .Some(path) = try { kinematics.spatial_path(5,rows)? } catch { _ => return 1 } else { return 2 }
+    if path.poses.len() != 6 || path.length != 2.25 { return 3 }
+    let z = [0.0f32,0.5,1.0,0.5,0.0,-0.25]
+    for i in 0..6 {
+        let bank = if i < 2 { 0.0f32 } else { 1.0f32 }
+        let expected = [0.0f32,0.0,z[i],0.0,0.0,0.0,-bank,1.0-bank]
+        for j in 0..8 { if path.poses[i][j] != expected[j] { return 10+i } }
+    }
+    if !car(kinematics.place_asset(path,0,-1.0,0.0,zero),0.0,0.0,-1.0,false) { return 4 }
+    if !car(kinematics.place_asset(path,2,0.0,0.0,math.DVec3.new(1.0,2.0,3.0)),-1.0,-2.0,4.0,true) { return 5 }
+    if !car(kinematics.place_asset(path,4,1.0,0.0,zero),0.0,0.0,-1.25,true) { return 6 }
+    if !car(kinematics.place_asset(path,3,1.125,0.0,zero),0.0,0.0,-0.125,true) { return 7 }
+    let reverse = path_rows([0.0,-2.0])
+    let .Some(back) = try { kinematics.spatial_path(1,reverse)? } catch { _ => return 20 } else { return 21 }
+    if back.poses[1][2] != 0.5 || !car(kinematics.place_asset(back,0,-4.0,0.0,zero),0.0,0.0,4.0,false) { return 22 }
+    if !car(kinematics.place_asset(back,1,3.675,1.8,math.DVec3.new(0.0,-0.5,0.0)),0.0,-0.5,-1.675,false) { return 23 }
+    0
+}
+
+test "moving spans own the ends and interior holds depart in traversal order" { assert rollback() == 0 }
+
+// Unit-speed yaw integrates to (cos s-1,0,-sin s). Cubic Hermite
+// remainder per axis <= h^4/384. Four binary32 units cover packing
+// both positions and the tangent error (8 units weighted by <= h/4).
+@export("checkPathArc")
+pub fn path_arc() -> u64 {
+    let unit = 1.0f64/16777216.0
+    for dir in [-1.0f64,1.0] {
+        let previous = 1.0f64
+        for h in [1.0f64,0.5,0.25] {
+            let s = dir*h
+            let rows = path_rows([0.0,s.to_f32()])
+            rows[16] = (s.cos()-1.0).to_f32(); rows[18] = -s.sin().to_f32()
+            rows[21] = -(s/2.0).sin().to_f32(); rows[23] = -(s/2.0).cos().to_f32()
+            let .Some(path) = try { kinematics.spatial_path(1,rows,h/4.0)? } catch { _ => return 1 } else { return 2 }
+            if path.poses.len() != 5 { return 3 }
+            let remainder = h*h*h*h/384.0
+            for i in 1..4 {
+                let a = i.to_f64()*s/4.0
+                let expected = [a.cos()-1.0,0.0,-a.sin(),0.0,0.0,(a/2.0).sin(),0.0,(a/2.0).cos()]
+                for j in 0..8 {
+                    // Half-angle <= 0.5: sinc >= 0.95. Allow eight units
+                    // for the sine weights, normalization and repacking.
+                    let limit = if j < 3 { remainder+4.0*unit } else { 8.0*unit }
+                    if !((path.poses[i][j].to_f64()-expected[j]).abs() <= limit) { return 100+10*i+j }
+                }
+            }
+            let error = (path.poses[2][0].to_f64()-((s/2.0).cos()-1.0)).abs()
+            if !(error >= h.cos()*remainder-4.0*unit && error < previous/8.0) { return 4 }
+            previous = error
+        }
+    }
+    for roll in [false,true] {
+        let rows = path_rows([0.0,1.0])
+        rows[23] = 0.5f64.cos().to_f32()
+        if roll { rows[22] = -0.5f64.sin().to_f32() } else {
+            rows[16] = (1.0f64.cos()-1.0).to_f32(); rows[18] = -1.0f64.sin().to_f32(); rows[21] = 0.5f64.sin().to_f32()
+        }
+        let .Some(path) = try { kinematics.spatial_path(1,rows)? } catch { _ => return 5 } else { return 6 }
+        let pose = if roll { kinematics.place_asset(path,0,0.375,0.5,math.DVec3.new(1.0,0.0,0.0)) }
+            else { kinematics.place_asset(path,0,0.5,1.0,math.DVec3.new(0.0,0.0,0.0)) }
+        let p = pose.position; let q = pose.rotation
+        let actual = [p.x,p.y,p.z,q.x,q.y,q.z,q.w]
+        let expected = if roll { [0.375f64.cos(),-0.375f64.sin(),-0.375,0.0,0.0,-0.1875f64.sin(),0.1875f64.cos()] }
+            else { [(1.0f64.cos()-1.0)/2.0,0.0,-1.0f64.sin()/2.0,0.0,0.25f64.sin(),0.0,0.25f64.cos()] }
+        let limit = if roll { 32.0*unit } else { 8.0*unit }
+        for i in 0..7 { if !((actual[i]-expected[i]).abs() <= limit) { return 20+i } }
+    }
+    0
+}
+
+test "signed Hermite arcs converge and axle chords use the blended frame" { assert path_arc() == 0 }

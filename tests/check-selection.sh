@@ -443,7 +443,7 @@ done
 plan=$(bash "$runner" plan "$docs" "$kernel")
 commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $plan)
 for required in \
-    'bun test ./tests/resolved-march/targets.check.ts ./tests/resolved-march/path.check.ts ./tests/resolved-march/ride.check.ts' \
+    'bun test ./tests/resolved-march/targets.check.ts ./tests/resolved-march/ride.check.ts' \
     'bun test --path-ignore-patterns **/*.gpu.test.ts src/trajectory src/path'; do
     if ! grep -Fxq "$required" <<< "$commands"; then
         printf 'Resolved-motion route omitted: %s\n' "$required" >&2
