@@ -17,36 +17,11 @@ export type Case = { id: string; initial: State; intents: Intent[]; constants?: 
     | (Trace & { curved?: true })
 );
 
-const cruiseRate = [0.5, 1, -1] as const;
-// Body angular velocity [1/2, 1, 1] has magnitude 3/2 and axis n=(1,2,2)/3.
-// Integrate Rodrigues' formula with F=(0,0,-1), n×F=(-2,1,0)/3,
-// and n(n·F)=(-2,-4,-4)/9. Orientation is the corresponding axis-angle.
-function helix(tick: number): State {
-    if (tick === 0) return straight(2);
-    const t = tick / rate, angle = 1.5 * t;
-    const along = [-2/9, -4/9, -4/9], cross = [-2/3, 1/3, 0];
-    const s = Math.sin(angle) / 1.5, c = (1 - Math.cos(angle)) / 1.5;
-    const d = Math.sin(angle / 2) / 3;
-    return {
-        position: [0, 1, 2].map(i => 2 * (along[i] * (t - s) + cross[i] * c - (i === 2 ? s : 0))) as [number, number, number],
-        rotation: [d, 2*d, 2*d, Math.cos(angle / 2)], speed: 2, distance: 2 * t,
-    };
-}
-
-const cruise = ([geometry, { kind: "rates", omega: cruiseRate }] as const).map((shape): Case => ({
-    id: `${shape.kind} helix`, initial: straight(2),
-    intents: [0, 1, 2].map(() => ({ shape, energy: drive(2) })),
-    inputs: [0, 1, 2].map(() => ({ omega: cruiseRate, a: 0 })),
-    states: [0, 1, 2, 3].map(helix), curved: true,
-}));
-
-const diagnostic = "geometry: only driven forward cruise is supported";
-const guards = ([
-    ["zero", 0, drive(0)], ["reverse", -1, drive(-1)], ["infinite", Infinity, drive(Infinity)],
-    ["NaN", NaN, drive(NaN)], ["one ULP off", 1, drive(1 + Number.EPSILON)], ["free", 1, { kind: "free" }],
-] as const).map(([label, speed, energy]): Case => ({
-    id: `geometry guard ${label}`, initial: straight(speed), intents: [{ shape: geometry, energy }], diagnostic,
-}));
+const atRest: Case = {
+    id: "geometry guard zero", initial: straight(0),
+    intents: [{ shape: geometry, energy: drive(0) }],
+    diagnostic: "geometry: only driven forward cruise is supported",
+};
 
 const afterCapture: Case = {
     id: "geometry reads captured tick-start speed",
@@ -64,7 +39,7 @@ const afterCapture: Case = {
     curved: true,
 };
 
-export const cases = [afterCapture, ...cruise, ...guards];
+export const cases = [afterCapture, atRest];
 
 export function verify(id: string, fixture: Case, actual: Trace) {
     check(id, "diagnostic", actual.diagnostic, fixture.diagnostic);

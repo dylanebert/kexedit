@@ -7,7 +7,7 @@ timeout 60s bun test ./oracle/rust-core/policy-targets.check.ts
 ```
 
 Native and standalone WASM check accepted inputs and states against independent
-fixtures for straight motion, helices and force-driven circular arcs. They also
+fixtures for straight motion and force-driven circular arcs. They also
 check exact force refusals and geometry diagnostics. The native CLI document
 check distinguishes nonfinite evaluation errors from finite physical verdicts.
 
@@ -30,7 +30,7 @@ per-tick and cumulative work; matching the pin alone does not prove energy balan
 heartline and rail, in both directions. Its control keeps the successful
 verdict but substitutes the lossless end speed; each target must fail at `work`.
 
-`bash checks.sh run blood-core` runs the driven ramp and capture checks in
+`bash checks.sh run blood-core` runs the ramp, capture, cruise guard and helix checks in
 `pkg/traces/launch.blood` and the independent Coulomb threshold and falling-COM
 checks in `pkg/traces/coast.blood` on native and WASM.
 The middle friction value in the Coulomb check still permits forward motion. Rounding the load
