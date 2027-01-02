@@ -292,14 +292,15 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
             }
         },
         .Driven { target, accel } => {
-            let gap = target-v
-            let want = gap.abs()*rate
+            // The stored speed can equal the target before capture. Compare
+            // in acceleration units so the incoming remainder participates.
+            let required = (target-v).fma(rate,-arrival.tail)
             arrival.below = false
-            if gap == 0.0 || want <= accel {
+            if required.abs() <= accel {
                 arrival.tail = 0.0
-                if gap == 0.0 { (v+gap,gap) } else { (target,gap*rate) }
+                (target,required)
             } else {
-                let a = sign(gap)*accel
+                let a = sign(required)*accel
                 (compensated(v,v+a/rate,a,rate,mut arrival),a)
             }
         }

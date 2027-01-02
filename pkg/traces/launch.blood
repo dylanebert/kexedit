@@ -32,6 +32,68 @@ pub fn force_arrival() -> u64 {
 
 test "force floor distinguishes exact arrival from rounded equality" { assert force_arrival() == 0 }
 
+// Half-second straight holds. Speeds are in eighths, so the trapezoid
+// between adjacent endpoints has area (left + right) / 32 meters.
+@export("checkRamp")
+pub fn ramp() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 1.0, distance: 0.0 }
+    for varying in [false,true] {
+        let speeds = [8.0f64,12.0,16.0,17.0,17.0,13.0,11.0,11.0]
+        let count = if varying { 2u64 } else { 7u64 }
+        if varying { speeds[1] = 10.0 }
+        let steps = Vec.new<kinematics.Intent>()
+        for i in 0..count {
+            let target = if varying { 3.0f64 } else if i < 4 { 2.125 } else { 1.375 }
+            let accel = if varying { 0.5+i.to_f64() } else { 1.0 }
+            steps.push(kinematics.Intent { shape: .Rates(zero), energy: .Driven { target, accel } })
+        }
+        let p = try { kinematics.evaluate_prefix(count.to_f64(),s,steps,2.0,c)? } catch { _ => return 1 }
+        if !(p.verdict is .Complete && p.accepted.len() == count) { return 2 }
+        let distance = 0.0f64
+        for i in 0..count {
+            let row = p.accepted[i]
+            let left = speeds[i]
+            let right = speeds[i+1]
+            distance = distance+(left+right)/32.0
+            let code = if varying { 100+i } else { 10+i }
+            if kinematics.acceleration(row.end.rotation,row.input) != (right-left)/4.0 || row.input.omega != zero { return code }
+            if row.end.speed != right/8.0 || row.end.distance != distance { return code+20 }
+            if row.end.position != math.DVec3.new(0.0,0.0,-distance) || row.end.rotation != s.rotation { return code+40 }
+        }
+    }
+    0
+}
+
+test "drive ramp captures, holds, brakes and reads each limit" { assert ramp() == 0 }
+
+// Decoded 5.01 is 5 + 11258999068426 / 2^50. After braking,
+// reaching 5 on the next hold requires exactly 3 * 2^-47 m/s².
+@export("checkCapture")
+pub fn capture() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let unit = 1.0f64/140737488355328.0
+    for dir in [1.0f64,-1.0] {
+        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: dir*5.01, distance: 0.0 }
+        let brake = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: dir*4.0, accel: 1.0 } }
+        let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
+        for n in 2..5 {
+            let seek = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: dir*5.0, accel: n.to_f64()*unit } }
+            let p = try { kinematics.evaluate_prefix(3.0,s,[brake,seek,force],100.0,c)? } catch { _ => return 1 }
+            if p.accepted.len() < 2 || p.accepted[1].end.speed != dir*5.0 { return 2 }
+            if n == 2 {
+                if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,need,have } && tick == 2 && need == 5.0 && have == need && p.accepted.len() == 2) { return 3 }
+                if p.accepted[1].input.a != dir*2.0*unit { return 4 }
+            } else if !(p.verdict is .Complete && p.accepted.len() == 3 && p.accepted[1].input.a == dir*3.0*unit) { return 5 }
+        }
+    }
+    0
+}
+
+test "rounded target still requires acceleration before force entry" { assert capture() == 0 }
+
 // With initial pitch -.006 and unit pitch rate, gravity gives
 // v=10(cos(t-.006)-cos(.006)). Integrate v, v*sin(t-.006) and
 // -v*cos(t-.006) separately. Decimal references use Taylor through
