@@ -46,20 +46,22 @@ test "free roll balances COM, rolling and drag work at every tick" { assert roll
 pub fn coast_stop() -> u64 {
     let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 1.0, drag: 0.0 }
     let zero = math.DVec3.new(0.0,0.0,0.0)
-    for dir in [-1.0f64, 1.0] {
-        for speed in [3.0f64, 4.0, 5.0] {
-            let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: dir*speed, distance: 0.0 }
-            let want = dir*(speed-4.0)
+    for offset in [Option.None<f64>, .Some(-1.0)] {
+        c.heart_to_rail = offset
+        for speed in [-8.0f64, -5.0, -4.0, -3.0, 3.0, 4.0, 5.0, 8.0] {
+            let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed, distance: 0.0 }
+            let want = speed - speed.signum()*4.0
             let (_, end) = try { kinematics.advance(s, .Rates(zero), .Free, 2.0, c, 7)? } catch {
                 kinematics.Stop.Energy { tick, need, have } => {
-                    if speed <= 4.0 && tick == 7 && need == 0.0 && have == want { continue }
+                    if speed.abs() <= 4.0 && tick == 7 && need == 0.0 && have == want { continue }
                     return 1
                 },
                 kinematics.Stop.SpeedMagnitude { .. } => return 2,
                 kinematics.Stop.GeometryCruise => return 2,
                 kinematics.Stop.NonfiniteForceRate => return 2
             }
-            if speed <= 4.0 || end.speed != want { return 3 }
+            if speed.abs() <= 4.0 || end.speed != want { return 3 }
+            if end.distance != (speed+want)/4.0 || end.position.z != -end.distance { return 4 }
         }
     }
     0
