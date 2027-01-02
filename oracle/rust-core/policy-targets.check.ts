@@ -71,7 +71,7 @@ function completedStep(id: string, trace: PolicyTrace): State {
 }
 
 function verifyCase(id: string, fixture: (typeof cases)[number], trace: PolicyTrace) {
-    check(id, "verdict", trace.verdict, fixture.states ? fixture.refusal?.reason ?? "complete" : "evaluation-error");
+    check(id, "verdict", trace.verdict, fixture.states ? "complete" : "evaluation-error");
     verify(id, fixture, trace);
 }
 

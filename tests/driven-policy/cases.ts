@@ -14,7 +14,7 @@ export const straight = (speed: number, distance = 0): State => ({
 export type Trace = { inputs: readonly Input[]; states: readonly State[]; refusal?: Refusal; diagnostic?: string };
 export type Case = { id: string; initial: State; intents: Intent[]; constants?: typeof constants } & (
     | { diagnostic: string; inputs?: never; states?: never }
-    | (Trace & { curved?: true })
+    | Pick<Trace, "inputs" | "states" | "diagnostic">
 );
 
 const atRest: Case = {
@@ -36,16 +36,13 @@ const afterCapture: Case = {
     states: [straight(1), straight(1.25, 0.5625), {
         ...straight(1.25, 1.1875), rotation: [0, 0, -Math.sin(0.15625), Math.cos(0.15625)],
     }],
-    curved: true,
 };
 
 export const cases = [afterCapture, atRest];
 
 export function verify(id: string, fixture: Case, actual: Trace) {
     check(id, "diagnostic", actual.diagnostic, fixture.diagnostic);
-    const refusal = fixture.states ? fixture.refusal : undefined;
-    check(id, "refusal.tick", actual.refusal?.tick, refusal?.tick);
-    check(id, "refusal", actual.refusal, refusal);
+    check(id, "refusal", actual.refusal, undefined);
     if (!fixture.states) {
         check(id, "inputs.length", actual.inputs.length, 0);
         check(id, "states", actual.states, [fixture.initial]);
@@ -56,7 +53,6 @@ export function verify(id: string, fixture: Case, actual: Trace) {
     check(id, "states.length", actual.states.length, fixture.states.length);
     fixture.states.forEach((state, i) => {
         const field = `state[${i}]`;
-        if (!fixture.curved) return check(id, field, actual.states[i], state);
         const { position, rotation, ...scalars } = actual.states[i];
         check(id, field, scalars, { speed: state.speed, distance: state.distance });
         // Inventory's unpacked analytic step bound. The rotating ticks have

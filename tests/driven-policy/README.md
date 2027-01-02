@@ -11,14 +11,14 @@ fixtures for straight motion and force-driven circular arcs. They also
 check exact force refusals and geometry diagnostics. The native CLI document
 check distinguishes nonfinite evaluation errors from finite physical verdicts.
 
-For the force negative control, temporarily report `tick + 1` in the Blood
-force refusal and run:
+To check the trace adapter, temporarily set `rows[2]` to `0.0` in the
+`UnsatisfiableSpeedMagnitude` branch of `pkg/traces/trace.blood` and run:
 
 ```sh
-timeout 10s bun test ./oracle/rust-core/policy-targets.check.ts -t 'force refusal after accepted prefix'
+timeout 10s bun test ./oracle/rust-core/policy-targets.check.ts -t 'geometry to free forces'
 ```
 
-It must fail at `refusal.tick` with `expected 1, got 2`. Restore the tick before
+Both targets must fail at `refusal.tick` with `expected 3, got 0`. Restore the tick before
 the wider check.
 
 `free-prefix.json` records unpacked histories and refusals from `policies.run`
@@ -30,7 +30,7 @@ per-tick and cumulative work; matching the pin alone does not prove energy balan
 heartline and rail, in both directions. Its control keeps the successful
 verdict but substitutes the lossless end speed; each target must fail at `work`.
 
-`bash checks.sh run blood-core` runs the ramp, capture, cruise guard and helix checks in
+`bash checks.sh run blood-core` runs the force floor, ramp, capture, cruise guard and helix checks in
 `pkg/traces/launch.blood` and the independent Coulomb threshold and falling-COM
 checks in `pkg/traces/coast.blood` on native and WASM.
 The middle friction value in the Coulomb check still permits forward motion. Rounding the load
