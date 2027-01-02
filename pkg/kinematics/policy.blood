@@ -23,7 +23,7 @@ pub enum Energy { Free, Driven { target: f64, accel: f64 } }
 pub enum Stop {
     Energy { tick: u64, need: f64, have: f64 },
     SpeedMagnitude { tick: u64, need: f64, have: f64 },
-    GeometryCruise, NonfiniteForceRate
+    GeometryCruise, NonfiniteForceRate, HalfTurn { tick: u64 }
 }
 
 fn lift(q: math.DQuat, g: f64) -> math.DVec3 {
@@ -313,7 +313,30 @@ fn corrected(mut parts: Vec<f64>, next: f64, rate: f64) -> f64 {
     end
 }
 
-fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, tick: u64, mut arrival: Arrival) -> (Input, State) fails { Stop } {
+// Saved holds last exactly 1/100 s. Compare squared rates before
+// rounding the duration, norm or angle. Only a near tie needs the low bits.
+fn below_half_turn(w: math.DVec3) -> bool {
+    let square = w.dot(w)
+    let limit = 98696.04401089359f64
+    let margin = 4.0*std.f64.EPSILON*limit
+    if square < limit-margin { return true }
+    if !(square <= limit+margin) { return false }
+    // Successive nearest binary64 parts of 10000π². Seven parts resolve
+    // every possible sum of three binary64 squares at this boundary.
+    let gap = Vec.new<f64>()
+    for part in [limit,-1.0675055243045223e-12,7.639006978288043e-29,-2.1256500596523078e-45,
+                 5.513636130381109e-62,-2.4698050961086405e-78,-5.4789215476118116e-95] {
+        accumulate(mut gap,part)
+    }
+    for x in [w.x,w.y,w.z] {
+        let high = x*x
+        accumulate(mut gap,-high)
+        accumulate(mut gap,(-x).fma(x,high))
+    }
+    remainder(gap) > 0.0
+}
+
+fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, tick: u64, mut arrival: Arrival, saved: bool = false) -> (Input, State) fails { Stop } {
     let v = s.speed
     let omega = match shape {
         .Rates(w) => w,
@@ -332,6 +355,7 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
             math.DVec3.new(pitch, yaw, roll)
         }
     }
+    if saved && !below_half_turn(omega) { fail .HalfTurn { tick } }
     let dt = 1.0/rate
     let t = geometry(s.rotation, omega, dt)
     let (end,a) = match energy {

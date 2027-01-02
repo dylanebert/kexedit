@@ -42,7 +42,7 @@ fn changes(mut out: str,left: str,a: saved.Document,right: str,b: saved.Document
 fn native_error(e: saved.ReplayError) -> str {
     match e {
         .Prescription(s) => s.clone(), .Publication(s) => s.clone(),
-        .Evaluation(reason) => evaluation_message(reason)
+        .Evaluation(reason) => kinematics.evaluation_message(reason)
     }
 }
 

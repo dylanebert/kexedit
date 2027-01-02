@@ -44,6 +44,12 @@ its endpoint stalls without adding a row. A zero target alone does not stop
 the path: the acceleration limit may leave the train moving. Read the verdict
 and tick count, not a reported speed rounded to zero.
 
+Each solved 10 ms step must rotate less than 180° in total. For resolved
+pitch, yaw and roll rates in rad/s, the sum of their squares must be less
+than `(100π)²`. This includes rates derived from forces or curvature. A turn
+at or above the limit is an evaluation error (exit 2) naming the starting
+tick, not a physical stall. Spread the turn over more ticks.
+
 `solve`, `trace` and `observe` start with the solve verdict (`complete`, `stalled` or
 `unsatisfiable`). `Ticks: end of length` gives the last solved tick and authored
 length. Extrema give the minimum and maximum with their tick indices (`@N`).

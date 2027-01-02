@@ -92,7 +92,7 @@ fn preview(ride: saved.Ride,request: Preview) -> str needs { std.sys.Fs,std.os.L
         saved.DistanceError.NonFiniteControl => fail refused("proposal has nonfinite controls"),
         saved.DistanceError.AngleMismatch { end,requested,actual } => fail refused("angle mismatch at tick $end: requested ${decimal.plain(requested)} rad, realized ${decimal.plain(actual)} rad"),
         saved.ReplayError.Prescription(s) | saved.ReplayError.Publication(s) => fail native_failure(s),
-        saved.ReplayError.Evaluation(e) => fail native_failure(evaluation_message(e)),
+        saved.ReplayError.Evaluation(e) => fail native_failure(kinematics.evaluation_message(e)),
         e => fail refused(structural_error(e))
     }
     let w = p.window

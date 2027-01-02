@@ -903,9 +903,9 @@ async function checkContract() {
         }));
         writeFileSync(join(cwd, mixedOps), '[{"p":["transitions",1,"to"],"od":6.7,"oi":3.5}]');
         const mixedFit = ["preview", mixed, "refit", mixedOps, "--exit", "20", "--limits", "10", "10", "10",
-            "--free", "pitch", "0", "0", "1e308", "--free", "speed", "0", "3.5", "3.5", "--match"];
+            "--free", "pitch", "0", "0", "100000", "--free", "speed", "0", "3.5", "3.5", "--match"];
         const distanceFail = run([...mixedFit, "distance", "--ops-out", mixedOut]).output;
-        assert.match(distanceFail, /Native evaluation failures: [1-9]\d*[\s\S]*Native evaluation error: .*Infinity/);
+        assert.match(distanceFail, /Native evaluation failures: [1-9]\d*[\s\S]*Native evaluation error: tick 0: combined rotation must be less than 180 degrees per tick/);
         assert.match(distanceFail, /Correspondence failures: [1-9]\d*[\s\S]*Correspondence refused: .*exit station/);
         assert.match(distanceFail, /No candidate could be scored; no operations exported/);
         assert(!existsSync(join(cwd, mixedOut)));

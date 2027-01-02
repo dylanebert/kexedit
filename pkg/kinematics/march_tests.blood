@@ -12,8 +12,7 @@ test "source guards precede even an immediate evaluation error" {
         let _result = try { evaluate_prefix(length, s, intents, rate, c)? } catch {
             EvaluationError.Length => { assert i < 3; continue },
             EvaluationError.Rate => { assert i >= 3; continue },
-            EvaluationError.GeometryCruise => { assert false; continue },
-            EvaluationError.NonfiniteForceRate => { assert false; continue }
+            _ => { assert false; continue }
         }
         assert false
     }
@@ -58,8 +57,7 @@ test "first refusal or error decides the whole prefix" {
                 let prefix = try { evaluate_prefix(n.to_f64(), initial, intents, 1.0, c)? } catch {
                     EvaluationError.GeometryCruise => { assert cause == 4; continue },
                     EvaluationError.NonfiniteForceRate => { assert cause == 3 && band == 1; continue },
-                    EvaluationError.Length => { assert false; continue },
-                    EvaluationError.Rate => { assert false; continue }
+                    _ => { assert false; continue }
                 }
                 assert prefix.length == n && prefix.accepted.len() == first
                 assert prefix.initial.speed == base

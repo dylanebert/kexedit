@@ -13,7 +13,17 @@ pub enum Verdict {
 }
 
 @derive(Copy)
-pub enum EvaluationError { Length, Rate, GeometryCruise, NonfiniteForceRate }
+pub enum EvaluationError { Length, Rate, GeometryCruise, NonfiniteForceRate, HalfTurn { tick: u64 } }
+
+pub fn evaluation_message(e: EvaluationError) -> str {
+    match e {
+        .Length => "ride source: expected one intent per authored tick and a positive integer length",
+        .Rate => "ride source: expected finite positive rate",
+        .GeometryCruise => "geometry: only driven forward cruise is supported",
+        .NonfiniteForceRate => "forces: nonfinite angular rate",
+        .HalfTurn { tick } => "tick $tick: combined rotation must be less than 180 degrees per tick"
+    }
+}
 
 pub struct Prefix {
     pub length: u64
@@ -28,12 +38,13 @@ pub struct Prefix {
 
 // The diagnostic trace can inspect partial work even on an evaluation error.
 // The motion boundary returns no trajectory in that case.
-pub fn march(initial: State, intents: [Intent], rate: f64, c: Constants, mut accepted: Vec<Accepted>) -> Verdict fails { EvaluationError } {
+pub fn march(initial: State, intents: [Intent], rate: f64, c: Constants, mut accepted: Vec<Accepted>, saved: bool = false) -> Verdict fails { EvaluationError } {
     let arrival = Arrival {}
     for i in 0..intents.len() {
         let s = if i == 0 { initial } else { accepted[i-1].end }
         let intent = intents[i]
-        let (input, end) = try { advance_hold(s, intent.shape, intent.energy, rate, c, i, mut arrival)? } catch {
+        let (input, end) = try { advance_hold(s, intent.shape, intent.energy, rate, c, i, mut arrival, saved)? } catch {
+            Stop.HalfTurn { tick } => fail .HalfTurn { tick },
             Stop.GeometryCruise => fail .GeometryCruise,
             Stop.NonfiniteForceRate => fail .NonfiniteForceRate,
             Stop.SpeedMagnitude { tick, need, have } => return .UnsatisfiableSpeedMagnitude { tick, need, have },
@@ -53,12 +64,12 @@ pub fn march(initial: State, intents: [Intent], rate: f64, c: Constants, mut acc
     .Complete
 }
 
-pub fn evaluate_prefix(length: f64, initial: State, intents: [Intent], rate: f64, c: Constants) -> Prefix fails { EvaluationError } {
+pub fn evaluate_prefix(length: f64, initial: State, intents: [Intent], rate: f64, c: Constants, saved: bool = false) -> Prefix fails { EvaluationError } {
     if intents.len() == 0 || length != intents.len().to_f64() { fail .Length }
     if !rate.is_finite() || rate <= 0.0 { fail .Rate }
     let accepted = Vec.new<Accepted>()
     let local = initial.clone()
     local.position = math.DVec3.new(0.0,0.0,0.0)
-    let verdict = march(local, intents, rate, c, mut accepted)?
+    let verdict = march(local, intents, rate, c, mut accepted, saved)?
     Prefix { length: intents.len(), origin: initial.position, initial: local, rate, constants: c, accepted, verdict }
 }

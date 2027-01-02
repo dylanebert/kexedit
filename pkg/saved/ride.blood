@@ -67,7 +67,7 @@ fn evaluate(length: u64, s: State, intents: [kinematics.Intent]) -> kinematics.P
     let q = initial.rotation
     let n = q.length_sq().sqrt()
     initial.rotation = math.DQuat { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
-    kinematics.evaluate_prefix(length.to_f64(),initial,intents,100.0,s.constants)?
+    kinematics.evaluate_prefix(length.to_f64(),initial,intents,100.0,s.constants,true)?
 }
 
 pub struct Sample { pub pitch: kinematics.Seed, pub yaw: kinematics.Seed, pub roll: kinematics.Seed, pub speed: kinematics.Energy }

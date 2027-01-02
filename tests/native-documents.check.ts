@@ -155,6 +155,11 @@ End acceleration [m/s²]: 0
 `));
     check(id, "scalar-limit.sample", run("sample", file, "2"),
         at(2, sample("pitchRadPerSecond", 0, "yawRadPerSecond", 0, 0, driven(2, 100))));
+    doc.lanes.pitch[0].values[1] = 250;
+    doc.lanes.roll[0].values[1] = -200;
+    writeFileSync(file, JSON.stringify(doc));
+    check(id, "combined turn", run("trace", file), { code: 2, stdout: "",
+        stderr: "evaluation error: tick 1: combined rotation must be less than 180 degrees per tick\n" });
     const bad = JSON.parse(text(canonical("straight")));
     bad.spans[0].normal.push({ tick: 25, value: -1e308, ease: "hold" });
     writeFileSync(file, JSON.stringify(bad));

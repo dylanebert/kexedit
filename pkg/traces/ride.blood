@@ -67,6 +67,25 @@ fn document(version: u64, position: str, rotation: str, speed: str, body: str) -
     "$head$version$initial$position,\"rotation\":$rotation,\"speed\":$speed},$body}"
 }
 
+// The last two squared norms straddle 10000π² by 9.47e-43 and
+// 7.23e-43. Both lengths round to the same binary64 value.
+fn turn_boundary() -> u64 {
+    let pitch = ["314.15926535897927","-314.1592653589793","314.15926535897927","314.15926535897927"]
+    for i in 0..4 {
+        let yaw = if i < 2 { "0" } else { "5.872096119750889e-6" }
+        let roll = if i < 2 { "0" } else if i == 2 { "6.615189949666191e-14" } else { "6.615189949666192e-14" }
+        let body = r#""span":{"start":0,"end":1,"definition":"body-rates","parameters":{"pitchRadPerSecond":P,"yawRadPerSecond":Y,"rollRadPerSecond":R}},"energy":{"kind":"driven","target":8,"accel":0}"#
+        let data = body.replace(":P",":${pitch[i]}").replace(":Y",":$yaw").replace(":R",":$roll")
+        let ride = try { saved.open_saved_ride(document(3,"[0,0,0]","[0,0,0,1]","8",data))? } catch { _ => return 10+i }
+        let p = try { saved.solve_ride(ride)? } catch {
+            kinematics.EvaluationError.HalfTurn { tick: 0 } => { if i%2 == 0 { return 20+i }; continue },
+            _ => return 30+i
+        }
+        if i%2 != 0 || !(p.verdict is .Complete) { return 40+i }
+    }
+    0
+}
+
 @export("checkSavedFrame")
 pub fn saved_frame() -> u64 {
     let straight = r#""length":1,"lanes":{"pitch":[{"start":0,"end":1,"quantity":"pitchRadPerSecond","values":[0]}],"yaw":[{"start":0,"end":1,"quantity":"yawRadPerSecond","values":[0]}],"roll":[{"start":0,"end":1,"quantity":"rollRadPerSecond","values":[0]}],"speed":[{"start":0,"end":1,"quantity":"speedMps","values":[6],"accelerationLimit":1}]}"#
@@ -87,7 +106,7 @@ pub fn saved_frame() -> u64 {
     let ride = try { saved.open_saved_ride(document(5,"[1,2,3]",bank,"10",force))? } catch { _ => return 7 }
     let p = try { saved.solve_ride(ride)? } catch { _ => return 8 }
     if p.accepted.len() != 1 || p.accepted[0].input.omega != math.DVec3.new(1.0,1.0,0.0) { return 9 }
-    0
+    turn_boundary()
 }
 
 test "saved frame is normalized before entry loads, motion and packing" { assert saved_frame() == 0 }

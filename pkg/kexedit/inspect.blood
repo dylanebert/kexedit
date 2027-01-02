@@ -102,19 +102,10 @@ fn trace(mut out: str, rows: [f32], h: kinematics.Header, p: kinematics.Prefix) 
     }
 }
 
-fn evaluation_message(e: kinematics.EvaluationError) -> str {
-    match e {
-        .Length => "ride source: expected one intent per authored tick and a positive integer length",
-        .Rate => "ride source: expected finite positive rate",
-        .GeometryCruise => "geometry: only driven forward cruise is supported",
-        .NonfiniteForceRate => "forces: nonfinite angular rate"
-    }
-}
-
 fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
     let p = try { saved.solve_ride(ride)? } catch {
         kinematics.PrescriptionError { diagnostic } => fail evaluation(diagnostic),
-        e => fail evaluation(evaluation_message(e))
+        e => fail evaluation(kinematics.evaluation_message(e))
     }
     try {
         let rows = Vec.filled<f32>((p.accepted.len()+1)*16,0.0)

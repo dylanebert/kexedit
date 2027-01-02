@@ -211,9 +211,7 @@ pub fn coast_stop() -> u64 {
                     if speed.abs() < 4.0 && tick == 7 && need == 0.0 && have == want { continue }
                     return 1
                 },
-                kinematics.Stop.SpeedMagnitude { .. } => return 2,
-                kinematics.Stop.GeometryCruise => return 2,
-                kinematics.Stop.NonfiniteForceRate => return 2
+                _ => return 2
             }
             if speed.abs() < 4.0 || end.speed != want { return 3 }
             if end.distance != (speed+want)/4.0 || end.position.z != -end.distance { return 4 }
@@ -307,9 +305,7 @@ pub fn roll_boundary() -> u64 {
                 if moving { return 3 }
                 continue
             },
-            kinematics.Stop.SpeedMagnitude { .. } => return 2,
-            kinematics.Stop.GeometryCruise => return 2,
-            kinematics.Stop.NonfiniteForceRate => return 2
+            _ => return 2
         }
         // In rate² units the leading cancellation is exact by Sterbenz.
         // The cosine tail is below 9e-6, with fewer than 32 roundings,

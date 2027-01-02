@@ -119,11 +119,8 @@ fn run(mode: str) -> u8 needs { std.sys.Stdio } {
         kinematics.PrescriptionError { diagnostic } => diagnostic,
         kinematics.PublicationError { diagnostic } => diagnostic,
         kinematics.CapacityError { diagnostic } => diagnostic,
-        kinematics.EvaluationError.Length => "ride source: expected one intent per authored tick and a positive integer length",
-        kinematics.EvaluationError.Rate => "ride source: expected finite positive rate",
-        kinematics.EvaluationError.GeometryCruise => "geometry: only driven forward cruise is supported",
-        kinematics.EvaluationError.NonfiniteForceRate => "forces: nonfinite angular rate",
-        std.sys.IoError { path,kind } => "$path: ${kind.message()}"
+        std.sys.IoError { path,kind } => "$path: ${kind.message()}",
+        e => kinematics.evaluation_message(e)
     }
     std.sys.Stdio.eprintln(error)
     1
