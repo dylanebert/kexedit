@@ -100,6 +100,18 @@ pub fn drive() -> u64 {
     let x = 2.0*1.0f64.sin()-1.0-1.0f64.cos()
     let z = 1.0f64.sin()+2.0*(1.0f64.cos()-1.0)
     if rev.speed != -1.0 || rev.distance != 0.0 || !(rev.position.sub(math.DVec3.new(x,0.0,z)).length() < 1e-14) { return 6 }
+    // Neither zero sign supplies a direction for a level launch.
+    for speed in [0.0f64,-0.0] {
+        for target in [0.0f64,-0.0] {
+            let rest = kinematics.State { position: zero, rotation: math.DQuat {}, speed, distance: 0.0 }
+            let hold = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target, accel: 1.0 } }
+            let release = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+            let p = try { kinematics.evaluate_prefix(2.0,rest,[hold,release],2.0,c)? } catch { _ => return 7 }
+            if !(p.verdict is .Stalled { tick,need,have } && tick == 1 && need == 0.0 && have == 0.0 && p.accepted.len() == 1) { return 8 }
+            let row = p.accepted[0]
+            if row.input.a != 0.0 || row.end.speed != 0.0 || row.end.distance != 0.0 || row.end.position != zero || row.end.rotation != rest.rotation || row.input.omega != zero { return 9 }
+        }
+    }
     0
 }
 

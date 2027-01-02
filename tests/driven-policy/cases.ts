@@ -83,13 +83,7 @@ const afterCapture: Case = {
     curved: true,
 };
 
-const signedZero: Case = {
-    id: "signed-zero target", initial: straight(0),
-    intents: [{ shape: rates, energy: drive(-0) }],
-    inputs: [{ omega, a: -0 }], states: [straight(0), straight(0)],
-};
-
-export const cases = [ramp, varyingLimits, afterCapture, signedZero, ...cruise, ...guards];
+export const cases = [ramp, varyingLimits, afterCapture, ...cruise, ...guards];
 
 export function verify(id: string, fixture: Case, actual: Trace) {
     check(id, "diagnostic", actual.diagnostic, fixture.diagnostic);
