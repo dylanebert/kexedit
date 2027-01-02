@@ -163,6 +163,7 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
                 rebase(mut arrival.num,v,0.0,rate)
                 arrival.den.push(rate)
             }
+            if arrival.pending == 0 { arrival.force_until = .None }
             arrival.pending += 1
         }
         let drag = k*v.abs()
@@ -317,6 +318,7 @@ struct Arrival {
     num: Vec<f64> = []
     den: Vec<f64> = []
     pending: u64 = 0
+    force_until: Option<u64> = .None
     exact: Option<Ratio> = .None
 }
 
@@ -482,6 +484,18 @@ fn rounded_ratio(x: std.bigint.BigInt, den: std.bigint.BigInt) -> f64 {
     if x.is_neg() { -value } else { value }
 }
 
+// For 100 Hz pure drag with entry speed V, force is available after
+// n ticks iff n <= 20m(V-5)/(dV). Compute the last admissible tick
+// once per run, independently of the estimate used for motion.
+fn force_horizon(x: std.bigint.BigInt, den: std.bigint.BigInt, c: Constants) -> u64 {
+    let mag = x.abs()
+    let excess = mag.sub(quanta(500.0).mul(den))
+    if !excess.is_pos() { return 0 }
+    let top = excess.mul(quanta(c.mass)).mul(std.bigint.BigInt.from_u64(20))
+    let last = try { top.div(mag.mul(quanta(c.drag)))? } catch { _ => return 0 }
+    if last.bit_len() > 64 { std.u64.MAX } else { last.to_u64_wrapping() }
+}
+
 fn entry_ratio(mut state: Arrival) -> Ratio {
     state.exact.take() ?? Ratio { num: total_quanta(state.num), den: std.bigint.BigInt.one() }
 }
@@ -602,7 +616,16 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
             curvature.scale(v)
         },
         .Forces { normal, lateral, roll } => {
-            if arrival.below || !(v.abs() >= 5.0) { fail .SpeedMagnitude { tick, need: 5.0, have: v.abs() } }
+            let short = arrival.below || !(v.abs() >= 5.0)
+            if rate == 100.0 && c.friction == 0.0 && arrival.pending > 0 && (!arrival.den.is_empty() || arrival.exact.is_some()) {
+                if arrival.force_until.is_none() {
+                    let last = if arrival.exact is .Some(x) { force_horizon(x.num,x.den,c) }
+                        else { force_horizon(total_quanta(arrival.num),std.bigint.BigInt.one(),c) }
+                    arrival.force_until = .Some(last)
+                }
+                short = arrival.pending > arrival.force_until.unwrap_or(0)
+            }
+            if short { fail .SpeedMagnitude { tick, need: 5.0, have: v.abs() } }
             // Heart acceleration in local X,Y is (-v yaw, v pitch).
             let l = lift(s.rotation, c.g)
             let pitch = (c.g*normal - l.y)/v

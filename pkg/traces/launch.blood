@@ -357,6 +357,19 @@ fn drag_decisions() -> u64 {
     let faint = kinematics.Constants { g: 10.0, mass: 1e100, heart_to_com: 0.0, friction: 0.0, drag: 1e-300 }
     let short = try { kinematics.evaluate_prefix(3.0,floor,[coast,hold,force],100.0,faint,true)? } catch { _ => return 10 }
     if !(short.verdict is .UnsatisfiableSpeedMagnitude { tick: 2,.. } && short.accepted.len() == 2) { return 11 }
+    // 1/109 + 9*2080/(100*981) = 1/5. Even compensated steps
+    // using rounded d/m arrive one ulp below the floor at equality.
+    let high = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 109.0, distance: 0.0 }
+    for i in 0..3 {
+        let d = std.f64.from_bits(2080.0f64.to_bits()-1+i)
+        let air = kinematics.Constants { g: 10.0, mass: 981.0, heart_to_com: 0.0, friction: 0.0, drag: d }
+        // Force holds request the floor repeatedly without changing
+        // the straight trajectory. The last eligible tick is inclusive.
+        let steps = Vec.filled<kinematics.Intent>(11,force)
+        let p = try { kinematics.evaluate_prefix(11.0,high,steps,100.0,air,true)? } catch { _ => return 30 }
+        let expected = if i == 2 { 9u64 } else { 10u64 }
+        if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,.. } && tick == expected && p.accepted.len() == tick) { return 31 }
+    }
     // 5+5/100 is not binary64. With d/m=20/101 the coast returns
     // exactly to 5, despite the incoming drive's nonzero remainder.
     let push = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 6.0, accel: 5.0 } }
