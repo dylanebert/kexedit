@@ -308,8 +308,20 @@ fn rebase(mut parts: Vec<f64>, v: f64, next: f64, rate: f64) {
 }
 
 fn corrected(mut parts: Vec<f64>, next: f64, rate: f64) -> f64 {
-    let end = next + remainder(parts)/rate
-    rebase(mut parts,next,end,rate)
+    // A nearly cancelling brake can leave a correction larger than the
+    // speed it recovers. In that case estimate the surviving speed from
+    // zero first. Below 2^-16, even 2^-41 relative reduction error in
+    // the correction costs less than 1/16 ulp of a normal result.
+    let v = next
+    let delta = remainder(parts)/rate
+    if delta.abs() > v.abs()/65536.0 {
+        rebase(mut parts,v,0.0,rate)
+        v = remainder(parts)/rate
+        rebase(mut parts,0.0,v,rate)
+        delta = remainder(parts)/rate
+    }
+    let end = v+delta
+    rebase(mut parts,v,end,rate)
     end
 }
 

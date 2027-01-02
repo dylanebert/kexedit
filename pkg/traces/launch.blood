@@ -324,6 +324,14 @@ fn cancellation() -> u64 {
     let push = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 2.0, accel: 10.0 } }
     let brake = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 10.0 } }
     let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+    // Exact binary inputs leave 2.258265907829627 m/s (nearest).
+    // Rounding both operands before braking gives 64 m/s, so one
+    // rounded correction can lose several ulps of the surviving speed.
+    let fast = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 3.725827846921404e17, distance: 0.0 }
+    let lift = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 1e308, accel: 6851297.826590783 } }
+    let trim = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 3.725827846922089e19 } }
+    let run = try { kinematics.evaluate_prefix(2.0,fast,[lift,trim],100.0,c)? } catch { _ => return 4 }
+    if run.accepted.len() != 2 || (run.accepted[1].end.speed-2.258265907829627).abs() > 4.440892098500626e-16 { return 5 }
     for accel in [1e-31f64,1e-32,1e-100] {
         // The distant target need not be representable in acceleration units.
         let target = if accel == 1e-100 { 1e308f64 } else { 1.0 }
