@@ -45,7 +45,9 @@ The endpoint is the last good row, even after a refusal. Position and omega
 are in x, y, z order; rotation is a unit quaternion in x, y, z, w order.
 Omega gives pitch, yaw and roll rates about local +X, +Y and −Z. Acceleration
 is signed along local forward (−Z). For a force refusal, `Need` states the
-required comparison and `Have` reports the rejected value. An energy refusal
+required comparison and `Have` reports the rejected value. If the rejected
+speed rounds to the floor, the line `Reason: Speed was below 5 m/s but rounded to 5.`
+precedes `Have [m/s]: 5`. An energy refusal
 reports the speed check without a direction-independent inequality.
 
 `normalG` and `lateralG` prescribe specific force at the reference heart along

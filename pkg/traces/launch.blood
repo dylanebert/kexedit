@@ -7,19 +7,25 @@ namespace traces
 pub fn force_arrival() -> u64 {
     let failures = 0u64
     let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
-    for i in 0..5 {
+    for j in 0..20 {
+        let i = j%5
+        let dir = if j%10 < 5 { 1.0f64 } else { -1.0f64 }
+        let holds = if j < 10 { 1u64 } else { 4u64 }
         let zero = math.DVec3.new(0.0,0.0,0.0)
         let speed: f64 = if i == 0 { 5.01 } else if i == 1 { 5.125 } else { 5.0 }
         let friction: f64 = if i == 2 { 1e-15 } else if i == 3 { 5e-324 } else { 0.0 }
         let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction, drag: 0.0 }
-        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed, distance: 0.0 }
-        let energy: kinematics.Energy = if i < 2 { .Driven { target: 4.0, accel: if i == 0 { 1.0 } else { 12.5 } } } else { .Free }
+        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: dir*speed, distance: 0.0 }
+        let energy: kinematics.Energy = if i < 2 { .Driven { target: dir*4.0, accel: (if i == 0 { 1.0f64 } else { 12.5 })/holds.to_f64() } } else { .Free }
         let first = kinematics.Intent { shape: .Rates(zero), energy }
-        let p = try { kinematics.evaluate_prefix(2.0,s,[first,force],100.0,c)? } catch { _ => return 32 }
-        let valid = if i == 1 || i == 4 { p.verdict is .Complete && p.accepted.len() == 2 } else {
-            p.verdict is .UnsatisfiableSpeedMagnitude { tick,need,.. } && tick == 1 && need == 5.0 && p.accepted.len() == 1
+        let steps = Vec.new<kinematics.Intent>()
+        for _ in 0..holds { steps.push(first) }
+        steps.push(force)
+        let p = try { kinematics.evaluate_prefix((holds+1).to_f64(),s,steps,100.0,c)? } catch { _ => return 1u64 << j }
+        let valid = if i == 1 || i == 4 { p.verdict is .Complete && p.accepted.len() == holds+1 } else {
+            p.verdict is .UnsatisfiableSpeedMagnitude { tick,need,have } && tick == holds && need == 5.0 && have == need && p.accepted.len() == holds
         }
-        if !valid { failures = failures + (1u64 << i) }
+        if !valid { failures = failures + (1u64 << j) }
     }
     failures
 }

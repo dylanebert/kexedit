@@ -1,3 +1,5 @@
+import { refusalExplanation } from "../src/trajectory/motion-types";
+
 // Native inspection stdout; document and edit artifacts still use JSON.
 function fields(text: string, first = "Verdict") {
     if (!text.endsWith("\n")) throw new Error("Incomplete inspection result");
@@ -56,9 +58,12 @@ function verdict(f: Fields) {
     const [unit, comparison] = threshold;
     const need = f.unit("Need", unit);
     if (!need.startsWith(comparison)) throw new Error(`Invalid comparison for ${quantity}: ${need}`);
+    const required = decimal(need.slice(comparison.length)), have = f.scalar("Have", unit);
+    const explanation = refusalExplanation(lane, required, have);
+    if (explanation && f.take("Reason") !== explanation) throw new Error("Invalid rounded speed explanation");
     return { length, endTick, endReason, refusal: {
         reason: endReason, tick: refusalTick, lane, ...(quantity === undefined ? {} : { quantity }),
-        need: decimal(need.slice(comparison.length)), have: f.scalar("Have", unit),
+        need: required, have, ...(explanation && { explanation }),
     } };
 }
 

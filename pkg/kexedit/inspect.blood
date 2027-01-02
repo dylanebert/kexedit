@@ -37,7 +37,11 @@ fn publication(result: kinematics.Verdict,end: u64,length: u64) -> str fails { F
     match result {
         .Complete => "Verdict: complete\n$ticks",
         .Stalled { tick,need,have } => "Verdict: stalled\n${ticks}Refusal tick: $tick\nRefusal lane: energy\nNeed [m/s]: ${number(need)?}\nHave [m/s]: ${number(have)?}\n",
-        .UnsatisfiableSpeedMagnitude { tick,need,have } => "Verdict: unsatisfiable\n${ticks}Refusal tick: $tick\nRefusal lane: forces\nRefusal quantity: speed magnitude\nNeed [m/s]: >= ${number(need)?}\nHave [m/s]: ${number(have)?}\n"
+        .UnsatisfiableSpeedMagnitude { tick,need,have } => {
+            let floor = number(need)?
+            let why = if have == need { "Reason: Speed was below $floor m/s but rounded to $floor.\n" } else { "" }
+            "Verdict: unsatisfiable\n${ticks}Refusal tick: $tick\nRefusal lane: forces\nRefusal quantity: speed magnitude\nNeed [m/s]: >= $floor\n${why}Have [m/s]: ${number(have)?}\n"
+        }
     }
 }
 

@@ -1,5 +1,5 @@
 import { type Path, type PathHeader, readPath, type Vec3, type Quat } from "../path/path";
-import type { ReadObservation, Refusal } from "../trajectory/motion-types";
+import { type ReadObservation, type Refusal, refusalExplanation } from "../trajectory/motion-types";
 import { type Trajectory, type TrajectoryHeader, readTrajectory } from "../trajectory/trajectory";
 import type { PrescriptionLanes } from "./prescriptions";
 
@@ -153,6 +153,8 @@ function reader(wasm: ReturnType<typeof session>) {
             const h: Header = JSON.parse(decoder.decode(bytes(result, 0)));
             const observationBytes = h.trajectory.count * OBSERVATION_FLOATS * Float64Array.BYTES_PER_ELEMENT;
             const owner = { handle: result };
+            const refusal = h.refusal && { ...h.refusal, need: refusalNumber(h.refusal.need), have: refusalNumber(h.refusal.have) };
+            const explanation = refusal && refusalExplanation(refusal.lane, refusal.need, refusal.have);
             const published: SolvedRide = {
                 version: h.version, length: h.length, origin: h.origin,
                 ...(h.converted && { converted: true }), ...(h.warning && { warning: h.warning }),
@@ -161,9 +163,7 @@ function reader(wasm: ReturnType<typeof session>) {
                 path: h.path ? { generation: h.path.generation, path: readPath({
                     header: h.path.header, poses: floats(result, 2),
                 }) } : undefined,
-                refusal: h.refusal ? { ...h.refusal,
-                    need: refusalNumber(h.refusal.need), have: refusalNumber(h.refusal.have),
-                } : undefined,
+                refusal: refusal ? { ...refusal, ...(explanation && { explanation }) } : undefined,
                 observe(offsetMeters = 0) {
                     if (!owner.handle) throw new Error("saved-ride publication is disposed");
                     if (!Number.isFinite(offsetMeters)) throw new Error("offset: expected finite meters");

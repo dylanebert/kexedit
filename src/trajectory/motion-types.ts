@@ -39,7 +39,12 @@ export type Refusal = {
     tick: number;
     need: number;
     have: number;
+    explanation?: string;
 } & ({ lane: "forces"; quantity: ForceQuantity } | { lane: "energy" });
+
+export function refusalExplanation(lane: string, need: number, have: number) {
+    return lane === "forces" && have === need ? `Speed was below ${need} m/s but rounded to ${need}.` : undefined;
+}
 
 export type MotionObservation = Readonly<FeltForces & { rollRadPerSecond: number; speedMps: number }>;
 export type ReadObservation = (tick: number) => MotionObservation | null;

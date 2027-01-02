@@ -232,6 +232,27 @@ test "a tangent support quadratic admits its positive double root" {
 /// Tick-start prescriptions. SI units except normal and lateral in g.
 /// Positive rate, g and mass; nonnegative losses and drive limit.
 pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, tick: u64) -> (Input, State) fails { Stop } {
+    let arrival = Arrival {}
+    advance_hold(s,shape,energy,rate,c,tick,mut arrival)?
+}
+
+// Remainder in acceleration units, before division by the tick rate.
+struct Arrival { tail: f64 = 0.0, below: bool = false }
+
+fn compensated(v: f64, next: f64, a: f64, rate: f64, mut arrival: Arrival) -> f64 {
+    // Sterbenz: v-next is exact for nearby, same-sign endpoints. Recover
+    // the division and addition errors together, before rounding the pose.
+    if v.signum() != next.signum() || next.abs() < v.abs()*0.5 || v.abs() < next.abs()*0.5 {
+        arrival.tail = 0.0
+        return next
+    }
+    let error = (v-next).fma(rate,a) + arrival.tail
+    let end = next + error/rate
+    arrival.tail = (next-end).fma(rate,error)
+    end
+}
+
+fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, tick: u64, mut arrival: Arrival) -> (Input, State) fails { Stop } {
     let v = s.speed
     let omega = match shape {
         .Rates(w) => w,
@@ -241,7 +262,7 @@ pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, 
             curvature.scale(v)
         },
         .Forces { normal, lateral, roll } => {
-            if !(v.abs() >= 5.0) { fail .SpeedMagnitude { tick, need: 5.0, have: v.abs() } }
+            if arrival.below || !(v.abs() >= 5.0) { fail .SpeedMagnitude { tick, need: 5.0, have: v.abs() } }
             // Heart acceleration in local X,Y is (-v yaw, v pitch).
             let l = lift(s.rotation, c.g)
             let pitch = (c.g*normal - l.y)/v
@@ -253,15 +274,37 @@ pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, 
     let dt = 1.0/rate
     let t = geometry(s.rotation, omega, dt)
     let (end,a) = match energy {
-        .Free => coast(s, omega, t, rate, c, tick)?,
+        .Free => {
+            let (u,a) = coast(s, omega, t, rate, c, tick)?
+            // Straight and level: no gravity or offset work. The loss is
+            // mu*g/rate; its sign survives even when the product underflows.
+            let q = s.rotation
+            if c.drag == 0.0 && q.x == 0.0 && q.z == 0.0 && omega.x == 0.0 && omega.y == 0.0 && omega.z == 0.0 {
+                let loss = c.friction*c.g
+                let short = arrival.below || (arrival.tail == 0.0 && c.friction > 0.0 && c.g > 0.0)
+                arrival.tail = arrival.tail - sign(v)*c.friction.fma(c.g,-loss)
+                let speed = compensated(v,u,-sign(v)*loss,rate,mut arrival)
+                arrival.below = short && v.abs() == 5.0 && speed == v
+                (speed,a)
+            } else {
+                arrival = Arrival {}
+                (u,a)
+            }
+        },
         .Driven { target, accel } => {
             let gap = target-v
             let want = gap.abs()*rate
-            if gap == 0.0 { (v+gap, gap) }
-            else if want <= accel { (target, gap*rate) }
-            else { (v + sign(gap)*accel/rate, sign(gap)*accel) }
+            arrival.below = false
+            if gap == 0.0 || want <= accel {
+                arrival.tail = 0.0
+                (target,gap*rate)
+            } else {
+                let a = sign(gap)*accel
+                (compensated(v,v+a/rate,a,rate,mut arrival),a)
+            }
         }
     }
+    arrival.below = arrival.below || (end.abs() == 5.0 && sign(end)*arrival.tail < 0.0)
     let input = Input { omega, a, gravity: if energy is .Free { c.g } else { 0.0 } }
     (input, finish_step(s,t,end,input.gravity,dt))
 }
