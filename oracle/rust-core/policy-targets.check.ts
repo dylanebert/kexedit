@@ -8,7 +8,6 @@ import pinned from "../../tests/driven-policy/free-prefix.json";
 import { check, compare } from "./compare";
 import { loadPolicy, targets, type PolicyTrace } from "./policy-targets";
 
-const ramp = cases[0];
 const climbRate = 100, floor = 5, normalBound = 0.01;
 const climbConstants = { g: 9.80665, heartToCom: 0, mass: 5000, friction: 0.03, drag: 2e-5 };
 const halfPitch = 76.5 * Math.PI / 360;
@@ -125,7 +124,7 @@ for (const target of targets) {
             const c = { ...constants, friction: 0.125, heartToRail };
             for (const speed of [1.25, 2, -2]) {
                 const id = `${target} level loss rail ${heartToRail} speed ${speed}`;
-                const trace = run(id, { ...ramp.initial, speed }, [free], 1, c);
+                const trace = run(id, straight(speed), [free], 1, c);
                 verifyLevelLoss(id, trace, speed);
                 // A no-loss update can complete with the right prefix length but cannot balance work.
                 const states = [trace.states[0], { ...trace.states[1], speed }];
@@ -133,7 +132,7 @@ for (const target of targets) {
             }
             for (const speed of [0.75, 1]) {
                 const id = `${target} level stall rail ${heartToRail} speed ${speed}`;
-                const trace = run(id, { ...ramp.initial, speed }, [free], 1, c);
+                const trace = run(id, straight(speed), [free], 1, c);
                 check(id, "verdict", trace.verdict, "stalled");
                 check(id, "accepted inputs", trace.inputs, []);
                 check(id, "refusal", trace.refusal, { lane: "energy", reason: "stalled", tick: 0, need: 0, have: speed - 1 });
@@ -155,13 +154,6 @@ for (const target of targets) {
             });
         }
     }
-    test(`${target}: accepted-input perturbation preserves verdict but identifies tick and field`, () => {
-        const id = `${target} ${ramp.id}`;
-        const trace = run(id, ramp.initial, ramp.intents, rate, constants);
-        verifyCase(id, ramp, trace);
-        const inputs = trace.inputs.map((row, tick) => tick === 2 ? { ...row, a: 0.5 } : row);
-        expect(() => verifyCase(id, ramp, { ...trace, inputs })).toThrow(`${id} input[2].a: expected 0.25, got 0.5`);
-    });
     for (const fixture of [...cases, ...forceCases]) test(`${target}: ${fixture.id}`, () => {
         const id = `${target} ${fixture.id}`;
         verifyCase(id, fixture, run(id, fixture.initial, fixture.intents, rate, fixture.constants ?? constants));

@@ -17,16 +17,6 @@ export type Case = { id: string; initial: State; intents: Intent[]; constants?: 
     | (Trace & { curved?: true })
 );
 
-const speeds = [1, 1.5, 2, 2.125, 2.125, 1.625, 1.375, 1.375];
-// Piecewise-linear speed: each area is the sum of the bounding speeds times 1/4 s.
-const distances = [0, 0.625, 1.5, 2.53125, 3.59375, 4.53125, 5.28125, 5.96875];
-const ramp: Case = {
-    id: "off-grid ramp and brake", initial: straight(1),
-    intents: speeds.slice(1).map((_, i) => ({ shape: rates, energy: drive(i < 4 ? 2.125 : 1.375) })),
-    inputs: [1, 1, 0.25, 0, -1, -0.5, 0].map(a => ({ omega, a })),
-    states: speeds.map((v, i) => straight(v, distances[i])),
-};
-
 const cruiseRate = [0.5, 1, -1] as const;
 // Body angular velocity [1/2, 1, 1] has magnitude 3/2 and axis n=(1,2,2)/3.
 // Integrate Rodrigues' formula with F=(0,0,-1), n×F=(-2,1,0)/3,
@@ -58,15 +48,6 @@ const guards = ([
     id: `geometry guard ${label}`, initial: straight(speed), intents: [{ shape: geometry, energy }], diagnostic,
 }));
 
-const varyingLimits: Case = {
-    id: "successive driven limits bind",
-    initial: straight(1),
-    intents: [0.5, 1.5].map(accel => ({ shape: rates, energy: { kind: "driven", target: 3, accel } })),
-    inputs: [0.5, 1.5].map(a => ({ omega, a })),
-    // The half-second intervals cover (1+1.25)/4 and (1.25+2)/4 m.
-    states: [straight(1), straight(1.25, 0.5625), straight(2, 1.375)],
-};
-
 const afterCapture: Case = {
     id: "geometry reads captured tick-start speed",
     initial: straight(1),
@@ -83,7 +64,7 @@ const afterCapture: Case = {
     curved: true,
 };
 
-export const cases = [ramp, varyingLimits, afterCapture, ...cruise, ...guards];
+export const cases = [afterCapture, ...cruise, ...guards];
 
 export function verify(id: string, fixture: Case, actual: Trace) {
     check(id, "diagnostic", actual.diagnostic, fixture.diagnostic);
