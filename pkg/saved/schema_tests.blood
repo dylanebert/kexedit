@@ -72,7 +72,7 @@ test "forward design rejects negative speeds before packing or solving" {
     assert rejected(ramp) == "ride document transitions[0].to: $reason"
     let rest = open_saved_ride(rates().replace("12.5","-0"))?
     let p = solve_ride(rest)?
-    assert p.verdict is .Complete && p.accepted[7].end.distance == 0.0
+    assert p.verdict is .Stalled { tick: 0,.. } && p.accepted.is_empty()
 }
 
 test "nonnegative keys can still interpolate a negative speed" {

@@ -186,7 +186,7 @@ pub fn drag_history() -> u64 {
 test "drag preserves reciprocal speed and bounds trapezoid travel" { assert drag_history() == 0 }
 
 // Level, no drag: cancel nonzero travel in the work equation. Speed
-// magnitude falls by exactly g/rate = 4. Equality is not a moving end.
+// magnitude falls by exactly g/rate = 4. Equality retains the stopping pose.
 @export("checkCoastStop")
 pub fn coast_stop() -> u64 {
     let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 1.0, drag: 0.0 }
@@ -198,21 +198,21 @@ pub fn coast_stop() -> u64 {
             let want = speed - speed.signum()*4.0
             let (_, end) = try { kinematics.advance(s, .Rates(zero), .Free, 2.0, c, 7)? } catch {
                 kinematics.Stop.Energy { tick, need, have } => {
-                    if speed.abs() <= 4.0 && tick == 7 && need == 0.0 && have == want { continue }
+                    if speed.abs() < 4.0 && tick == 7 && need == 0.0 && have == want { continue }
                     return 1
                 },
                 kinematics.Stop.SpeedMagnitude { .. } => return 2,
                 kinematics.Stop.GeometryCruise => return 2,
                 kinematics.Stop.NonfiniteForceRate => return 2
             }
-            if speed.abs() <= 4.0 || end.speed != want { return 3 }
+            if speed.abs() < 4.0 || end.speed != want { return 3 }
             if end.distance != (speed+want)/4.0 || end.position.z != -end.distance { return 4 }
         }
     }
     0
 }
 
-test "free coast requires a moving endpoint in either direction" { assert coast_stop() == 0 }
+test "free coast retains an exact stop but refuses a crossing in either direction" { assert coast_stop() == 0 }
 
 // The rail offset contributes signed longitudinal travel from pitch and
 // orthogonal travel from roll. Resolve at entry and charge work against

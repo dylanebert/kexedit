@@ -806,8 +806,8 @@ async function checkContract() {
     dwell.lanes.roll[0].values = [0, 0];
     dwell.lanes.speed[0].values = [0, 0];
     writeFileSync(join(cwd, "dwell.kex"), JSON.stringify(dwell));
-    const holds = traceRows(run(trace(["dwell.kex"])).output, "Verdict: complete\nTicks: 2 of 2", 2);
-    for (const row of holds) assert.deepEqual(row.slice(2), [0, 0, 0, 0, 0, 0, 1, 0, 1, 0, 0], "stationary trace row");
+    assert.match(run(trace(["dwell.kex"])).output,
+        /^Verdict: stalled\nTicks: 0 of 2\nRefusal tick: 0\nRefusal lane: energy\nNeed \[m\/s\]: 0\nHave \[m\/s\]: 0\n[^\n]+\n0,[^\n]+,,,\n$/);
 
     // A short motion prefix can be valid even when the spatial path is too
     // large to allocate. Trace must not depend on spatial path execution.
@@ -927,11 +927,11 @@ async function checkContract() {
             energy: { kind: "driven", target: 2, accel: 400 },
         }));
         writeFileSync(join(cwd, "stationary-suffix-hand.json"), '[{"p":["transitions",0,"to"],"od":0,"oi":0.1}]');
-        const stoppedTail = traceRows(run(trace([stationarySuffix])).output, "Verdict: complete\nTicks: 18 of 18", 18);
-        assert.equal(stoppedTail[17][4], stoppedTail[18][4], "fixture stops after exit");
+        const stoppedTail = traceRows(run(trace([stationarySuffix])).output, "Verdict: stalled\nTicks: 12 of 18", 12);
+        assert.equal(stoppedTail[12][9], 0, "retain the stopping pose after the exit");
         const stationFit = run(["preview", stationarySuffix, "refit", "stationary-suffix-hand.json",
             "--exit", "5", "--limits", ".1", ".1", ".1", "--free", "yaw", "0", "0", ".2", "--match", "distance"]).output;
-        assert.match(stationFit, /Fitted preference score: 0; within limits: true/, "station matching ignores stationary suffix");
+        assert.match(stationFit, /Original or hand replay refused; no operations exported\./, "refit cannot export an unsolved suffix");
 
         if (!filesOnly) {
             writeFileSync(join(cwd, "live.kex"), original);

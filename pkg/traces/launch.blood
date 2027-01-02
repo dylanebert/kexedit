@@ -488,9 +488,7 @@ pub fn drive() -> u64 {
             let hold = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target, accel: 1.0 } }
             let release = kinematics.Intent { shape: .Rates(zero), energy: .Free }
             let p = try { kinematics.evaluate_prefix(2.0,rest,[hold,release],2.0,c)? } catch { _ => return 7 }
-            if !(p.verdict is .Stalled { tick,need,have } && tick == 1 && need == 0.0 && have == 0.0 && p.accepted.len() == 1) { return 8 }
-            let row = p.accepted[0]
-            if row.input.a != 0.0 || row.end.speed != 0.0 || row.end.distance != 0.0 || row.end.position != zero || row.end.rotation != rest.rotation || row.input.omega != zero { return 9 }
+            if !(p.verdict is .Stalled { tick,need,have } && tick == 0 && need == 0.0 && have == 0.0 && p.accepted.is_empty()) { return 8 }
         }
     }
     0

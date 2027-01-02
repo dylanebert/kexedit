@@ -34,8 +34,15 @@ tail. V5 shapes are evaluated at the step midpoint.
 
 Initial speed and driven speed targets must be nonnegative. Negative authored
 values are document errors. A curve that produces a negative speed target
-between valid keys fails during sample expansion. A drive can brake to zero,
-wait or launch. A free hold that can only launch backward stalls instead.
+between valid keys fails during sample expansion.
+
+A path can launch from rest or start moving. A stationary drive at the start
+stalls at tick 0. A step that reaches rest at its endpoint retains that pose.
+If steps remain, the next step stalls before its controls are evaluated;
+start a separate path to launch again. A free step that would reverse before
+its endpoint stalls without adding a row. A zero target alone does not stop
+the path: the acceleration limit may leave the train moving. Read the verdict
+and tick count, not a reported speed rounded to zero.
 
 `solve`, `trace` and `observe` start with the solve verdict (`complete`, `stalled` or
 `unsatisfiable`). `Ticks: end of length` gives the last solved tick and authored
@@ -141,7 +148,7 @@ Usage: kexedit trace <ride>
        kexedit trace --target <socket>
 
 Print the verdict and tick extent, then CSV from tick 0 through the last
-solved tick, including stationary ticks. Time is tick / 100 seconds.
+solved tick. Time is tick / 100 seconds.
 Pose is the reference heart’s world position in meters and quaternion in xyzw order.
 Speed is signed in m/s; loads are in units of the ride's gravity.
 Loads use the incoming step at each arrival, or the first accepted step at

@@ -103,7 +103,7 @@ kexedit sample "$ride" 0
 kexedit undo "$ride" --ops-file "$dir/inverse.json"
 ```
 
-`apply` prints the inverse op list; `undo` prints the restored document. An op with a mismatched old value refuses the whole edit. `sample` reads the inputs for a step without solving. `observe` reads the motion arriving at a tick. `trace` lists all retained ticks, including stationary ones. Saving an edit does not prove feasibility: read the verdict with `solve` or `trace`. See the [contract examples](docs/cli-contract.md) for timing, offsets and exit codes.
+`apply` prints the inverse op list; `undo` prints the restored document. An op with a mismatched old value refuses the whole edit. `sample` reads the inputs for a step without solving. `observe` reads the motion arriving at a tick. `trace` lists all retained ticks through the last solved pose. Saving an edit does not prove feasibility: read the verdict with `solve` or `trace`. See the [contract examples](docs/cli-contract.md) for timing, offsets and exit codes.
 
 To share a ride between CLI clients, start `kexedit host "$ride" --target "$dir/ride.sock"` in one shell. In another, replace the ride path with `--target SOCKET`, for example `kexedit get --target "$dir/ride.sock"`. The host writes the ride and keeps undo history in memory; host `undo` takes no inverse argument. It completes one operation before starting another. A client disconnect does not stop it. If a mutation reports `outcome_unknown`, read the current document before deciding what to do; the client does not resend it.
 

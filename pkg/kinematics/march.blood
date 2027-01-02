@@ -39,7 +39,16 @@ pub fn march(initial: State, intents: [Intent], rate: f64, c: Constants, mut acc
             Stop.SpeedMagnitude { tick, need, have } => return .UnsatisfiableSpeedMagnitude { tick, need, have },
             Stop.Energy { tick, need, have } => return .Stalled { tick, need, have }
         }
+        // A launch may start at rest, but a stationary drive cannot
+        // extend a path. Keep a braking endpoint before refusing its tail.
+        let stopped = end.speed == 0.0 && remainder(arrival.parts) == 0.0
+        if stopped && i == 0 && initial.speed == 0.0 && intent.energy is .Driven { .. } {
+            return .Stalled { tick: i, need: 0.0, have: 0.0 }
+        }
         accepted.push(Accepted { input, end })
+        if stopped && i+1 < intents.len() {
+            return .Stalled { tick: i+1, need: 0.0, have: 0.0 }
+        }
     }
     .Complete
 }

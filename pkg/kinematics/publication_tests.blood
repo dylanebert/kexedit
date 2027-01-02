@@ -50,7 +50,7 @@ test "short destination or late narrowing overflow publishes nothing" {
     let s = State { position: zero, rotation: math.DQuat {}, speed: 0.0, distance: 0.0 }
     let c = Constants { g: 10.0, mass: 500.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
     let intents = Vec.new<Intent>()
-    intents.push(Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 1.0 } })
+    intents.push(Intent { shape: .Rates(zero), energy: .Driven { target: 1.0, accel: 1.0 } })
     intents.push(Intent { shape: .Rates(zero), energy: .Driven { target: 1e40, accel: 1e40 } })
     let p = evaluate_prefix(2.0, s, intents, 1.0, c)?
     for size in 47..49 {

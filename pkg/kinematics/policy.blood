@@ -44,27 +44,27 @@ fn up_y(q: math.DQuat) -> f64 {
 // The signed acceleration is p + b cos(phase) + c sin(phase).
 // Each period has at most one speed minimum. Successive minima differ
 // by p times the period, so only the first or last can decide a stall.
-fn interior_speed(v: f64, end: f64, dir: f64, w: math.DVec3, l: math.DVec3, a: f64, rate: f64) -> f64 {
+fn interior_speed(v: f64, end: f64, dir: f64, w: math.DVec3, l: math.DVec3, a: f64, rate: f64) -> Option<f64> {
     let r = math.DVec3.new(w.x,w.y,-w.z).scale(1.0/rate)
     let theta = r.length()
-    if theta == 0.0 { return end }
+    if theta == 0.0 { return .None }
     let axis = math.DVec3.new(r.x/theta,r.y/theta,r.z/theta)
     let axial = axis.dot(l)*axis.z
     let p = dir*(a+axial)
     let b = dir*(l.z-axial)
     let c = dir*(axis.y*l.x-axis.x*l.y)
     let amplitude = b.hypot(c)
-    if p.abs() >= amplitude { return end }
+    if p.abs() >= amplitude { return .None }
     let minimum = c.atan2(b) - (-p/amplitude).acos()
     let from_end = p < 0.0
     let phase = if from_end { theta.sin().atan2(theta.cos()) } else { 0.0 }
     let angle = if from_end { phase-minimum } else { minimum }
     let delta = angle.rem_euclid(std.f64.TAU)
-    if delta == 0.0 || delta >= theta { return end }
+    if delta == 0.0 || delta >= theta { return .None }
     let span = if from_end { -delta } else { delta }
     let mid = phase+span*0.5
     let mean = p + sinc(delta*0.5)*(b*mid.cos()+c*mid.sin())
-    (if from_end { end } else { v }) + dir*mean*(span/theta)/rate
+    .Some((if from_end { end } else { v }) + dir*mean*(span/theta)/rate)
 }
 
 // Recover the low part of hypot from x²+y²-h² before multiplying by
@@ -131,7 +131,7 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -
         // to a single number. At equality the endpoint is stationary.
         let speed = v*rate
         let remaining = speed.fma(speed,-2.0*high) + 2.0*(speed*v.fma(rate,-speed)-low_work)
-        if !(remaining > 0.0) { fail .Energy { tick, need: 0.0, have: v } }
+        if !(remaining >= 0.0) { fail .Energy { tick, need: 0.0, have: v } }
         let u = dir*remaining.sqrt()/rate
         (u,(u-v)*rate)
     } else if height == 0.0 && rolling == 0.0 {
@@ -149,11 +149,15 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -
         let u = 2.0*dir*mean-v-shift
         (u, (u-v)*rate+c.g*rise)
     }
-    if !(end*dir > 0.0) { fail .Energy { tick, need: 0.0, have: end } }
+    // With both endpoints at rest only the gravity moment can supply travel.
+    if !(end*dir >= 0.0) || (v == 0.0 && end == 0.0 && !(shift*dir > 0.0)) {
+        fail .Energy { tick, need: 0.0, have: end }
+    }
     if v == 0.0 && dir*(specific+l.z) < 0.0 { fail .Energy { tick, need: 0.0, have: v } }
     if v.abs() <= (specific.abs()+c.g)/rate {
-        let low = interior_speed(v,end,dir,w,l,specific,rate)
-        if !(low*dir > 0.0) { fail .Energy { tick, need: 0.0, have: low } }
+        if interior_speed(v,end,dir,w,l,specific,rate) is .Some(low) && !(low*dir > 0.0) {
+            fail .Energy { tick, need: 0.0, have: low }
+        }
     }
     (end,specific)
 }
@@ -305,14 +309,16 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
         .Free => {
             // Straight and level: cancel positive travel in the work law.
             // Include the incoming remainder before deciding whether the
-            // constant rolling loss leaves a strictly moving endpoint.
+            // constant rolling loss reaches rest or crosses it.
             let q = s.rotation
             if q.x == 0.0 && q.z == 0.0 && omega.x == 0.0 && omega.y == 0.0 && omega.z == 0.0 {
-                if v == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
+                let dir = sign(if v == 0.0 { remainder(arrival.parts) } else { v })
+                if dir == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
                 let loss = c.friction*c.g
-                let a = -sign(v)*loss
-                let short = arrival.below || (remainder(arrival.parts) == 0.0 && c.friction > 0.0 && c.g > 0.0)
-                accumulate(mut arrival.parts,-sign(v)*c.friction.fma(c.g,-loss))
+                let a = -dir*loss
+                let tail = remainder(arrival.parts)
+                let short = arrival.below || (tail == 0.0 && c.friction > 0.0 && c.g > 0.0)
+                accumulate(mut arrival.parts,-dir*c.friction.fma(c.g,-loss))
                 let k = c.drag/c.mass
                 let (speed,specific) = if k == 0.0 {
                     let next = v+a/rate
@@ -321,20 +327,25 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
                     (corrected(mut arrival.parts,next,rate),a)
                 } else {
                     // (r + k|V|)u = rV + a, with V = v + tail/r.
-                    // Cancel rolling work before adding the incoming tail.
-                    let gain = v.fma(rate,a)
-                    let tail = remainder(arrival.parts)
-                    let net = gain+tail
+                    // Drag depends on entry speed, before rolling loss.
                     let drag = k*v.abs()
+                    let low = k.fma(v.abs(),-drag) + k*dir*(tail/rate)
                     let divisor = rate+drag
-                    let u = net/divisor
-                    let low = add_tail(rate,drag,divisor) + k.fma(v.abs(),-drag) + k*sign(v)*(tail/rate)
-                    let residual = (-u).fma(divisor,net) + (add_tail(gain,tail,net)-u*low)
+                    accumulate(mut arrival.parts,a)
+                    rebase(mut arrival.parts,v,0.0,rate)
+                    let u = remainder(arrival.parts)/divisor
+                    // Recover the quotient error before rounding the speed.
+                    rebase(mut arrival.parts,0.0,u,rate)
+                    rebase(mut arrival.parts,0.0,u,drag)
+                    accumulate(mut arrival.parts,-u*low)
+                    let residual = remainder(arrival.parts)*(rate/divisor)
                     arrival.parts.clear()
-                    arrival.parts.push(residual*(rate/divisor))
-                    (u,(-drag).fma(u,a))
+                    arrival.parts.push(residual)
+                    let end = corrected(mut arrival.parts,u,rate)
+                    (end,(-drag).fma(end,a))
                 }
-                if !(speed*sign(v) > 0.0) { fail .Energy { tick, need: 0.0, have: speed } }
+                let candidate = if speed == 0.0 { remainder(arrival.parts) } else { speed }
+                if !(candidate*dir >= 0.0) { fail .Energy { tick, need: 0.0, have: speed } }
                 arrival.below = short && v.abs() == 5.0 && speed == v
                 (speed,specific)
             } else {
@@ -350,7 +361,7 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
             let gap = (target-v)*rate
             let reference = if gap.is_finite() { target } else { v }
             rebase(mut arrival.parts,v,reference,rate)
-            let required = if gap.is_finite() { -remainder(arrival.parts) } else { gap }
+            let required = if gap.is_finite() { 0.0-remainder(arrival.parts) } else { gap }
             let a = sign(required)*accel
             arrival.below = false
             accumulate(mut arrival.parts,a)

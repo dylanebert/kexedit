@@ -41,7 +41,15 @@ test "first refusal or error decides the whole prefix" {
                 for i in 0..n {
                     let d = digits%5
                     digits = digits/5
-                    if d >= 2 && i < first { first = i; cause = d }
+                    if i < first {
+                        if d >= 2 { first = i; cause = d }
+                        else if band == 0 && d == 0 {
+                            // Initial dwell refuses step zero. After a launch,
+                            // the stop is retained and blocks every suffix.
+                            first = if i == 0 { 0 } else { i+1 }
+                            cause = 2
+                        }
+                    }
                     let shape: Shape = if d == 3 { .Forces { normal: 1e308, lateral: 0.0, roll: 0.0 } }
                         else if d == 4 { .Geometry(zero) } else { .Rates(zero) }
                     let energy: Energy = if d < 2 { .Driven { target: base+2.0*d.to_f64(), accel: 2.0 } } else { .Free }

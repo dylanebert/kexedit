@@ -12,11 +12,9 @@ fn roll_ramp(d: Document) -> Document fails { ProposalError } {
 }
 
 // The normalized half-components cycle X -> Y -> Z -> X exactly.
-test "the saved frame determines entry loads even without travel" {
+test "the normalized saved frame determines entry loads" {
     let d = driven_straight()?
     d.state.initial.rotation = math.DQuat { x: 0.50004,y: 0.50004,z: 0.50004,w: 0.50004 }
-    d.state.initial.speed = 0.0
-    d.energy = .Driven { target: 0.0,accel: 1.0 }
     let r = preview(d)?
     let .Some(o) = kinematics.at_tick(r.ticks,r.prefix.verdict,d.state.constants.g,0.0) else { assert false; return }
     assert o.lateral == 1.0 && o.normal == 0.0 && o.longitudinal == 0.0

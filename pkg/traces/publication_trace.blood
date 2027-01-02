@@ -181,7 +181,7 @@ pub fn packed_prefix() -> u64 {
             let rows = Vec.filled<f32>(48,17.0)
             let h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
             if h.count != count || h.end_tick != count-1 || h.constants.heart_to_rail != .None { return 3 }
-            if force {
+            if force && count == 1 {
                 if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,need,have } && tick == h.end_tick && need == 5.0 && have == 0.0) { return 4 }
             } else if !(p.verdict is .Stalled { tick,need,have } && tick == h.end_tick && need == 0.0 && have == 0.0) { return 5 }
             for i in 0..count {
@@ -214,7 +214,8 @@ pub fn packed_prefix() -> u64 {
     }
     // Check the actual destination, not a copy made only on success.
     let fast = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 1e40, accel: 1e40 } }
-    let late = try { kinematics.evaluate_prefix(2.0,s,[stop,fast],1.0,c)? } catch { _ => return 50 }
+    let launch = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 1.0, accel: 1.0 } }
+    let late = try { kinematics.evaluate_prefix(2.0,s,[launch,fast],1.0,c)? } catch { _ => return 50 }
     for size in 47..49 {
         let rows = Vec.filled<f32>(size,17.0)
         let _h = try { kinematics.publish(late,.Bits32,mut rows)? } catch {

@@ -36,7 +36,7 @@ Example: kexedit solve drop.kex
        kexedit trace --target <socket>
 
 Print the verdict and tick extent, then CSV from tick 0 through the last
-solved tick, including stationary ticks. Time is tick / 100 seconds.
+solved tick. Time is tick / 100 seconds.
 Pose is the reference heart’s world position in meters and quaternion in xyzw order.
 Speed is signed in m/s; loads are in units of the ride's gravity.
 Loads use the incoming step at each arrival, or the first accepted step at
