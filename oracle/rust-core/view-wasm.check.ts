@@ -27,6 +27,7 @@ interface ReleasePin {
     version: number;
     name: string;
     execution: Patch | null;
+    length?: number;
     policy: Patch;
     path: Patch;
     observations: { tick: number; value: Record<string, number> | null }[];
@@ -86,7 +87,9 @@ function verify(actual: SolvedRide, pin: MotionPin) {
     packed(actual.trajectory.ticks, pin.rows, expected.execution ?? expected.policy, `${label} ticks`, TICK_FLOATS, laneOf, actual.origin);
     if (pin.path) {
         expect(actual.path?.generation, `${label} generation`).toBe(1);
-        expect(actual.path?.path.header, `${label} path header`).toEqual(pin.path.header);
+        expect(actual.path?.path.header, `${label} path header`).toEqual({
+            ...pin.path.header, length: expected.length ?? pin.path.header.length,
+        });
         packed(actual.path!.path.poses, pin.path.poses, expected.path, `${label} path`, POSE_FLOATS,
             k => ["x", "y", "z", "w", "qx", "qy", "qz", "qw"][k], actual.origin);
     } else expect(actual.path, `${label} initial-only path`).toBeUndefined();
@@ -206,7 +209,10 @@ function compareDisplaced(ride: SolvedRide, pin: MotionPin) {
     // Locate each query on the captured prefix, independently of the viewer.
     // The analytic bend checks the displaced loads and rates.
     const { count } = pin.header;
-    const lane = (tick: number, lane: number) => pin.rows[tick * TICK_FLOATS + lane];
+    const rows = pin.rows.slice();
+    const ref = release.find(p => p.version === ride.version && p.name === pin.name)!;
+    for (const [i, value] of ref.execution ?? ref.policy) rows[i] = Number(value);
+    const lane = (tick: number, lane: number) => rows[tick * TICK_FLOATS + lane];
     const distances = Array.from({ length: count }, (_, tick) => lane(tick, TICK_LANES.distance));
     const speeds = Array.from({ length: count }, (_, tick) => lane(tick, TICK_LANES.speed));
     const forward = speeds.every((speed, tick) => speed >= 0 && (tick === 0 || distances[tick] > distances[tick - 1]));

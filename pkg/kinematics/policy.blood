@@ -118,7 +118,8 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -
     let lateral = l.x-v*w.y
     let load = normal.hypot(lateral)
     let rail_offset = c.heart_to_rail.unwrap_or(0.0)
-    let rail = active(rail_offset)
+    // With no pitch or roll the rail travels exactly as far as the heart.
+    let rail = active(rail_offset) && (w.x != 0.0 || w.z != 0.0)
     let rolling = if rail { c.friction*load } else { 0.0 }
     let coulomb = if rail { 0.0 } else { dir*c.friction*load }
     let k = c.drag/c.mass
