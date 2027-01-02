@@ -370,6 +370,23 @@ fn drag_decisions() -> u64 {
     let stop = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 1000.0 } }
     let rest = try { kinematics.evaluate_prefix(3.0,eleven,[coast,stop,force],100.0,light,true)? } catch { _ => return 8 }
     if !(rest.verdict is .Stalled { tick: 2,.. } && rest.accepted.len() == 2) { return 9 }
+    // After 100/(10+d), add d then brake by 10. The survivor is
+    // d²/(10+d), not rest. A single rounded quotient residual loses it.
+    let fast = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 10.0, distance: 0.0 }
+    let trim = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 500.0 } }
+    let shifted = try { kinematics.evaluate_prefix(3.0,fast,[coast,trim,force],100.0,faint,true)? } catch { _ => return 15 }
+    if !(shifted.verdict is .UnsatisfiableSpeedMagnitude { tick: 2,.. } && shifted.accepted.len() == 2) { return 16 }
+    for d in [std.f64.EPSILON,std.f64.from_bits(923u64 << 52),std.f64.from_bits(423u64 << 52),std.f64.from_bits(23u64 << 52),std.f64.from_bits(1)] {
+        let air = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: d }
+        let restore = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 11.0, accel: 100.0*d } }
+        let tiny = try { kinematics.evaluate_prefix(4.0,fast,[coast,restore,stop,force],100.0,air,true)? } catch { _ => return 12 }
+        if !(tiny.verdict is .UnsatisfiableSpeedMagnitude { tick: 3,.. } && tiny.accepted.len() == 3) { return 13 }
+        let expected = d*d/10.0
+        if (tiny.accepted[2].end.speed-expected).abs() > 1e-15*expected { return 14 }
+        // Pure drag cannot consume the last positive speed in finite time.
+        let drift = try { kinematics.evaluate_prefix(4.0,fast,[coast,restore,stop,coast],100.0,air,true)? } catch { _ => return 17 }
+        if !(drift.verdict is .Complete && drift.accepted.len() == 4) { return 18 }
+    }
     // Rolling costs 10 m/s². (700-10)/(100+38) is still exactly 5.
     let seven = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 7.0, distance: 0.0 }
     let losses = kinematics.Constants { g: 10.0, mass: 7.0, heart_to_com: 0.0, friction: 1.0, drag: 38.0 }
@@ -377,9 +394,8 @@ fn drag_decisions() -> u64 {
     if !(mixed.verdict is .Complete && mixed.accepted.len() == 2) { return 5 }
     // Two coasts: 10 -> 43/6 -> 5. Rounding the first quotient or
     // even its residual before the second comparison can flip equality.
-    let ten = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 10.0, distance: 0.0 }
     let twice = kinematics.Constants { g: 10.0, mass: 43.0, heart_to_com: 0.0, friction: 15.0, drag: 80.0 }
-    let pair = try { kinematics.evaluate_prefix(3.0,ten,[coast,coast,force],100.0,twice,true)? } catch { _ => return 6 }
+    let pair = try { kinematics.evaluate_prefix(3.0,fast,[coast,coast,force],100.0,twice,true)? } catch { _ => return 6 }
     if !(pair.verdict is .Complete && pair.accepted.len() == 3) { return 7 }
     for v in [6.0f64,11.0] {
         let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: v, distance: 0.0 }

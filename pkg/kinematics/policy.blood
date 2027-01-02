@@ -113,6 +113,16 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
     let (high,low_work) = com_work(w,l,c.heart_to_com,rate)
     let height = (high+low_work)/rate/rate
     let tail = remainder(arrival.parts)
+    // A limited drive can leave a positive speed below even the
+    // smallest binary64. On a level straight pure drag preserves its
+    // sign and cannot increase its magnitude. Defer the denominator
+    // update until another drive actually needs the quotient.
+    if v == 0.0 && tail == 0.0 && arrival.exact.is_some() && c.friction == 0.0 &&
+        w == math.DVec3.new(0.0,0.0,0.0) && rise == 0.0 {
+        arrival.pending += 1
+        return (0.0,0.0)
+    }
+    arrival.exact = .None
     let entry = if v == 0.0 { tail } else { v }
     let dir = if entry != 0.0 { sign(entry) } else if l.z != 0.0 { sign(l.z) } else { -sign(rise) }
     // At rest only a downhill launch along body forward starts a design pass.
@@ -149,6 +159,7 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
         else {
             if arrival.den.is_empty() {
                 arrival.pending = 0
+                arrival.composed = false
                 arrival.num.clear()
                 for part in arrival.parts { arrival.num.push(part) }
                 rebase(mut arrival.num,v,0.0,rate)
@@ -294,6 +305,8 @@ struct Arrival {
     num: Vec<f64> = []
     den: Vec<f64> = []
     pending: u64 = 0
+    composed: bool = false
+    exact: Option<Ratio> = .None
 }
 
 // Grow a nonoverlapping expansion, smallest first. FastTwoSum recovers
@@ -385,6 +398,7 @@ fn drag_speed(mut a: Arrival, r: f64, c: Constants, dir: f64) -> f64 {
         t = products(p,t,p,t)
         p = diagonal
     }
+    a.composed = true
     let divisor = remainder(a.den)
     let u = remainder(a.num)/divisor
     for i in 0..2 {
@@ -401,6 +415,76 @@ fn drag_speed(mut a: Arrival, r: f64, c: Constants, dir: f64) -> f64 {
         u = next
     }
     u
+}
+
+// Acceleration units in multiples of the least positive binary64.
+struct Ratio { num: std.bigint.BigInt, den: std.bigint.BigInt }
+
+fn quanta(x: f64) -> std.bigint.BigInt {
+    let bits = x.abs().to_bits()
+    let e = bits >> 52
+    let hidden = 1u64 << 52
+    let fraction = bits & (hidden-1)
+    let a = if e == 0 { std.bigint.BigInt.from_u64(fraction) }
+        else { std.bigint.BigInt.from_u64(hidden+fraction).shl(e-1) }
+    if x < 0.0 { a.neg() } else { a }
+}
+
+fn total_quanta(parts: [f64]) -> std.bigint.BigInt {
+    let total = std.bigint.BigInt.zero()
+    for part in parts { total = total.add(quanta(part)) }
+    total
+}
+
+// Round the positive magnitude in units of its binary64 spacing. A
+// carry from the significand increments the exponent, including at the
+// transition from subnormal to normal.
+fn rounded_ratio(x: std.bigint.BigInt, den: std.bigint.BigInt) -> f64 {
+    let mag = x.abs()
+    let base = den.bit_len()+52
+    let shift = if mag.bit_len() > base { mag.bit_len()-base } else { 0u64 }
+    if shift > 0 && mag.sub(den.shl(shift+52)).is_neg() { shift -= 1 }
+    let divisor = den.shl(shift)
+    let (q,rem) = try { mag.div_rem(divisor)? } catch { _ => return std.f64.NAN }
+    let bits = q.to_u64_wrapping()
+    let cmp = rem.shl(1).sub(divisor)
+    if cmp.is_pos() || (cmp.is_zero() && bits%2 == 1) { bits += 1 }
+    let value = std.f64.from_bits((shift << 52)+bits)
+    if x.is_neg() { -value } else { value }
+}
+
+// At 100 Hz store 100V as an integer ratio in quanta. A pure drag
+// run adds n*d/(100m) to reciprocal speed. Translate the numerator
+// for each subsequent drive, without rounding the incoming quotient.
+fn drive_ratio(mut state: Arrival, target: f64, limit: f64, c: Constants, v: f64) -> (f64,f64) {
+    let rate = std.bigint.BigInt.from_u64(100)
+    let ratio = if state.exact.take() is .Some(x) { x }
+    else if !state.composed && c.friction == 0.0 {
+        Ratio { num: total_quanta(state.num), den: std.bigint.BigInt.one() }
+    } else {
+        if state.pending > 0 { let _ = drag_speed(mut state,100.0,c,sign(v)) }
+        Ratio { num: total_quanta(state.num).mul(rate).shl(1074), den: total_quanta(state.den) }
+    }
+    if state.pending > 0 {
+        let scale = quanta(c.mass).mul(rate).mul(rate).shl(1074)
+        let loss = quanta(c.drag).mul(ratio.num.abs()).mul(std.bigint.BigInt.from_u64(state.pending))
+        ratio = Ratio { num: ratio.num.mul(scale), den: ratio.den.mul(scale).add(loss) }
+        state.pending = 0
+    }
+    state.den.clear()
+    state.parts.clear()
+    state.below = state.below && limit == 0.0
+    let gap = quanta(target).mul(rate).mul(ratio.den).sub(ratio.num)
+    let delta = quanta(limit).mul(ratio.den)
+    if !gap.abs().sub(delta).is_pos() { return (target,rounded_ratio(gap,ratio.den)) }
+    let a = if gap.is_neg() { -limit } else { limit }
+    let num = ratio.num.add(quanta(a).mul(ratio.den))
+    let end = rounded_ratio(num,ratio.den.mul(rate))
+    let error = num.sub(quanta(end).mul(rate).mul(ratio.den))
+    state.parts.push(rounded_ratio(error,ratio.den))
+    state.below = state.below || (end.abs() == 5.0 && (if end < 0.0 { error.is_pos() } else { error.is_neg() }))
+    state.exact = .Some(Ratio { num, den: ratio.den })
+    (end,a)
 }
 
 // Change the reference speed without changing r*v + sum(parts).
@@ -482,32 +566,30 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
     let (end,a) = match energy {
         .Free => coast(s,omega,t,rate,c,tick,mut arrival)?,
         .Driven { target, accel } => {
-            // A later brake can expose a miss even when the coast ends
-            // far from rest and the force floor. Resolve its remainder
-            // before changing laws, still relative to the published entry.
-            if !arrival.den.is_empty() && arrival.pending > 0 {
-                let refined = drag_speed(mut arrival,rate,c,sign(v))
-                rebase(mut arrival.parts,refined,v,rate)
-            }
-            arrival.den.clear()
-            // The stored speed can equal the target before capture. Compare
-            // in acceleration units so the incoming remainder participates.
-            // An overflowing gap exceeds any finite limit. Keep the
-            // reference at entry rather than putting infinity in the sum.
-            let gap = (target-v)*rate
-            let reference = if gap.is_finite() { target } else { v }
-            rebase(mut arrival.parts,v,reference,rate)
-            let required = if gap.is_finite() { 0.0-remainder(arrival.parts) } else { gap }
-            let a = sign(required)*accel
-            arrival.below = arrival.below && accel == 0.0
-            accumulate(mut arrival.parts,a)
-            if gap.is_finite() && sign(required)*remainder(arrival.parts) >= 0.0 {
-                arrival.parts.clear()
-                (target,required)
+            if rate == 100.0 && (!arrival.den.is_empty() || arrival.exact.is_some()) {
+                drive_ratio(mut arrival,target,accel,c,v)
             } else {
-                let next = v+a/rate
-                rebase(mut arrival.parts,reference,next,rate)
-                (corrected(mut arrival.parts,next,rate),a)
+                if !arrival.den.is_empty() && arrival.pending > 0 {
+                    let refined = drag_speed(mut arrival,rate,c,sign(v))
+                    rebase(mut arrival.parts,refined,v,rate)
+                }
+                arrival.den.clear()
+                arrival.below = arrival.below && accel == 0.0
+                // Keep an overflowing target gap out of the expansion.
+                let gap = (target-v)*rate
+                let reference = if gap.is_finite() { target } else { v }
+                rebase(mut arrival.parts,v,reference,rate)
+                let required = if gap.is_finite() { 0.0-remainder(arrival.parts) } else { gap }
+                let a = sign(required)*accel
+                accumulate(mut arrival.parts,a)
+                if gap.is_finite() && sign(required)*remainder(arrival.parts) >= 0.0 {
+                    arrival.parts.clear()
+                    (target,required)
+                } else {
+                    let next = v+a/rate
+                    rebase(mut arrival.parts,reference,next,rate)
+                    (corrected(mut arrival.parts,next,rate),a)
+                }
             }
         }
     }

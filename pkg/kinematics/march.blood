@@ -52,7 +52,10 @@ pub fn march(initial: State, intents: [Intent], rate: f64, c: Constants, mut acc
         }
         // A launch may start at rest, but a stationary drive cannot
         // extend a path. Keep a braking endpoint before refusing its tail.
-        let stopped = end.speed == 0.0 && remainder(arrival.parts) == 0.0
+        // A positive quotient and its residual can both underflow.
+        // A pending coast has not yet updated the retained numerator.
+        let stopped = end.speed == 0.0 && arrival.exact.is_none() && remainder(arrival.parts) == 0.0 &&
+            (arrival.den.is_empty() || arrival.pending != 0 || remainder(arrival.num) == 0.0)
         if stopped && i == 0 && initial.speed == 0.0 && intent.energy is .Driven { .. } {
             return .Stalled { tick: i, need: 0.0, have: 0.0 }
         }
