@@ -13,23 +13,13 @@ const bank = (speed: number, angle: number): State => ({
 });
 const slope: State = { ...straight(0), rotation: [0.5, 0, 0, Math.sqrt(0.75)] };
 
-type FreeCase = { id: string; initial: State; intents: Intent[]; constants?: RideConstants; rate?: number; rollWork?: true; exact?: true };
-const coulombThreshold = ([
-    ["below", 97.45551866148993], ["at", 97.45551866148995], ["above", 97.45551866148996],
-] as const).map(([side, friction]): FreeCase => ({
-    id: `Coulomb threshold ${side}`, rate: 100, initial: straight(1),
-    intents: [coast(rates(0, 0.23, 0))], constants: { ...constants, g: 1, friction }, exact: true,
-}));
+type FreeCase = { id: string; initial: State; intents: Intent[]; constants?: RideConstants; rollWork?: true };
 export const freeCases: FreeCase[] = [
-    ...coulombThreshold,
     { id: "level rest stalls before input", initial: straight(-0), intents: [coast(), driven(1)] },
     { id: "downhill launches backward from rest", initial: slope, intents: [coast(), coast()] },
     { id: "uphill stalls after accepted tick", initial: { ...slope, speed: 5 }, intents: [coast(), coast(), driven(1)] },
     { id: "rising COM has no real root", initial: bank(1, 1), intents: [coast(rates(0, 0, -2)), driven(1)],
         constants: { ...constants, heartToCom: 1 } },
-    { id: "falling COM selects the smaller forward root", initial: bank(0.25, 0.75),
-        intents: [coast(rates(1, 0, 1))],
-        constants: { ...constants, heartToCom: 1, heartToRail: -0.5, friction: 0.0625 } },
     { id: "rail loss has no moving root", initial: straight(1), intents: [coast(rates(0, 0, 1)), driven(1)],
         constants: { ...constants, friction: 1, heartToRail: -2 } },
     ...([undefined, 0, -1.5] as const).map((heartToRail): FreeCase => ({
@@ -80,7 +70,7 @@ export function verifyFree(id: string, fixture: FreeCase, actual: Trace) {
         check(id, `${prefix} width`, values.length, expected.length);
         values.forEach((value, i) => {
             const want = expected[i];
-            if (typeof want === "string" || want === 0 || (fixture.exact && (prefix === "refusal.have" || prefix.startsWith("input") || i === 7))) {
+            if (typeof want === "string" || want === 0) {
                 check(id, `${prefix}[${i}]`, value, want === "-0" ? -0 : want);
             } else {
                 // Short, unpacked, well-scaled cases (at most eight accepted ticks).

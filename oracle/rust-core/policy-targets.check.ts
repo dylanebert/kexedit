@@ -155,23 +155,6 @@ for (const target of targets) {
             });
         }
     }
-    for (const sign of [1, -1]) {
-        const speed = sign * 0.01;
-        const id = `${target}: falling COM sustains uphill travel from ${speed} m/s`;
-        test(id, () => {
-            const pitch = sign * Math.PI / 6;
-            const angle = -sign / workRate;
-            const c = { ...workConstants, g: 9.81, friction: 0 };
-            const end = completedStep(id, run(id, pitchedStart(speed, pitch), [freeRates(-sign)], workRate, c));
-            // Mean vertical tangent on the heartline arc plus the rotating COM offset.
-            const change = Math.cos(pitch + angle) - Math.cos(pitch);
-            const rise = -end.distance * change / angle + c.heartToCom * change;
-            const work = (end.speed ** 2 - speed ** 2) / 2 + c.g * rise;
-            compare(id, "tick 1 energy balance", work, { kind: "scalar", value: 0, bound: 1e-12 });
-            compare(id, "tick 1 uphill speed", end.speed,
-                { kind: "scalar", value: sign * 0.2718782116518775, bound: 1e-12 });
-        });
-    }
     test(`${target}: accepted-input perturbation preserves verdict but identifies tick and field`, () => {
         const id = `${target} ${ramp.id}`;
         const trace = run(id, ramp.initial, ramp.intents, rate, constants);
@@ -185,7 +168,7 @@ for (const target of targets) {
     });
     for (const fixture of freeCases) test(`${target}: ${fixture.id}`, () => {
         const id = `${target} ${fixture.id}`;
-        const trace = run(id, fixture.initial, fixture.intents, fixture.rate ?? rate, fixture.constants ?? constants);
+        const trace = run(id, fixture.initial, fixture.intents, rate, fixture.constants ?? constants);
         const expected = pinned[fixture.id as keyof typeof pinned];
         check(id, "verdict", trace.verdict, ("refusal" in expected ? expected.refusal?.reason : undefined) ?? "complete");
         verifyFree(id, fixture, trace);

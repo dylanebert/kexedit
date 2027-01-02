@@ -32,12 +32,7 @@ per-tick and cumulative work; matching the pin alone does not prove energy balan
 heartline and rail, in both directions. Its control keeps the successful
 verdict but substitutes the lossless end speed; each target must fail at `work`.
 
-The Coulomb threshold cases pin the Bun/Linux result at the threshold and
-at its adjacent binary64 friction values. The lower neighbor must still
-advance with positive speed. Run those cases alone with:
-
-```sh
-timeout 10s bun test ./oracle/rust-core/policy-targets.check.ts -t 'Coulomb threshold'
-```
-
-The adjacent values pin the behavior of this fixture, not a general error bound on free motion.
+`bash checks.sh run blood-core` also runs the independent Coulomb threshold
+and falling-COM checks in `pkg/traces/coast.blood` on native and WASM.
+The middle friction value still permits forward motion. Rounding the load
+before subtracting its work can turn it into a false stall.

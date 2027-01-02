@@ -1,28 +1,4 @@
 {
-  "Coulomb threshold below": {
-    "inputs": [
-      [0,0.23,0,-99.99999999999997]
-    ],
-    "states": [
-      [0,0,0,0,0,0,1,1,0],
-      [-0.000005749997465208782,0,-0.004999995591667833,0,0.0011499997465208502,0,0.999999338750073,2.220446049250313e-16,0.005000000000000001]
-    ],
-    "refusal": null
-  },
-  "Coulomb threshold at": {
-    "inputs": [],
-    "states": [
-      [0,0,0,0,0,0,1,1,0]
-    ],
-    "refusal": {"reason":"stalled","tick":0,"need":0,"have":0,"lane":"energy"}
-  },
-  "Coulomb threshold above": {
-    "inputs": [],
-    "states": [
-      [0,0,0,0,0,0,1,1,0]
-    ],
-    "refusal": {"reason":"stalled","tick":0,"need":0,"have":-1.1102230246251565e-16,"lane":"energy"}
-  },
   "level rest stalls before input": {
     "inputs": [],
     "states": [
@@ -58,16 +34,6 @@
       [0,0,0,0,0,-0.479425538604203,0.8775825618903728,1,0]
     ],
     "refusal": {"reason":"stalled","tick":0,"need":0,"have":1,"lane":"energy"}
-  },
-  "falling COM selects the smaller forward root": {
-    "inputs": [
-      [1,0,1,4.150926732684042]
-    ],
-    "states": [
-      [0,0,0,0,0,-0.36627252908604757,0.9305076219123143,0.25,0],
-      [0.12436941354582132,0.09511597675592094,-0.617700862519977,0.2278107115832378,-0.08967235035969179,-0.571428674916104,0.7832818258791233,2.325463366342021,0.6438658415855053]
-    ],
-    "refusal": null
   },
   "rail loss has no moving root": {
     "inputs": [],
