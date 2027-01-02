@@ -1,5 +1,93 @@
 namespace traces
 
+// Straight half-second holds. Expected speeds come from the fixture,
+// not the accepted states. Integrate each trapezoid along the fixed grade.
+fn straight_history(p: kinematics.Prefix, speeds: [f64], rise: f64, run: f64) -> bool {
+    if p.accepted.len()+1 != speeds.len() { return false }
+    let distance = 0.0f64
+    let tolerance = 1.0f64/68719476736.0
+    for i in 0..p.accepted.len() {
+        let row = p.accepted[i]
+        let end = row.end
+        let v = speeds[i]
+        let u = speeds[i+1]
+        distance = distance+(v+u)/4.0
+        if row.input.omega != math.DVec3.new(0.0,0.0,0.0) || !((kinematics.acceleration(end.rotation,row.input)-2.0*(u-v)).abs() <= tolerance) { return false }
+        if !((end.speed-u).abs() <= tolerance && (end.distance-distance).abs() <= tolerance) { return false }
+        let position = math.DVec3.new(0.0,rise*distance,-run*distance)
+        if !(end.position.sub(position).length() <= tolerance) { return false }
+        let q = end.rotation
+        let sign = if q.w < 0.0 { -1.0f64 } else { 1.0f64 }
+        if !(q.y == 0.0 && q.z == 0.0 && (q.x-sign*p.initial.rotation.x).hypot(q.w-sign*p.initial.rotation.w) <= tolerance) { return false }
+    }
+    true
+}
+
+@export("checkFreeHistory")
+pub fn free_history() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 0.0, distance: 0.0 }
+    let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+    let drive = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 1.0, accel: 1.0 } }
+    // A later drive cannot rescue a level start with no downhill direction.
+    // At 1 m/s only 0.5 J/kg is available. Unbanking costs 8(1-cos 1);
+    // the offset rail travels at least 1 m transversely, costing 8 J/kg.
+    for i in 0..3 {
+        let start = s.clone()
+        let losses = c
+        let first = coast
+        if i == 1 {
+            start.speed = 1.0
+            start.rotation = math.DQuat { z: -0.5f64.sin(), w: 0.5f64.cos() }
+            losses.heart_to_com = 1.0
+            first.shape = .Rates(math.DVec3.new(0.0,0.0,-2.0))
+        } else if i == 2 {
+            start.speed = 1.0
+            losses.heart_to_rail = .Some(-2.0)
+            losses.friction = 1.0
+            first.shape = .Rates(math.DVec3.new(0.0,0.0,1.0))
+        }
+        let p = try { kinematics.evaluate_prefix(2.0,start,[first,drive],2.0,losses)? } catch { _ => return 1+i }
+        if !(p.accepted.len() == 0 && p.verdict is .Stalled { tick,need,have } && tick == 0 && need == 0.0 && have == start.speed) { return 1+i }
+    }
+    let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
+    // At 60 degrees gravity removes 2 sqrt(3) m/s per hold.
+    let rise = 0.75f64.sqrt()
+    let dv = 4.0*rise
+    s.rotation = math.DQuat { x: 0.5, w: rise }
+    let down = try { kinematics.evaluate_prefix(2.0,s,[coast,coast],2.0,c)? } catch { _ => return 5 }
+    if !(down.verdict is .Complete && straight_history(down,[0.0,-dv,-2.0*dv],rise,0.5)) { return 6 }
+    s.speed = 5.0
+    let up = try { kinematics.evaluate_prefix(3.0,s,[coast,coast,drive],2.0,c)? } catch { _ => return 7 }
+    if !(up.verdict is .Stalled { tick,need,have } && tick == 1 && need == 0.0 && (have-(5.0-2.0*dv)).abs() < 1e-12 && straight_history(up,[5.0,5.0-dv],rise,0.5)) { return 8 }
+    let reverse = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: -1.0, accel: 10.0 } }
+    let grade = try { kinematics.evaluate_prefix(3.0,s,[coast,reverse,coast],2.0,c)? } catch { _ => return 9 }
+    if !(grade.verdict is .Complete && straight_history(grade,[5.0,5.0-dv,-1.0,-1.0-dv],rise,0.5)) { return 10 }
+    // Level coast: cancel nonzero travel in the work equation. Magnitude
+    // u becomes (u-1/16)/(1+u/16). The drive reaches -1/4 exactly.
+    s.rotation = math.DQuat {}
+    s.speed = 0.25
+    c.friction = 0.015625
+    c.drag = 0.125
+    let brake = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: -0.25, accel: 1.0 } }
+    let level = try { kinematics.evaluate_prefix(4.0,s,[coast,brake,coast,coast],2.0,c)? } catch { _ => return 11 }
+    if !(level.verdict is .Complete && straight_history(level,[0.25,12.0/65.0,-0.25,-12.0/65.0,-127.0/1052.0],0.0,1.0)) { return 12 }
+    // Level friction and then the drive each remove 1/4 m/s. Entry at
+    // 5 succeeds; the next force request sees 4.75, not the later target.
+    c.friction = 0.0625
+    c.drag = 0.0
+    s.speed = 5.25
+    let cruise = kinematics.Intent { shape: .Geometry(zero), energy: .Driven { target: 5.25, accel: 1.0 } }
+    let slow = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 4.75, accel: 1.0 } }
+    let resume = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 6.0, accel: 1.0 } }
+    let mixed = try { kinematics.evaluate_prefix(5.0,s,[cruise,force,slow,force,resume],2.0,c)? } catch { _ => return 13 }
+    if !(mixed.verdict is .UnsatisfiableSpeedMagnitude { tick,need,have } && tick == 3 && need == 5.0 && have == 4.75 && straight_history(mixed,[5.25,5.25,5.0,4.75],0.0,1.0)) { return 14 }
+    0
+}
+
+test "coast histories preserve grade, drive reversal and first refusal" { assert free_history() == 0 }
+
 // At 2 Hz and 1/4 rad/s pure roll the heart stays level. The COM rises
 // by -3/4 times the change in cos(t/4), and rail travel adds a perpendicular
 // offset times 1/8. Entry transverse acceleration has magnitude g.
