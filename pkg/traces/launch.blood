@@ -89,6 +89,46 @@ pub fn force_arcs() -> u64 {
 
 test "driven force arcs and heartline roll in both directions" { assert force_arcs() == 0 }
 
+// Planar zero-g holds: theta' = -g cos(theta0)/v0, constant per tick.
+// Entry load vanishes, so rolling work is zero. Integrate gravity by
+// the cosine primitive and cancel travel in the discrete drag law.
+@export("checkClimb")
+pub fn climb() -> u64 {
+    let c = kinematics.Constants { g: 9.80665, mass: 5000.0, heart_to_com: 0.0, friction: 0.03, drag: 2e-5 }
+    let half = 76.5*std.f64.PI/360.0
+    let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat { x: half.sin(), w: half.cos() }, speed: 15.0, distance: 0.0 }
+    let steps = Vec.new<kinematics.Intent>()
+    for _ in 0..114 { steps.push(kinematics.Intent { shape: .Forces { normal: 0.0, lateral: 0.0, roll: 0.0 }, energy: .Free }) }
+    let p = try { kinematics.evaluate_prefix(114.0,s,steps,100.0,c)? } catch { _ => return 1 }
+    if p.accepted.len() != 113 { return 2 }
+    let theta = 2.0*half
+    let speed = 15.0f64
+    let previous = s
+    for i in 0..113 {
+        if !(speed >= 5.0) { return 4 }
+        let w = -c.g*theta.cos()/speed
+        let next = theta+w/100.0
+        speed = (speed-c.g*(theta.cos()-next.cos())/w)/(1.0+4e-11*speed)
+        theta = next
+        let end = p.accepted[i].end
+        if !(previous.speed >= 5.0 && (end.speed-speed).abs() <= 1e-10) { return 100+i }
+        // Reconstruct pitch rate from poses, not from the resolved input.
+        let a = previous.rotation
+        let b = end.rotation
+        if b.y != 0.0 || b.z != 0.0 { return 300+i }
+        let dot = b.x*a.x+b.w*a.w
+        let cross = b.x*a.w-b.w*a.x
+        let pitch = 200.0*(cross*dot.signum()).atan2(dot.abs())
+        let load = (previous.speed+end.speed)*pitch/(2.0*c.g)+1.0-a.x*a.x-b.x*b.x
+        if !(load.abs() <= 0.01) { return 500+i }
+        previous = end
+    }
+    if !(speed < 5.0 && previous.speed < 5.0 && p.verdict is .UnsatisfiableSpeedMagnitude { tick,need,have } && tick == 113 && need == 5.0 && have == previous.speed) { return 3 }
+    0
+}
+
+test "zero-g climb reaches the first force refusal at 100 Hz" { assert climb() == 0 }
+
 // Every incoming speed rounds to the force floor. Exact 5.01 as decoded
 // is below 501/100; 5.125 is exact. On level track a free tick loses
 // mu*g/100, strictly positive even when the loss itself rounds to zero.
