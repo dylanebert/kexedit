@@ -153,6 +153,16 @@ case "${1:-}" in
                     bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts ./tests/blood-view.check.ts ;;
                 blood-core)
                     blood test --release --engine native
+                    mkdir -p "$stage"
+                    blood build traces --release --emit cdylib --target wasm32-unknown-unknown -o "$stage/checks.wasm"
+                    bun -e '
+                        const { instance: { exports: e } } = await WebAssembly.instantiate(await Bun.file(process.argv[1]).arrayBuffer());
+                        e.__wasm_call_ctors();
+                        for (const name of ["checkRollWork", "checkCoastStop", "checkRollBoundary"]) {
+                            const failure = e[name]();
+                            if (failure) throw new Error(`${name} failed: ${failure}`);
+                        }
+                    ' "$stage/checks.wasm"
                     bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
                         ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
                 blood-workers)

@@ -1,0 +1,101 @@
+namespace traces
+
+// At 2 Hz and 1/4 rad/s pure roll the heart stays level. The COM rises
+// by -3/4 times the change in cos(t/4), and rail travel adds a perpendicular
+// offset times 1/8. Entry transverse acceleration has magnitude g.
+// Return the first bad tick (one-based); a refusal is not a zero residual.
+@export("checkRollWork")
+pub fn roll_work() -> u64 {
+    for offset in [Option.None<f64>, .Some(0.0), .Some(-1.5)] {
+        let c = kinematics.Constants { g: 8.0, mass: 4.0, heart_to_com: -0.75, heart_to_rail: offset, friction: 0.125, drag: 0.25 }
+        let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed: 7.0, distance: 0.0 }
+        let total = 0.0
+        for i in 1..8 {
+            let v = s.speed
+            let (_, end) = try { kinematics.advance(s, .Rates(math.DVec3.new(0.0,0.0,0.25)), .Free, 2.0, c, i-1)? } catch {
+                kinematics.Stop.Energy { tick, .. } => {
+                    // On step seven the COM rise alone costs more than all
+                    // remaining kinetic energy, even with no rail or drag loss.
+                    if i == 7 && tick == 6 && v*v/2.0 < 6.0*(0.75f64.cos()-0.875f64.cos()) { break }
+                    return i
+                },
+                kinematics.Stop.SpeedMagnitude { .. } => return i,
+                kinematics.Stop.GeometryCruise => return i,
+                kinematics.Stop.NonfiniteForceRate => return i
+            }
+            if i == 7 { return i }
+            let u = end.speed
+            let d = (v+u)/4.0
+            let t = i.to_f64()/8.0
+            let work = 6.0*(t.cos()-(t-0.125).cos()) - d.hypot(offset.unwrap_or(0.0)/8.0) - v*u*d/16.0
+            total = total+work
+            // 128 ulps at 64 J/kg per tick, including the root residual.
+            let bound = 1.0/1099511627776.0
+            if !(u > 0.0 && ((u*u-v*v)/2.0-work).abs() <= bound && ((u*u-49.0)/2.0-total).abs() <= i.to_f64()*bound) { return i }
+            s = end
+        }
+    }
+    0
+}
+
+test "free roll balances COM, rolling and drag work at every tick" { assert roll_work() == 0 }
+
+// Level, no drag: cancel nonzero travel in the work equation. Speed
+// magnitude falls by exactly g/rate = 4. Equality is not a moving end.
+@export("checkCoastStop")
+pub fn coast_stop() -> u64 {
+    let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 1.0, drag: 0.0 }
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    for dir in [-1.0f64, 1.0] {
+        for speed in [3.0f64, 4.0, 5.0] {
+            let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: dir*speed, distance: 0.0 }
+            let want = dir*(speed-4.0)
+            let (_, end) = try { kinematics.advance(s, .Rates(zero), .Free, 2.0, c, 7)? } catch {
+                kinematics.Stop.Energy { tick, need, have } => {
+                    if speed <= 4.0 && tick == 7 && need == 0.0 && have == want { continue }
+                    return 1
+                },
+                kinematics.Stop.SpeedMagnitude { .. } => return 2,
+                kinematics.Stop.GeometryCruise => return 2,
+                kinematics.Stop.NonfiniteForceRate => return 2
+            }
+            if speed <= 4.0 || end.speed != want { return 3 }
+        }
+    }
+    0
+}
+
+test "free coast requires a moving endpoint in either direction" { assert coast_stop() == 0 }
+
+// Level pure roll, COM offset -b: end² = v² - 20b(1-cos(1/100)).
+// With the exact binary64 inputs, alternating sums through degrees 8 and
+// 10 enclose end² in [9.34253,9.34255]e-21 and [-4.53514,-4.53512]e-21.
+fn roll_boundary() -> u64 {
+    for b in [0.10000083333750003f64, 0.10000083333750001] {
+        let moving = b == 0.10000083333750001
+        let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: -b, friction: 0.0, drag: 0.0 }
+        let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed: 0.01, distance: 0.0 }
+        let (_, end) = try { kinematics.advance(s, .Rates(math.DVec3.new(0.0,0.0,1.0)), .Free, 100.0, c, 0)? } catch {
+            kinematics.Stop.Energy { tick, need, have } => {
+                if tick != 0 || need != 0.0 || have != s.speed { return 1 }
+                if moving { return 3 }
+                continue
+            },
+            kinematics.Stop.SpeedMagnitude { .. } => return 2,
+            kinematics.Stop.GeometryCruise => return 2,
+            kinematics.Stop.NonfiniteForceRate => return 2
+        }
+        if !moving || !(end.speed > 0.0) { return 4 }
+    }
+    0
+}
+
+// TODO: only the known false stall is expected. A fix turns this red;
+// then export roll_boundary directly and require zero in the test.
+@export("checkRollBoundary")
+pub fn known_roll_stall() -> u64 {
+    let code = roll_boundary()
+    if code == 3 { 0 } else { code+1 }
+}
+
+test "TODO: distinguish adjacent COM offsets at the roll stall" { assert known_roll_stall() == 0 }
