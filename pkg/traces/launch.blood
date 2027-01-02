@@ -346,7 +346,8 @@ fn cancellation() -> u64 {
 // 100mv/(100m+dv) = 5 exactly at (v,m,d)=(6,3,10) and (11,11,120).
 // Increasing d strictly lowers speed. A zero-limit hold preserves the
 // miss; braking by 5 instead exposes it as rest versus a moving arrival.
-fn drag_decisions() -> u64 {
+@export("checkDragDecisions")
+pub fn drag_decisions() -> u64 {
     let zero = math.DVec3.new(0.0,0.0,0.0)
     let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
     let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
@@ -434,6 +435,15 @@ fn drag_decisions() -> u64 {
             if !(back.verdict is .UnsatisfiableSpeedMagnitude { tick: 3,.. } && back.accepted.len() == 3) { return 20 }
         } else if !(back.verdict is .Complete && back.accepted.len() == 4) { return 21 }
     }
+    // Without air loss, 12 -> 8 -> 4 -> 0. Any positive drag makes
+    // the third hold infeasible, even if d/m rounds to zero.
+    let twelve = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 12.0, distance: 0.0 }
+    for d in [0.0f64,1e-300,1e-200] {
+        let losses = kinematics.Constants { g: 10.0, mass: 1e100, heart_to_com: 0.0, friction: 40.0, drag: d }
+        let p = try { kinematics.evaluate_prefix(4.0,twelve,[coast,coast,coast,coast],100.0,losses,true)? } catch { _ => return 33 }
+        let expected = if d == 0.0 { 3u64 } else { 2u64 }
+        if !(p.verdict is .Stalled { tick,.. } && tick == expected && p.accepted.len() == tick) { return 34 }
+    }
     // With rolling loss too: 6 -> 1711/440 -> 493/55 -> 5.
     let both = kinematics.Constants { g: 10.0, mass: 29.0, heart_to_com: 0.0, friction: 1.0, drag: 250.0 }
     let boost = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 20.0, accel: 507.5 } }
@@ -481,10 +491,13 @@ fn drag_decisions() -> u64 {
     0
 }
 
+test "level drag and drive handoffs preserve first refusal and its cause" { assert drag_decisions() == 0 }
+
 // Pitch w,-2w,w gives antisymmetric grade and no net change of speed.
 // Moving the middle rate up increases grade throughout the second half:
 // every pitch angle is inside (-π/2,π/2), where sine is increasing.
-fn mirrored_grade() -> u64 {
+@export("checkMirroredGrade")
+pub fn mirrored_grade() -> u64 {
     let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed: 5.0, distance: 0.0 }
     let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
     let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
@@ -502,12 +515,10 @@ fn mirrored_grade() -> u64 {
     0
 }
 
+test "mirrored grade returns to the force floor" { assert mirrored_grade() == 0 }
+
 @export("checkCapture")
 pub fn capture() -> u64 {
-    let grade_error = mirrored_grade()
-    if grade_error != 0 { return 400+grade_error }
-    let drag_error = drag_decisions()
-    if drag_error != 0 { return 100+drag_error }
     let miss = cancellation()
     if miss != 0 { return 30+miss }
     let zero = math.DVec3.new(0.0,0.0,0.0)
