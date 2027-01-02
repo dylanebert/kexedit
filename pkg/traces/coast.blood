@@ -69,10 +69,73 @@ pub fn coast_stop() -> u64 {
 
 test "free coast requires a moving endpoint in either direction" { assert coast_stop() == 0 }
 
+// The rail offset contributes signed longitudinal travel from pitch and
+// orthogonal travel from roll. Resolve at entry and charge work against
+// the integrated height, independent of the algebra used to solve speed.
+@export("checkRailWork")
+pub fn rail_work() -> u64 {
+    let c = kinematics.Constants { g: 9.80665, mass: 5000.0, heart_to_com: 0.0, heart_to_rail: .Some(-1.2), friction: 0.03, drag: 0.0 }
+    for v in [15.0f64,-15.0] {
+        let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed: v, distance: 0.0 }
+        for pitch in [-1.0f64,0.0,1.0] {
+            for roll in [0.0f64,2.0] {
+                let (_,end) = try { kinematics.advance(s,.Rates(math.DVec3.new(pitch,0.0,roll)),.Free,100.0,c,0)? } catch { _ => return 1 }
+                let loss = 0.03*(9.80665+v*pitch).abs()*(end.distance+0.012*pitch).hypot(0.012*roll)
+                let kinetic = (end.speed*end.speed-225.0)/2.0
+                if !(end.speed*v > 0.0 && (kinetic+9.80665*end.position.y+loss).abs() < 1e-10) { return 2 }
+            }
+        }
+    }
+    0
+}
+
+test "rail work follows pitch in both directions" { assert rail_work() == 0 }
+
+// v=1, g=1, level yaw .23: cancelling travel gives
+// v1 = 1 - friction * sqrt(1 + yaw²)/100. Compare squares over the
+// decoded dyadics, not the rounded product. Only the last exceeds 100.
+@export("checkCoulomb")
+pub fn coulomb_threshold() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    for dir in [-1.0f64, 1.0] {
+        for friction in [97.45551866148993f64, 97.45551866148995, 97.45551866148996] {
+            let c = kinematics.Constants { g: 1.0, mass: 1.0, heart_to_com: 0.0, friction, drag: 0.0 }
+            let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: dir, distance: 0.0 }
+            let moving = friction < 97.45551866148996
+            // Rationalize the difference using 10000 - mu²*(1+yaw²).
+            let residual: f64 = if !moving { -5.309858867200947e-17 } else if friction < 97.45551866148995 {
+                2.385391740813377e-16
+            } else { 9.272029270466412e-17 }
+            let (input,end) = try { kinematics.advance(s,.Rates(math.DVec3.new(0.0,0.23,0.0)),.Free,100.0,c,7)? } catch {
+                kinematics.Stop.Energy { tick, need, have } => {
+                    if moving || tick != 7 || need != 0.0 || !((have*dir-residual).abs() < 1e-29) { return 1 }
+                    continue
+                },
+                _ => return 2
+            }
+            if !moving || !((end.speed*dir-residual).abs() < 1e-29) { return 3 }
+            if input.omega.y != 0.23 || !((input.a*dir-100.0*(residual-1.0)).abs() < 4e-14) { return 4 }
+            // Integrate (1-s)*(-sin(t*s),0,-cos(t*s)) on the unit interval.
+            // The residual endpoint adds <= 1.2e-18 m, omitted terms < 1e-18 m.
+            let t: f64 = 0.0023
+            let b = t*t
+            let x = -dir*0.01*t*(1.0/6.0-b/120.0+b*b/5040.0)
+            let z = -dir*0.01*(0.5-b/24.0+b*b/720.0)
+            if !(end.position.sub(math.DVec3.new(x,0.0,z)).length() < 1e-17 && (end.distance-dir*0.005).abs() < 1e-17) { return 5 }
+            let q = end.rotation
+            if !(q.x == 0.0 && q.z == 0.0 && (q.y-(t/2.0).sin()).abs() < 1e-16 && (q.w-(t/2.0).cos()).abs() < 1e-15) { return 6 }
+        }
+    }
+    0
+}
+
+test "adjacent friction values straddle the physical stall, not a rounded load" { assert coulomb_threshold() == 0 }
+
 // Level pure roll, COM offset -b: end² = v² - 20b(1-cos(1/100)).
 // With the exact binary64 inputs, alternating sums through degrees 8 and
 // 10 enclose end² in [9.34253,9.34255]e-21 and [-4.53514,-4.53512]e-21.
-fn roll_boundary() -> u64 {
+@export("checkRollBoundary")
+pub fn roll_boundary() -> u64 {
     for b in [0.10000083333750003f64, 0.10000083333750001] {
         let moving = b == 0.10000083333750001
         let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: -b, friction: 0.0, drag: 0.0 }
@@ -87,17 +150,95 @@ fn roll_boundary() -> u64 {
             kinematics.Stop.GeometryCruise => return 2,
             kinematics.Stop.NonfiniteForceRate => return 2
         }
-        if !moving || !(end.speed > 0.0) { return 4 }
+        // In rate² units the leading cancellation is exact by Sterbenz.
+        // The cosine tail is below 9e-6, with fewer than 32 roundings,
+        // so allow 1e-19 absolute in the scaled square (about 9.34e-17).
+        if !moving || !(end.speed > 9.64e-11 && end.speed < 9.69e-11) { return 4 }
     }
     0
 }
 
-// TODO: only the known false stall is expected. A fix turns this red;
-// then export roll_boundary directly and require zero in the test.
-@export("checkRollBoundary")
-pub fn known_roll_stall() -> u64 {
-    let code = roll_boundary()
-    if code == 3 { 0 } else { code+1 }
+test "distinguish adjacent COM offsets at the roll stall" { assert roll_boundary() == 0 }
+
+// Falling COM can sustain uphill travel. Check the energy against the
+// actual heart displacement, not distance times unweighted mean grade.
+// In all three cases the work at zero travel is negative (even adding
+// the banked case's rail work < .19 J/kg); exactly one root is positive
+// in the direction of motion. Integrate the speed separately below.
+@export("checkFallingCom")
+pub fn falling_com() -> u64 {
+    for dir in [-1.0f64, 1.0] {
+        let angle = dir*std.f64.PI/6.0
+        let q = math.DQuat { x: (angle/2.0).sin(), w: (angle/2.0).cos() }
+        let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: q, speed: dir*0.01, distance: 0.0 }
+        let c = kinematics.Constants { g: 9.81, mass: 5000.0, heart_to_com: -0.9, friction: 0.0, drag: 0.0 }
+        let (input,end) = try { kinematics.advance(s,.Rates(math.DVec3.new(-dir,0.0,0.0)),.Free,100.0,c,0)? } catch { _ => return 1 }
+        let change = (angle-dir*0.01).cos()-angle.cos()
+        let work = (end.speed*end.speed-0.0001)/2.0 + 9.81*(end.position.y-0.9*change)
+        let speed = s.speed + 0.01*input.a - dir*9.81*change
+        if !(end.speed*dir > 0.0 && work.abs() < 1e-12 && (end.speed-speed).abs() < 1e-12) { return 2 }
+    }
+    let bank: f64 = 0.75
+    let q = math.DQuat { z: -(bank/2.0).sin(), w: (bank/2.0).cos() }
+    let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: q, speed: 0.25, distance: 0.0 }
+    let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 1.0, heart_to_rail: .Some(-0.5), friction: 0.0625, drag: 0.0 }
+    let (input,end) = try { kinematics.advance(s,.Rates(math.DVec3.new(1.0,0.0,1.0)),.Free,2.0,c,0)? } catch { _ => return 3 }
+    let r = 2.0f64.sqrt()
+    let ca = bank.cos()
+    let sa = bank.sin()
+    let change = ca*((0.5*r).cos()-1.0)-sa*(0.5*r).sin()/r
+    let loss = (8.0*ca+0.25).hypot(8.0*sa)*(end.distance+0.25).hypot(0.25)/16.0
+    let work = (end.speed*end.speed-0.0625)/2.0 + 8.0*(end.position.y+change) + loss
+    if !(end.speed > 0.0 && work.abs() < 1e-12) { return 4 }
+    // Rodrigues about (1,0,-1)/sqrt(2), then bank. Closed speed from
+    // integrating vertical forward. Composite Simpson on [0,.5]: with
+    // |a_specific|<10, |v|<10 and |f^(k)|<=r^k the fourth derivative of
+    // v*f is below 512, so quadrature error < 2.1e-11 per component.
+    if !(input.a.abs() < 10.0) { return 5 }
+    let x: f64 = 0.0; let y: f64 = 0.0; let z: f64 = 0.0; let d: f64 = 0.0
+    for i in 0..257 {
+        let t = i.to_f64()/512.0
+        let u = (t*r).sin()/r
+        let b = (1.0-(t*r).cos())/2.0
+        let v = 0.25 + input.a*t - 8.0*(ca*b-sa*(t-u)/2.0)
+        if i == 256 && !((v-end.speed).abs() < 1e-12) { return 6 }
+        let weight = if i == 0 || i == 256 { 1.0 } else if i%2 == 0 { 2.0 } else { 4.0 }
+        let ds = weight*v/1536.0
+        d = d+ds; x = x+ds*(ca*b+sa*u); y = y+ds*(ca*u-sa*b); z = z+ds*(b-1.0)
+    }
+    if !((end.distance-d).abs() < 3e-11 && end.position.sub(math.DVec3.new(x,y,z)).length() < 5e-11) { return 7 }
+    let u = (0.25*r).sin()/r
+    let v = (0.25*r).cos()
+    let f = end.rotation
+    if !((f.x-q.w*u).abs() < 1e-14 && (f.y-q.z*u).abs() < 1e-14 &&
+        (f.z-q.z*v+q.w*u).abs() < 1e-14 && (f.w-q.w*v-q.z*u).abs() < 1e-14) { return 8 }
+    0
 }
 
-test "TODO: distinguish adjacent COM offsets at the roll stall" { assert known_roll_stall() == 0 }
+test "falling COM pays for uphill travel and rail work" { assert falling_com() == 0 }
+
+// The saved frame is proportional to (-1,0,0,3), so the grade is -3/5
+// and transverse load 4g/5. Pure roll leaves that grade unchanged. In
+// mean speed s, F=2s²-15.375s+11.25*mu*hypot(s,4). At mu=.5 both F
+// and F' vanish at 3. Strict convexity and positive rail length give
+// no root above .5 and two below. Only the outer one exceeds 3.
+@export("checkRailTangent")
+pub fn rail_tangent() -> u64 {
+    let text = r#"{"kex":1,"version":6,"length":1,"initial":{"position":[0,0,0],"rotation":[-0.31622314453125,0,0,0.94866943359375],"speed":3.46875},"constants":{"g":1406.25,"heartToCom":0,"mass":1,"friction":MU,"drag":0,"heartToRail":-4},"lanes":{"pitch":[{"start":0,"end":1,"quantity":"pitchRadPerSecond","values":[0]}],"yaw":[{"start":0,"end":1,"quantity":"yawRadPerSecond","values":[0]}],"roll":[{"start":0,"end":1,"quantity":"rollRadPerSecond","values":[1]}],"speed":[{"start":0,"end":1,"quantity":"free"}]}}"#
+    for mu in ["0.5000000000000001", "0.5", "0.49999999999999994"] {
+        let ride = try { saved.open_saved_ride(text.replace("MU",mu))? } catch { _ => return 1 }
+        let p = try { saved.solve_ride(ride)? } catch { _ => return 2 }
+        if mu == "0.5000000000000001" {
+            let .Stalled { tick, need, have } = p.verdict else { return 3 }
+            if tick != 0 || need != 0.0 || have != 3.46875 || !p.accepted.is_empty() { return 4 }
+        } else {
+            if !(p.verdict is .Complete) || p.accepted.len() != 1 { return 5 }
+            let v = p.accepted[0].end.speed
+            if mu == "0.5" && v != 2.53125 { return 6 }
+            if mu != "0.5" && !(v > 2.53125 && v < 2.5312501) { return 7 }
+        }
+    }
+    0
+}
+
+test "a moving double root is distinct from no root on adjacent rail losses" { assert rail_tangent() == 0 }

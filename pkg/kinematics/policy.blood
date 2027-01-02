@@ -41,53 +41,191 @@ fn up_y(q: math.DQuat) -> f64 {
     rotate(q, math.DVec3.new(0.0, 1.0, 0.0)).y
 }
 
-// For signed travel x (m), v1 = 2 rate x - v. Specific energy change
-// plus losses (J/kg) is a x² + b x + height + rolling * rail_length.
-fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -> f64 fails { Stop } {
-    let probe = finish_step(State {
-        position: math.DVec3.new(0.0, 0.0, 0.0), rotation: s.rotation, speed: 1.0, distance: 0.0
-    }, t, 0.0, 1.0/rate)
-    let rise = probe.position.y * rate
-    let height = c.g * (c.heart_to_com * (up_y(probe.rotation) - up_y(s.rotation)))
-    let v = s.speed
-    let dir = if v != 0.0 { sign(v) } else { -sign(rise) }
-    if dir == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
+// The signed acceleration is p + b cos(phase) + c sin(phase).
+// Each period has at most one speed minimum. Successive minima differ
+// by p times the period, so only the first or last can decide a stall.
+fn interior_speed(v: f64, end: f64, dir: f64, w: math.DVec3, l: math.DVec3, a: f64, rate: f64) -> f64 {
+    let r = math.DVec3.new(w.x,w.y,-w.z).scale(1.0/rate)
+    let theta = r.length()
+    if theta == 0.0 { return end }
+    let axis = math.DVec3.new(r.x/theta,r.y/theta,r.z/theta)
+    let axial = axis.dot(l)*axis.z
+    let p = dir*(a+axial)
+    let b = dir*(l.z-axial)
+    let c = dir*(axis.y*l.x-axis.x*l.y)
+    let amplitude = b.hypot(c)
+    if p.abs() >= amplitude { return end }
+    let minimum = c.atan2(b) - (-p/amplitude).acos()
+    let from_end = p < 0.0
+    let phase = if from_end { theta.sin().atan2(theta.cos()) } else { 0.0 }
+    let angle = if from_end { phase-minimum } else { minimum }
+    let delta = angle.rem_euclid(std.f64.TAU)
+    if delta == 0.0 || delta >= theta { return end }
+    let span = if from_end { -delta } else { delta }
+    let mid = phase+span*0.5
+    let mean = p + sinc(delta*0.5)*(b*mid.cos()+c*mid.sin())
+    (if from_end { end } else { v }) + dir*mean*(span/theta)/rate
+}
 
+// Recover the low part of hypot from x²+y²-h² before multiplying by
+// friction. The rounded load alone can move a positive endpoint to zero.
+fn load_tail(x: f64, y: f64, h: f64) -> f64 {
+    if h == 0.0 || !(h*h).is_finite() { return 0.0 }
+    let a = x.abs().maximum(y.abs())
+    let b = x.abs().minimum(y.abs())
+    let residual = (a*a-h*h)+b*b + (a.fma(a,-(a*a))-h.fma(h,-(h*h))) + b.fma(b,-(b*b))
+    residual/(2.0*h)
+}
+
+// COM rise in specific work, retaining the residual when a short turn
+// nearly consumes all kinetic energy. Expand R(w h) up - up rather than
+// subtracting two unit-scale heights. Parts are scaled by rate² so that
+// the leading terms incur no rounding of the tick duration.
+fn com_work(w: math.DVec3, l: math.DVec3, offset: f64, rate: f64) -> (f64,f64) {
+    if offset == 0.0 { return (0.0,0.0) }
+    let omega = math.DVec3.new(w.x,w.y,-w.z)
+    let first = omega.cross(math.DVec3.new(0.0,1.0,0.0))
+    let linear = first.dot(l)*rate
+    let quadratic = omega.cross(first).dot(l)
+    let theta = omega.length()/rate
+    if theta >= 0.1 {
+        let s = sinc(theta*0.5)
+        return (offset*(linear*sinc(theta) + 0.5*quadratic*s*s),0.0)
+    }
+    let b = theta*theta
+    let sin_tail = b*(-1.0/6.0 + b*(1.0/120.0 + b*(-1.0/5040.0 + b*(1.0/362880.0 - b/39916800.0))))
+    let cos_tail = b*(-1.0/24.0 + b*(1.0/720.0 + b*(-1.0/40320.0 + b*(1.0/3628800.0 - b/479001600.0))))
+    let leading = linear+0.5*quadratic
+    let high = offset*leading
+    let low = offset.fma(leading,-high)+offset*(linear*sin_tail+quadratic*cos_tail)
+    (high,low)
+}
+
+// Gravity acts along the rotating tangent. The remaining constant acceleration
+// does work a_specific*x on signed travel x. Add COM rise and discrete losses.
+// v1 = 2 rate x - v - shift, where shift is twice the gravity contribution
+// to mean speed beyond the endpoint average.
+fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -> (f64,f64) fails { Stop } {
+    let rise = t.chord.y
+    let shift = 2.0*c.g*t.moment.y/rate
+    let v = s.speed
     let l = lift(s.rotation, c.g)
-    let (lateral, normal) = transverse(v, w, l, c.g)
+    let (high,low_work) = com_work(w,l,c.heart_to_com,rate)
+    let height = (high+low_work)/rate/rate
+    let dir = if v != 0.0 { sign(v) } else if l.z != 0.0 { sign(l.z) } else { -sign(rise) }
+    if dir == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
+    let normal = v*w.x+l.y
+    let lateral = l.x-v*w.y
     let load = normal.hypot(lateral)
     let rail_offset = c.heart_to_rail.unwrap_or(0.0)
     let rail = active(rail_offset)
-    let rolling = if rail { c.friction*c.g*load } else { 0.0 }
-    let coulomb = if rail { 0.0 } else { dir*c.friction*c.g*load }
+    let rolling = if rail { c.friction*load } else { 0.0 }
+    let coulomb = if rail { 0.0 } else { dir*c.friction*load }
     let k = c.drag/c.mass
-    let a = 2.0*rate*rate + 2.0*k*v.abs()*rate
-    let b = c.g*rise - 2.0*v*rate + coulomb - dir*k*v*v
-    let disc = b*b - 4.0*a*height
-    if !(disc >= 0.0) { fail .Energy { tick, need: 0.0, have: v } }
-    // Avoid cancellation. A falling COM can put the larger root behind us.
-    let q = -0.5 * (b + if b >= 0.0 { disc.sqrt() } else { -disc.sqrt() })
-    let x = if height < 0.0 && q*dir < 0.0 { height/q } else { q/a }
-    if active(rolling) {
-        // Newton from the no-rail root, on the moving side of the convex minimum.
-        let offset = rail_offset/rate
-        for i in 0..33 {
-            let forward = x - offset*w.x
-            let length = forward.hypot(offset*w.z)
-            let work = rolling*length
-            let balance = (a*x+b)*x + height + work
-            let scale = (a*x*x).abs() + (b*x).abs() + height.abs() + work.abs()
-            if balance.abs() <= std.f64.EPSILON*scale { break }
-            let slope = 2.0*a*x + b + if active(length) { rolling*forward/length } else { 0.0 }
-            if i == 32 || slope*dir <= 0.0 { fail .Energy { tick, need: 0.0, have: v } }
-            let next = x - balance/slope
-            if next == x { break }
-            x = next
+    // With no independent work term cancel nonzero travel before solving.
+    // Retain the endpoint: re-adding a rounded dv can erase its sign.
+    let (end,specific) = if height != 0.0 && rise == 0.0 && shift == 0.0 && c.friction == 0.0 && k == 0.0 {
+        // Level heart. Compare kinetic and COM work before rounding either
+        // to a single number. At equality the endpoint is stationary.
+        let speed = v*rate
+        let remaining = speed.fma(speed,-2.0*high) + 2.0*(speed*v.fma(rate,-speed)-low_work)
+        if !(remaining > 0.0) { fail .Energy { tick, need: 0.0, have: v } }
+        let u = dir*remaining.sqrt()/rate
+        (u,(u-v)*rate)
+    } else if height == 0.0 && rolling == 0.0 {
+        let gain = v.fma(rate,-(c.g*rise))
+        let net = (-dir*c.friction).fma(load,gain) - dir*c.friction*load_tail(normal,lateral,load)
+        let u = net/(rate+k*v.abs())
+        (u, -coulomb-k*v.abs()*u)
+    } else {
+        let work = Work {
+            a: 2.0*(1.0+k*v.abs()/rate)
+            b: dir*((c.g*rise+coulomb-dir*k*v*(v+shift))/rate-(2.0*v+shift))
+            height, rolling: rolling/rate, offset: dir*rail_offset*w.x, side: rail_offset*w.z
         }
+        let .Some(mean) = outer_root(work) else { fail .Energy { tick, need: 0.0, have: v } }
+        let u = 2.0*dir*mean-v-shift
+        (u, (u-v)*rate+c.g*rise)
     }
-    let end = 2.0*x*rate - v
     if !(end*dir > 0.0) { fail .Energy { tick, need: 0.0, have: end } }
-    (end-v)*rate
+    if v == 0.0 && dir*(specific+l.z) < 0.0 { fail .Energy { tick, need: 0.0, have: v } }
+    if v.abs() <= (specific.abs()+c.g)/rate {
+        let low = interior_speed(v,end,dir,w,l,specific,rate)
+        if !(low*dir > 0.0) { fail .Energy { tick, need: 0.0, have: low } }
+    }
+    (end,specific)
+}
+
+// In mean speed along the selected direction, F(x) = a x² + b x +
+// height + rolling * hypot(x-offset,side). The norm is convex and a>0.
+struct Work { a: f64, b: f64, height: f64, rolling: f64, offset: f64, side: f64 }
+
+fn add_tail(a: f64, b: f64, sum: f64) -> f64 {
+    let z = sum-a
+    (a-(sum-z))+(b-z)
+}
+
+// Recover the signs lost when the quadratic and rail work nearly cancel.
+fn balance_at(f: Work, x: f64, forward: f64, length: f64) -> f64 {
+    let ax = f.a*x
+    let factor = ax+f.b
+    let linear_tail = f.a.fma(x,-ax)+add_tail(ax,f.b,factor)
+    let product = factor*x
+    let polynomial = product+f.height
+    let tail = linear_tail*x + factor.fma(x,-product) + add_tail(product,f.height,polynomial)
+    let rail_tail = load_tail(forward,f.side,length) + if length > 0.0 {
+        (forward/length)*add_tail(x,-f.offset,forward)
+    } else { 0.0 }
+    f.rolling.fma(length,polynomial) + (tail + f.rolling*rail_tail)
+}
+
+fn outer_root(f: Work) -> Option<f64> {
+    let disc = f.b.fma(f.b,-4.0*f.a*f.height)
+    if !(disc >= 0.0) { return .None }
+    let q = -0.5*(f.b + if f.b >= 0.0 { disc.sqrt() } else { -disc.sqrt() })
+    let x = if f.b >= 0.0 && q != 0.0 { f.height/q } else { q/f.a }
+    if !(x > 0.0) { return .None }
+    if f.rolling == 0.0 { return .Some(x) }
+    // The outer zero without rail loss bounds the rightmost zero above.
+    // Replace only the norm by its supporting line at x. The resulting
+    // quadratic lies below F and agrees at x, so its right root still
+    // bounds every solution above. Negative discriminant excludes roots.
+    while x > 0.0 {
+        let forward = x-f.offset
+        let length = forward.hypot(f.side)
+        let balance = balance_at(f,x,forward,length)
+        let slope = 2.0*f.a*x+f.b + if length > 0.0 { f.rolling*forward/length } else { f.rolling }
+        if balance == 0.0 {
+            // Work is second order at a smooth double root. It can round
+            // to zero before the slope does. Resolve the stationary point
+            // with the derivative, accepting it only if both vanish.
+            if length > 0.0 && slope != 0.0 {
+                let ratio = f.side/length
+                let y = x-slope/(2.0*f.a + f.rolling*ratio*ratio/length)
+                let d = y-f.offset
+                let h = d.hypot(f.side)
+                if y > 0.0 && h > 0.0 && 2.0*f.a*y+f.b+f.rolling*d/h == 0.0 && balance_at(f,y,d,h) == 0.0 {
+                    return .Some(y)
+                }
+            }
+            return .Some(x)
+        }
+        if !(slope > 0.0) { return .None }
+        let contact = slope.fma(slope,-4.0*f.a*balance)
+        if contact < 0.0 { return .None }
+        let next = x-2.0*balance/(slope+contact.sqrt())
+        if next >= x { return .Some(x) }
+        x = next
+    }
+    .None
+}
+
+// With zero lateral rail motion, the support bound can be exact in one
+// iteration. On x>=0 this work is 2x²-5x+|x+2| = 2(x-1)².
+test "a tangent support quadratic admits its positive double root" {
+    let root = outer_root(Work { a: 2.0, b: -5.0, height: 0.0, rolling: 1.0, offset: -2.0, side: 0.0 })
+    let .Some(x) = root else { assert false; return }
+    assert x == 1.0
 }
 
 /// Tick-start prescriptions. SI units except normal and lateral in g.
@@ -113,13 +251,16 @@ pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, 
     }
     let dt = 1.0/rate
     let t = geometry(s.rotation, omega, dt)
-    let a = match energy {
+    let (end,a) = match energy {
         .Free => coast(s, omega, t, rate, c, tick)?,
         .Driven { target, accel } => {
             let gap = target-v
-            if shape is .Geometry(_) { 0.0 } else { sign(gap) * (gap.abs()*rate).minimum(accel) }
+            let want = gap.abs()*rate
+            if gap == 0.0 { (v+gap, gap) }
+            else if want <= accel { (target, gap*rate) }
+            else { (v + sign(gap)*accel/rate, sign(gap)*accel) }
         }
     }
-    let input = Input { omega, a }
-    (input, finish_step(s, t, a, dt))
+    let input = Input { omega, a, gravity: if energy is .Free { c.g } else { 0.0 } }
+    (input, finish_step(s,t,end,input.gravity,dt))
 }

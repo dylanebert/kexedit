@@ -12,7 +12,7 @@ test "closed station coverage and arriving ownership on every prefix" {
         let prefix = rows[0..16*n]
         for verdict in [Verdict.Complete, Verdict.Stalled { tick: 0, need: 1.0, have: 0.0 }] {
             for d in 0..37 {
-                let reader = stations(prefix, verdict, 1.0, 1.0, d.to_f64()/2.0-9.0)?
+                let reader = stations(prefix, verdict, 1.0, 1.0, d.to_f64()/2.0-9.0, [])?
                 for t in 0..(2*n+3) {
                     let obs = read_station(reader, t.to_f64()/2.0-1.0)
                     let complete = match verdict { .Complete => true, _ => false }
@@ -65,7 +65,7 @@ test "accelerating roll follows station time not distance fraction" {
     let eps = 64.0*2.220446049250313e-16
     for i in 1..64 {
         let t = i.to_f64()/64.0
-        let reader = stations(rows, .Complete, 1.0, 1.0, t+t*t)?
+        let reader = stations(rows, .Complete, 1.0, 1.0, t+t*t, [])?
         let .Some(o) = read_station(reader, 0.0) else { assert false; return }
         assert (o.bank-t).abs() < eps
         assert (o.normal-t.cos()).abs() < eps && (o.lateral+t.sin()).abs() < eps

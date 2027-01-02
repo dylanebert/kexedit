@@ -19,7 +19,7 @@ pub fn observation_trace(src: [f64], mut out: [f64]) -> u32 {
         let k = 3+7*i
         let tick = src[start+2*i]
         let result = if displaced {
-            let reader = try { kinematics.stations(rows, verdict, g, src[3], src[start+2*i+1])? } catch {
+            let reader = try { kinematics.stations(rows, verdict, g, src[3], src[start+2*i+1], [])? } catch {
                 error => {
                     let p = size+128*i
                     out[k] = -message(mut out[p..p+128], kinematics.query_message(error)).to_f64()

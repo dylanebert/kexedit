@@ -49,10 +49,19 @@ pub struct StationReader {
     g: f64
     rate: f64
     offset: f64
+    free: [bool]
+}
+
+// The two endpoint speeds do not identify a driven versus free hold.
+// Keep this with the reader, not in the reserved lanes of the tick ABI.
+pub fn free_steps(p: Prefix) -> Vec<bool> {
+    let flags = Vec.new<bool>()
+    for step in p.accepted { flags.push(step.input.gravity != 0.0) }
+    flags
 }
 
 // Validated packed prefix. Validate traversal once, before any coverage test.
-pub fn stations(rows: [f32], verdict: Verdict, g: f64, rate: f64, offset: f64) -> StationReader fails { QueryError } {
+pub fn stations(rows: [f32], verdict: Verdict, g: f64, rate: f64, offset: f64, free: [bool]) -> StationReader fails { QueryError } {
     if !offset.is_finite() { fail .NonFiniteOffset }
     let n = rows.len()/16
     if offset != 0.0 && n > 1 {
@@ -60,11 +69,39 @@ pub fn stations(rows: [f32], verdict: Verdict, g: f64, rate: f64, offset: f64) -
             if speed(rows, i) < 0.0 || (i > 0 && distance(rows, i) <= distance(rows, i-1)) { fail .NonForwardTraversal }
         }
     }
-    StationReader { rows, verdict, g, rate, offset }
+    StationReader { rows, verdict, g, rate, offset, free }
 }
 
 pub fn at_tick(rows: [f32], verdict: Verdict, g: f64, tick: f64) -> Option<Observation> {
-    read_station(StationReader { rows, verdict, g, rate: 1.0, offset: 0.0 }, tick)
+    read_station(StationReader { rows, verdict, g, rate: 1.0, offset: 0.0, free: [] }, tick)
+}
+
+// Invert the integrated distance on a nonreversing free hold. Fit the
+// constant part to the packed endpoint speeds and scale the requested
+// fraction by the same integral to meet both packed station knots.
+fn free_station(reader: StationReader, hi: u64, f: f64, w: math.DVec3) -> (f64,f64) {
+    let q = frame(reader.rows,hi-1)
+    let u = speed(reader.rows,hi-1)
+    let v = speed(reader.rows,hi)
+    let h = 1.0/reader.rate
+    let full = geometry(q,w,h)
+    let a = (v-u)*reader.rate+reader.g*full.chord.y
+    let target = f*h*((u+v)*0.5+reader.g*h*full.moment.y)
+    let lo: f64 = 0.0
+    let high = h
+    let t = f*h
+    loop {
+        let part = geometry(q,w,t)
+        let speed = u+(a-reader.g*part.chord.y)*t
+        let residual = t*((u+speed)*0.5+reader.g*t*part.moment.y)-target
+        if residual == 0.0 { return (t,speed) }
+        if residual > 0.0 { high = t } else { lo = t }
+        let mid = (lo+high)*0.5
+        if mid == lo || mid == high { return (t,speed) }
+        let next = if speed > 0.0 { t-residual/speed } else { mid }
+        if next == t { return (t,speed) }
+        t = if lo < next && next < high { next } else { mid }
+    }
 }
 
 pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
@@ -90,10 +127,16 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
         let start = distance(rows, hi-1)
         let f = (s-start)/(distance(rows, hi)-start)
         let u = speed(rows, hi-1)
-        // d(v²)/ds = 2a. Divide partial travel by mean speed for elapsed time.
-        v = ((1.0-f).sqrt()*u).hypot(f.sqrt()*v)
-        if v == 0.0 { return .None }
-        let dt = f*(u+speed(rows, hi))/(u+v)/reader.rate
+        let (dt,station_speed) = if !reader.free.is_empty() && reader.free[hi-1] {
+            free_station(reader,hi,f,w)
+        } else {
+            // A drive holds acceleration, so d(v²)/ds = 2a.
+            let at = ((1.0-f).sqrt()*u).hypot(f.sqrt()*v)
+            if at == 0.0 { return .None }
+            (f*(u+v)/(u+at)/reader.rate,at)
+        }
+        v = station_speed
+        if !(v > 0.0) { return .None }
         let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
         q = turned(frame(rows, hi-1), r, r.length())
     }

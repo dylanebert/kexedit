@@ -158,7 +158,7 @@ case "${1:-}" in
                     bun -e '
                         const { instance: { exports: e } } = await WebAssembly.instantiate(await Bun.file(process.argv[1]).arrayBuffer());
                         e.__wasm_call_ctors();
-                        for (const name of ["checkRollWork", "checkCoastStop", "checkRollBoundary"]) {
+                        for (const name of ["checkDrive", "checkRailWork", "checkRailTangent", "checkFallingCom", "checkCoulomb", "checkLaunch", "checkRollWork", "checkCoastStop", "checkRollBoundary"]) {
                             const failure = e[name]();
                             if (failure) throw new Error(`${name} failed: ${failure}`);
                         }

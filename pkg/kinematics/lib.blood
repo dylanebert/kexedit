@@ -11,7 +11,10 @@ pub struct State {
 pub struct Input {
     // Local pitch (+X), yaw (+Y), roll (-Z), rad/s.
     pub omega: math.DVec3
+    // a(t) = constant part - gravity * world forward.y(t).
+    // A driven hold supplies total acceleration, independent of slope.
     pub a: f64
+    pub gravity: f64 = 0.0
 }
 
 fn sinc(x: f64) -> f64 {
@@ -24,11 +27,14 @@ fn turn(r: math.DVec3, half: f64) -> math.DQuat {
     math.DQuat { x: v.x, y: v.y, z: v.z, w: half.cos() }
 }
 
-// Unit frame. Unlike mul_vec3, do not implicitly normalize or repair invalid frames.
+// Apply q*v*q^-1 to the validated frame. Division by the squared norm
+// avoids feeding radial normalization error into the grade near a stall.
 fn rotate(q: math.DQuat, v: math.DVec3) -> math.DVec3 {
     let u = math.DVec3.new(q.x, q.y, q.z)
     let t = u.cross(v).scale(2.0)
-    v.add(t.scale(q.w)).add(u.cross(t))
+    let correction = t.scale(q.w).add(u.cross(t))
+    let n = q.length_sq()
+    v.add(math.DVec3.new(correction.x/n,correction.y/n,correction.z/n))
 }
 
 fn turned(rotation: math.DQuat, r: math.DVec3, theta: f64) -> math.DQuat {
@@ -37,34 +43,69 @@ fn turned(rotation: math.DQuat, r: math.DVec3, theta: f64) -> math.DQuat {
     math.DQuat { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
 }
 
-struct Turn { chord: math.DVec3, rotation: math.DQuat }
+struct Turn {
+    chord: math.DVec3
+    moment: math.DVec3
+    area: math.DVec3
+    rotation: math.DQuat
+}
+
+// Over unit time, moment = integral (s-1/2) f(s) ds. Centering the
+// rotation leaves only the odd sine part. Avoid subtracting near equals.
+fn moment_factor(x: f64) -> f64 {
+    let b = x*x
+    if x < 0.05 {
+        1.0/12.0 + b*(-1.0/120.0 + b*(1.0/3360.0 + b*(-1.0/181440.0 + b/15966720.0)))
+    } else { (sinc(x)-x.cos())/(4.0*b) }
+}
+
+// Antisymmetric part of the double integral of the rotating transverse
+// direction after subtracting chord and first moment. Its y component is zero.
+fn area_factor(theta: f64) -> f64 {
+    let b = theta*theta
+    if theta < 0.1 {
+        b*(1.0/720.0 + b*(-1.0/20160.0 + b*(1.0/1209600.0 - b/119750400.0)))
+    } else {
+        let s = sinc(0.5*theta)
+        (0.5*(1.0+s* (0.5*theta).cos())-s*s)/b
+    }
+}
 
 fn geometry(rotation: math.DQuat, w: math.DVec3, dt: f64) -> Turn {
     let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
     let theta = r.length()
     let forward = math.DVec3.new(0.0, 0.0, -1.0)
     let mid = rotate(turn(r.scale(0.5), theta * 0.25), forward)
-    let chord = if theta > 0.0 {
-        let axis = math.DVec3.new(r.x/theta, r.y/theta, r.z/theta)
-        let axial = axis.scale(axis.dot(forward))
-        axial.add(mid.sub(axial).scale(sinc(theta * 0.5)))
-    } else { mid }
-    Turn { chord: rotate(rotation, chord), rotation: turned(rotation, r, theta) }
+    let axis = if theta > 0.0 { math.DVec3.new(r.x/theta, r.y/theta, r.z/theta) } else { r }
+    let axial = axis.scale(axis.dot(forward))
+    let chord = axial.add(mid.sub(axial).scale(sinc(theta * 0.5)))
+    let moment = r.cross(mid).scale(moment_factor(theta*0.5))
+    let side = axis.x*axis.x + axis.y*axis.y
+    let area = rotate(rotation,r).cross(math.DVec3.new(0.0,1.0,0.0)).scale(side*area_factor(theta))
+    Turn { chord: rotate(rotation, chord), moment: rotate(rotation,moment), area, rotation: turned(rotation, r, theta) }
 }
 
-fn finish_step(s: State, t: Turn, a: f64, dt: f64) -> State {
-    let travel = (s.speed + 0.5 * a * dt) * dt
+pub fn acceleration(q: math.DQuat, input: Input) -> f64 {
+    input.a - input.gravity*rotate(q,math.DVec3.new(0.0,0.0,-1.0)).y
+}
+
+fn finish_step(s: State, t: Turn, end: f64, gravity: f64, dt: f64) -> State {
+    let dv = end-s.speed
+    let g = gravity*dt*dt
+    let travel = (s.speed + 0.5*dv)*dt + g*t.moment.y
+    let delta = t.chord.scale(travel).add(t.moment.scale(dv*dt)).sub(t.area.scale(g))
     State {
-        position: s.position.add(t.chord.scale(travel))
+        position: s.position.add(delta)
         rotation: t.rotation
-        speed: s.speed + a * dt
+        speed: end
         distance: s.distance + travel
     }
 }
 
 /// One resolved hold, SI units, positive dt and unit initial rotation.
-/// Signed travel uses mean speed; the chord integrates direction exactly
-/// in real arithmetic. Their product omits acceleration/turn covariance.
+/// Integrate speed and direction together, including gravity during the turn.
 pub fn step(s: State, input: Input, dt: f64) -> State {
-    finish_step(s, geometry(s.rotation, input.omega, dt), input.a, dt)
+    let t = geometry(s.rotation, input.omega, dt)
+    let end = s.speed + (input.a-input.gravity*t.chord.y)*dt
+    finish_step(s,t,end,input.gravity,dt)
 }

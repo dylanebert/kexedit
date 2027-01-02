@@ -101,7 +101,7 @@ fn pack(s: State, input: Input) -> [f32; 16] {
     let w = input.omega
     [p.x.to_f32(), p.y.to_f32(), p.z.to_f32(), 0.0,
      q.x.to_f32(), q.y.to_f32(), q.z.to_f32(), q.w.to_f32(),
-     s.speed.to_f32(), s.distance.to_f32(), w.x.to_f32(), w.y.to_f32(), w.z.to_f32(), input.a.to_f32(), 0.0, 0.0]
+     s.speed.to_f32(), s.distance.to_f32(), w.x.to_f32(), w.y.to_f32(), w.z.to_f32(), acceleration(q,input).to_f32(), 0.0, 0.0]
 }
 
 // The prefix retains the verdict and binary64 inputs. Only copy validated rows

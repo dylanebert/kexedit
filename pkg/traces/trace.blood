@@ -90,7 +90,7 @@ fn policy_rows(rate: f64, c: kinematics.Constants, s: kinematics.State, intents:
         rows[k] = input.omega.x
         rows[k+1] = input.omega.y
         rows[k+2] = input.omega.z
-        rows[k+3] = input.a
+        rows[k+3] = kinematics.acceleration(accepted[i].end.rotation,input)
         store(mut rows, k+4, accepted[i].end)
     }
     tag

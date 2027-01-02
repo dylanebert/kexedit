@@ -1,0 +1,74 @@
+namespace traces
+
+// With initial pitch -.006 and unit pitch rate, gravity gives
+// v=10(cos(t-.006)-cos(.006)). Integrate v, v*sin(t-.006) and
+// -v*cos(t-.006) separately. Decimal references use Taylor through
+// degree 16; tolerances allow binary64 input and f32 publication error.
+@export("checkLaunch")
+pub fn launch() -> u64 {
+    let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let q = math.DQuat { x: -0.003f64.sin(), y: 0.0, z: 0.0, w: 0.003f64.cos() }
+    let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: q, speed: 0.0, distance: 0.0 }
+    let hold = kinematics.Intent { shape: .Rates(math.DVec3.new(1.0,0.0,0.0)), energy: .Free }
+    let prefix = try { kinematics.evaluate_prefix(1.0,s,[hold],100.0,c)? } catch { _ => return 1 }
+    if prefix.accepted.len() != 1 { return 2 }
+    let end = prefix.accepted[0].end
+    let rows = Vec.filled<f32>(32,0.0)
+    let _h = try { kinematics.publish(prefix,.Bits64,mut rows)? } catch { _ => return 3 }
+    let code: u64 = 0
+    if !((end.speed-0.00009999956666725778).abs() < 1e-16) { code = code+4 }
+    if !((end.distance-0.0000013333286666725587).abs() < 1e-18) { code = code+8 }
+    if !(end.position.x == 0.0 && (end.position.y+4.999956666819666e-10).abs() < 1e-20 && (end.position.z+0.0000013333246666933206).abs() < 1e-18) { code = code+16 }
+    for i in 0..2 {
+        let .Some(o) = kinematics.at_tick(rows,prefix.verdict,10.0,i.to_f64()) else { return 128 }
+        if !(o.longitudinal.abs() < 1e-9) { code = code+(if i == 0 { 32 } else { 64 }) }
+    }
+    // Looking back from arrival to the point reached at 5 ms must use
+    // its speed, not interpolation linear in squared speed. The offset
+    // uses the packed endpoint, the station distance uses the integral.
+    let offset = 5.41664614577e-7-rows[25].to_f64()
+    let free = kinematics.free_steps(prefix)
+    let reader = try { kinematics.stations(rows,prefix.verdict,10.0,100.0,offset,free)? } catch { _ => return 2048 }
+    let .Some(load) = kinematics.read_station(reader,1.0) else { return 4096 }
+    let expected = 0.00009999956666725778/0.00017499946041721337
+    if !((load.normal-0.001f64.cos()-expected*end.speed/10.0).abs() < 1e-9) { return 8192 }
+    // Reverse the grade change. Speed now reaches its minimum at 6 ms,
+    // losing 10*(1-cos(.006)) between .00017999 and .00018 m/s.
+    // Both endpoint speeds are positive, even when the train reversed.
+    for v in [0.00014f64, 0.00018] {
+        let initial = s.clone()
+        initial.speed = v
+        initial.rotation.x = -q.x
+        let (_,after) = try { kinematics.advance(initial,.Rates(math.DVec3.new(-1.0,0.0,0.0)),.Free,100.0,c,9)? } catch {
+            kinematics.Stop.Energy { tick, .. } => {
+                if tick != 9 || v == 0.00018 { return 256 }
+                continue
+            },
+            _ => return 512
+        }
+        if v == 0.00014 || !(after.speed > 0.0) { return 1024 }
+    }
+    code
+}
+
+test "launch on the changing grade" { assert launch() == 0 }
+
+@export("checkDrive")
+pub fn drive() -> u64 {
+    let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 1.0, distance: 0.0 }
+    let (input,limited) = try { kinematics.advance(s,.Rates(zero),.Driven { target: -2.0, accel: 2.0 },4.0,c,0)? } catch { _ => return 1 }
+    if input.a != -2.0 || limited.speed != 0.5 || limited.distance != 0.1875 { return 2 }
+    // Rounding the gap to -1 then adding it back would overshoot.
+    let (_,caught) = try { kinematics.advance(s,.Rates(zero),.Driven { target: 1e-17, accel: 2.0 },1.0,c,0)? } catch { _ => return 3 }
+    if caught.speed != 1e-17 { return 4 }
+    // Integral of (1-2t)*(-sin t,0,-cos t) for a one-second reversal.
+    let (_,rev) = try { kinematics.advance(s,.Rates(math.DVec3.new(0.0,1.0,0.0)),.Driven { target: -1.0, accel: 2.0 },1.0,c,0)? } catch { _ => return 5 }
+    let x = 2.0*1.0f64.sin()-1.0-1.0f64.cos()
+    let z = 1.0f64.sin()+2.0*(1.0f64.cos()-1.0)
+    if rev.speed != -1.0 || rev.distance != 0.0 || !(rev.position.sub(math.DVec3.new(x,0.0,z)).length() < 1e-14) { return 6 }
+    0
+}
+
+test "drive limits, exact capture and reversal preserve signed motion" { assert drive() == 0 }
