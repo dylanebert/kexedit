@@ -39,7 +39,7 @@ pub enum QueryError { NonFiniteOffset, NonForwardTraversal }
 pub fn query_message(error: QueryError) -> str {
     match error {
         .NonFiniteOffset => "offset: expected finite meters",
-        .NonForwardTraversal => "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)"
+        .NonForwardTraversal => "nonzero offset requires a forward traversal (nonnegative speed and nondecreasing distance)"
     }
 }
 
@@ -66,7 +66,7 @@ pub fn stations(rows: [f32], verdict: Verdict, g: f64, rate: f64, offset: f64, f
     let n = rows.len()/16
     if offset != 0.0 && n > 1 {
         for i in 0..n {
-            if speed(rows, i) < 0.0 || (i > 0 && distance(rows, i) <= distance(rows, i-1)) { fail .NonForwardTraversal }
+            if speed(rows, i) < 0.0 || (i > 0 && distance(rows, i) < distance(rows, i-1)) { fail .NonForwardTraversal }
         }
     }
     StationReader { rows, verdict, g, rate, offset, free }
@@ -151,6 +151,9 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
         if !(v > 0.0) { return .None }
         let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
         q = turned(frame(rows, hi-1), r, r.length())
+    } else if hi+1 < n && distance(rows,hi+1) == s {
+        // Lower bound chose the first of several poses at this packed knot.
+        return .None
     }
     if v == 0.0 { return .None }
     .Some(reading(rows, i, reader.g, q, w.scale(speed(rows, i)/v)))

@@ -218,20 +218,20 @@ function compareDisplaced(ride: SolvedRide, pin: MotionPin) {
     const lane = (tick: number, lane: number) => rows[tick * TICK_FLOATS + lane];
     const distances = Array.from({ length: count }, (_, tick) => lane(tick, TICK_LANES.distance));
     const speeds = Array.from({ length: count }, (_, tick) => lane(tick, TICK_LANES.speed));
-    const forward = speeds.every((speed, tick) => speed >= 0 && (tick === 0 || distances[tick] > distances[tick - 1]));
-    const stops = new Set(distances.filter((_, tick) => speeds[tick] === 0));
+    const forward = speeds.every((speed, tick) => speed >= 0 && (tick === 0 || distances[tick] >= distances[tick - 1]));
+    const unavailable = new Set(distances.filter((d, tick) => speeds[tick] === 0 || d === distances[tick - 1]));
     for (const offset of [0.05, -0.08]) {
         const label = `v${ride.version} ${pin.name} offset ${offset}`;
         if (count > 1 && !forward) {
             rejects(() => ride.observe(offset),
-                "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)", label);
+                "nonzero offset requires a forward traversal (nonnegative speed and nondecreasing distance)", label);
             continue;
         }
         const read = ride.observe(offset);
         const series = observationSeries(read);
         for (let tick = -1; tick <= count; tick++) {
             const station = distances[tick] + offset;
-            const covered = count > 1 && station >= distances[0] && station <= distances[count - 1] && !stops.has(station);
+            const covered = count > 1 && station >= distances[0] && station <= distances[count - 1] && !unavailable.has(station);
             const actual = read(tick);
             if (covered !== (actual !== null)) {
                 throw new Error(`${label} tick ${tick}: expected ${covered ? "realized, got unavailable" : "unavailable, got realized"}`);

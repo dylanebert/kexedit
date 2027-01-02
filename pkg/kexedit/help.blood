@@ -128,7 +128,8 @@ Tick 0 uses the initial state and first step's rates, if available.
 Speed and forward acceleration stay at the requested tick. Loads use the
 station's orientation. Angular rates, including the reported roll rate, are
 scaled by tick speed / station speed. Nonzero offsets require forward travel
-and a moving station on the solved path.
+and a moving station on the solved path. If several ticks round to the
+requested distance, the observation is unavailable.
 The default is zero for a file or the host's configured offset.
 
 Example: kexedit observe drop.kex 325

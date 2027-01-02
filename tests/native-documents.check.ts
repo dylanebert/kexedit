@@ -192,7 +192,7 @@ End acceleration [m/s²]: 0
         stderr: "evaluation error: forces: nonfinite angular rate\n" });
 }), 2_000);
 
-test("observe distinguishes a query refusal, an evaluation failure and uncovered data", () => temporary(file => {
+test("observe distinguishes invalid speed, evaluation failure and uncovered data", () => temporary(file => {
     const id = "observe-streams";
     const straight = JSON.parse(text(canonical("straight")));
     writeFileSync(file, JSON.stringify(straight));
@@ -210,8 +210,12 @@ Offset [m]: 100
     tiny.initial.speed = 1e-46;
     tiny.energy = { kind: "driven", target: tiny.initial.speed, accel: 1 };
     writeFileSync(file, JSON.stringify(tiny));
-    check(id, "query refusal", run("observe", file, "0", "--offset", "1"), refusal(
-        "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)"));
+    check(id, "packed plateau", run("observe", file, "0", "--offset", "1"), reply(`Verdict: complete
+Ticks: 100 of 100
+Observation: unavailable
+Observation tick: 0
+Offset [m]: 1
+`));
     straight.spans[0].normal[0].value = -1e308;
     writeFileSync(file, JSON.stringify(straight));
     check(id, "evaluation failure", run("observe", file, "0"), { code: 2, stdout: "",

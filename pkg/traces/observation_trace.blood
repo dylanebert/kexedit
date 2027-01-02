@@ -110,17 +110,24 @@ pub fn displaced() -> u64 {
     let near = try { kinematics.stations(rows,.Complete,8.0,1.0,-0.125-1.0/18014398509481984.0,[])? } catch { _ => return 18 }
     let .Some(brake) = kinematics.read_station(near,2.0) else { return 19 }
     if brake.roll_rad_per_second != 16777216.0 { return 20 }
-    // Each last-row defect alone invalidates even a query near the start.
+    // The last brake packs onto its moving entry. A lookup at that
+    // distance cannot choose a pose; the preceding span remains usable.
+    rows[24] = 0.25; rows[40] = 0.0; rows[41] = 1.0
+    let earlier = try { kinematics.stations(rows,.Complete,8.0,1.0,0.5,[])? } catch { _ => return 21 }
+    if !(kinematics.read_station(earlier,0.0) is .Some(_)) { return 22 }
+    let tied = try { kinematics.stations(rows,.Complete,8.0,1.0,1.0,[])? } catch { _ => return 23 }
+    if !(kinematics.read_station(tied,0.0) is .None) { return 24 }
+    // Negative speed or decreasing distance still invalidates the traversal.
     for reverse in [false,true] {
         rows[40] = if reverse { -2.0f32 } else { 0.0f32 }
-        rows[41] = if reverse { 2.0f32 } else { 1.0f32 }
+        rows[41] = if reverse { 2.0f32 } else { 0.5f32 }
         let direct = try { kinematics.stations(rows,.Complete,8.0,1.0,0.0,[])? } catch { _ => return 13 }
         let .Some(o) = kinematics.read_station(direct,2.0) else { return 14 }
         if o.speed_mps != rows[40].to_f64() { return 15 }
         for d in [0.5f64,99.0,std.f64.NAN,std.f64.INFINITY] {
             let _bad = try { kinematics.stations(rows,.Complete,8.0,1.0,d,[])? } catch {
                 err => {
-                    let expected = if d.is_finite() { "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)" } else { "offset: expected finite meters" }
+                    let expected = if d.is_finite() { "nonzero offset requires a forward traversal (nonnegative speed and nondecreasing distance)" } else { "offset: expected finite meters" }
                     if kinematics.query_message(err) != expected { return 16 }
                     continue
                 }
