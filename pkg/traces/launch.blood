@@ -42,6 +42,53 @@ pub fn force_floor() -> u64 {
 
 test "force floor precedes energy and retains the exact straight prefix" { assert force_floor() == 0 }
 
+// Half-second holds at signed 8 m/s. Reversing travel reverses the
+// force-derived rates and tangential travel, not the bend or authored roll.
+@export("checkForceArcs")
+pub fn force_arcs() -> u64 {
+    for dir in [1.0f64,-1.0] {
+        let v = dir*8.0
+        for i in 0..3 {
+            let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: if i == 0 { 0.0 } else { 1.0 }, friction: 0.0, drag: 0.0 }
+            let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed: v, distance: 0.0 }
+            let (shape,omega,pos,q) = if i == 0 {
+                // Lateral acceleration 16 m/s², radius 4 m, angle 1 rad.
+                (kinematics.Shape.Forces { normal: 1.0, lateral: -2.0, roll: 0.0 }, math.DVec3.new(0.0,2.0*dir,0.0),
+                    math.DVec3.new(-4.0*(1.0-1.0f64.cos()),0.0,-4.0*dir*1.0f64.sin()),
+                    math.DQuat { x: 0.0, y: dir*0.5f64.sin(), z: 0.0, w: 0.5f64.cos() })
+            } else if i == 1 {
+                // Roll about the heart leaves its path straight despite the offset.
+                (kinematics.Shape.Forces { normal: 1.0, lateral: 0.0, roll: 2.0 }, math.DVec3.new(0.0,0.0,2.0),
+                    math.DVec3.new(0.0,0.0,-v/2.0), math.DQuat { x: 0.0, y: 0.0, z: -0.5f64.sin(), w: 0.5f64.cos() })
+            } else {
+                // Local XYZ map to world YZX. Gravity compensation is local +X.
+                // The turn axis (2,1,0)/sqrt(5) bends forward toward world (0,-1,2).
+                s.rotation = math.DQuat { x: 0.5, y: 0.5, z: 0.5, w: 0.5 }
+                let k = 5.0f64.sqrt()
+                let bend = 8.0*(1.0-(k/2.0).cos())/5.0
+                let a = (k/4.0).cos()/2.0
+                let b = dir*(k/4.0).sin()/(2.0*k)
+                (kinematics.Shape.Forces { normal: 2.0, lateral: 0.0, roll: 0.0 }, math.DVec3.new(2.0*dir,dir,0.0),
+                    math.DVec3.new(-v*(k/2.0).sin()/k,-bend,2.0*bend), math.DQuat { x: a+b, y: a+3.0*b, z: a-b, w: a-3.0*b })
+            }
+            let step = kinematics.Intent { shape, energy: .Driven { target: v, accel: 1.0 } }
+            let code = if dir > 0.0 { 1+i } else { 4+i }
+            let p = try { kinematics.evaluate_prefix(1.0,s,[step],2.0,c)? } catch { _ => return code }
+            if !(p.verdict is .Complete && p.accepted.len() == 1) { return code+10 }
+            let row = p.accepted[0]
+            if row.input.omega != omega || kinematics.acceleration(row.end.rotation,row.input) != 0.0 { return code+20 }
+            if row.end.speed != v || row.end.distance != v/2.0 || !(row.end.position.sub(pos).length() <= 1e-9) { return code+30 }
+            let r = row.end.rotation
+            let sign = if r.w < 0.0 { -1.0f64 } else { 1.0f64 }
+            let xyz = math.DVec3.new(r.x-sign*q.x,r.y-sign*q.y,r.z-sign*q.z)
+            if !(xyz.length().hypot(r.w-sign*q.w) <= 1e-9) { return code+40 }
+        }
+    }
+    0
+}
+
+test "driven force arcs and heartline roll in both directions" { assert force_arcs() == 0 }
+
 // Every incoming speed rounds to the force floor. Exact 5.01 as decoded
 // is below 501/100; 5.125 is exact. On level track a free tick loses
 // mu*g/100, strictly positive even when the loss itself rounds to zero.
