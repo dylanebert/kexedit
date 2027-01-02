@@ -258,7 +258,7 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
         .Rates(w) => w,
         .Geometry(curvature) => {
             let .Driven { target, .. } = energy else { fail .GeometryCruise }
-            if !v.is_finite() || v <= 0.0 || target != v { fail .GeometryCruise }
+            if !v.is_finite() || v <= 0.0 || target != v || arrival.tail != 0.0 || arrival.below { fail .GeometryCruise }
             curvature.scale(v)
         },
         .Forces { normal, lateral, roll } => {

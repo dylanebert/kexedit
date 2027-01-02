@@ -68,6 +68,29 @@ pub fn ramp() -> u64 {
 
 test "drive ramp captures, holds, brakes and reads each limit" { assert ramp() == 0 }
 
+// Decoded 5.03 exceeds 503/100. Braking by 3/100 leaves a
+// positive gap of 7 * 2^-48 in acceleration units, not a cruise.
+@export("checkCruiseEntry")
+pub fn cruise_entry() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    for exact in [false,true] {
+        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: if exact { 5.125 } else { 5.03 }, distance: 0.0 }
+        let energy = kinematics.Energy.Driven { target: 5.0, accel: if exact { 12.5 } else { 3.0 } }
+        let brake = kinematics.Intent { shape: .Rates(zero), energy }
+        let roll = kinematics.Intent { shape: .Geometry(math.DVec3.new(0.0,0.0,0.5)), energy }
+        let p = try { kinematics.evaluate_prefix(2.0,s,[brake,roll],100.0,c)? } catch {
+            kinematics.EvaluationError.GeometryCruise => { if exact { return 1 }; continue },
+            _ => return 2
+        }
+        if !exact || p.accepted.len() != 2 { return 3 }
+        if p.accepted[1].input.a != 0.0 || p.accepted[1].input.omega.z != 2.5 { return 4 }
+    }
+    0
+}
+
+test "geometry requires cruise before the hold, not rounded target equality" { assert cruise_entry() == 0 }
+
 // Decoded 5.01 is 5 + 11258999068426 / 2^50. After braking,
 // reaching 5 on the next hold requires exactly 3 * 2^-47 m/s².
 @export("checkCapture")
