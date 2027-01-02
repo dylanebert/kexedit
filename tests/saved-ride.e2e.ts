@@ -242,7 +242,7 @@ test("body-rate inputs have different labels from the observed loads", async ({ 
     await page.locator('[data-shell-ready="true"]').waitFor();
     const labels = page.locator(".timeline-lane-label");
     const toggle = page.getByRole("button", { name: "Observed motion" });
-    const ride = readFileSync("oracle/rust-core/canonical/manual.kex", "utf8");
+    const ride = readFileSync("tests/canonical/manual.kex", "utf8");
     await page.evaluate(text => window.kexedit!.openRide(text), ride);
     await expect(labels).toHaveText(["Pitch rate", "Yaw rate", "Roll", "Velocity"]);
     await expect(page.getByRole("button", { name: "Pitch rate samples" })).toHaveAttribute("title", "Pitch rate");

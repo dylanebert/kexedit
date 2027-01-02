@@ -4,7 +4,7 @@ type Key = { tick: number; value: number; ease: string };
 export type StraightRide = Pick<BodyRateDocument, "initial" | "constants"> & {
     spans: ({ end: number } & Record<"normal" | "lateral" | "roll" | "accel" | "target", Key[]>)[];
 };
-export const straight: StraightRide = await Bun.file(new URL("../../oracle/rust-core/canonical/straight.kex", import.meta.url)).json();
+export const straight: StraightRide = await Bun.file(new URL("../../tests/canonical/straight.kex", import.meta.url)).json();
 
 /** Brake from 6 to 4 m/s in the last accepted step, below the force floor. */
 export function refuseAt(tick: number): StraightRide {

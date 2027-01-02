@@ -4,7 +4,7 @@ Agreement with a previous build verifies compatibility. To check the physics, co
 
 | Claim | Independent evidence | Limit |
 |---|---|---|
-| Resolved rates and acceleration produce the expected motion | [Native and unshared WASM release traces](../pkg/traces/trace.blood) check every full f64 state against straight, circular, accelerating-turn and helix solutions and a separate RK4 integration | The [absolute error bounds and convergence test](../oracle/rust-core/convergence.md) apply to their stated signals and durations, not every ride |
+| Resolved rates and acceleration produce the expected motion | [Native and unshared WASM release traces](../pkg/traces/trace.blood) check every full f64 state against straight, circular, accelerating-turn and helix solutions and a separate RK4 integration | The [absolute error bounds and convergence test](convergence.md) apply to their stated signals and durations, not every ride |
 | Forces and losses have the intended signs, offsets and units | [Forward and reverse force arcs](../pkg/traces/launch.blood#L45) and [per-tick and cumulative work](../pkg/traces/coast.blood#L96) check the policy against independently calculated loads and energy changes | Energy balance verifies the chosen loss model, not its coefficients on a real train |
 | A packed trajectory preserves the motion | [Publication checks](../pkg/traces/publication_trace.blood) compare rows with a quarter-roll solution and verify that failed publication leaves the destination untouched | Correct packing cannot establish the underlying equations |
 

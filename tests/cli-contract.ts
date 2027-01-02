@@ -721,7 +721,7 @@ function checkListInsertion(ride: string, location: string[], live: boolean) {
 
 function checkFileReads() {
     for (const name of ["straight", "retime", "body-rates", "geometric-handoff", "first-drop", "manual"]) {
-        const pin = readFileSync(join(root, `oracle/rust-core/canonical/${name}.kex`), "utf8");
+        const pin = readFileSync(join(root, `tests/canonical/${name}.kex`), "utf8");
         const doc = JSON.parse(pin);
         delete doc.kex;
         const shuffled = JSON.stringify(doc, (_, v) => v && typeof v === "object" && !Array.isArray(v)
@@ -832,7 +832,7 @@ async function checkContract() {
 
         writeFileSync(join(cwd, "bad.kex"), "{");
         diagnostic(["solve", "bad.kex"], 1, /malformed JSON/i);
-        const broken = JSON.parse(readFileSync(join(root, "oracle/rust-core/canonical/straight.kex"), "utf8"));
+        const broken = JSON.parse(readFileSync(join(root, "tests/canonical/straight.kex"), "utf8"));
         broken.spans[0].normal.push({ tick: 25, value: -1e308, ease: "hold" });
         writeFileSync(join(cwd, "evaluation-error.kex"), JSON.stringify(broken));
         diagnostic(["solve", "evaluation-error.kex"], 2, /forces: nonfinite angular rate/i);

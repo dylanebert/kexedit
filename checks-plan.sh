@@ -5,16 +5,16 @@ select_local_checks() {
     while IFS= read -r -d '' path; do
         case "$path" in
             checks-plan.sh|tests/check-selection.sh) ;;
-            README.md|CONTRIBUTING.md|AGENTS.md|docs/*.md|oracle/rust-core/*.md) ;;
+            README.md|CONTRIBUTING.md|AGENTS.md|docs/*.md) ;;
             pkg/kexedit/*.blood) cli=native-cli ;;
             src/authoring/view-wasm.ts|src/view-scene.check.ts) view=view-wasm; static=static ;;
             pkg/viewer/*.blood) view=view-wasm ;;
             pkg/solver/*.blood|tests/solve-streams.py|src/authoring/shuttle.kex) workers=blood-workers ;;
             workspace.blood|package.lock|pkg/*/*.blood|src/authoring/flat-turn.kex|src/authoring/first-drop.kex|tests/resolved-march/*) core=blood-core ;;
             docs/driven-preview.kex|src/authoring/pullout.kex|scripts/build-native-cli.sh|bin/kexedit|tests/file-edit.py|tests/live-session.py|tests/native-documents.check.ts) cli=native-cli ;;
-            scripts/build-view-wasm.sh|tests/blood-view.check.ts|oracle/rust-core/view-wasm.check.ts|oracle/rust-core/*motion-reference.jsonl|oracle/rust-core/saved-ride-release-reference.jsonl) view=view-wasm ;;
-            oracle/rust-core/canonical/*) cli=native-cli ;;
-            src/*.ts|src/*.svelte|src/*.css|tests/*.ts|oracle/*.ts|\
+            scripts/build-view-wasm.sh|tests/blood-view.check.ts|tests/viewer/*) view=view-wasm ;;
+            tests/canonical/*) cli=native-cli ;;
+            src/*.ts|src/*.svelte|src/*.css|tests/*.ts|\
             vite.config.ts|playwright.config.ts|index.html|package.json|bun.lock|bunfig.toml|tsconfig.json) static=static ;;
             *) selection=selection; static=static ;;
         esac
@@ -49,7 +49,7 @@ select_checks() {
             case "$path" in
                 docs/driven-preview.kex|src/authoring/pullout.kex|\
                 docs/cli-contract.md|tests/cli-contract.ts|tests/cli-contract-results.json|tests/native-documents.check.ts|\
-                oracle/rust-core/canonical/*.kex|\
+                tests/canonical/*.kex|\
                 tests/native-cli.ts|scripts/native-inspection.ts|\
                 src/authoring/first-drop.kex|src/authoring/geometric-handoff.kex|\
                 scripts/build-native-cli.sh|scripts/windows_blood.py|tests/native-windows.ps1|tests/file-edit.py) windows=native-windows ;;
@@ -96,11 +96,11 @@ select_checks() {
         esac
         case "$path" in
             src/authoring/first-drop.kex|\
-            oracle/rust-core/canonical/*.kex|\
+            tests/canonical/*.kex|\
             tests/native-cli.ts) native_cli=native-cli ;;
         esac
         case "$path" in
-            src/authoring/stalled.kex|oracle/rust-core/canonical/straight.kex) workers=blood-workers ;;
+            src/authoring/stalled.kex|tests/canonical/straight.kex) workers=blood-workers ;;
         esac
         # Archive inputs also feed the editor.
         case "$path" in
@@ -119,10 +119,8 @@ select_checks() {
                 native_cli=native-cli; application=application; browser=browser ;;
             tests/native-host-view.ts|src/capture/presentation-companion.ts|src/capture/capture.ts|tests/native-windows.ps1|scripts/windows_blood.py) ;;
             checks-plan.sh|tests/check-selection.sh) ;; # contracts are scheduled by checks.sh
-            README.md|docs/*.md|CONTRIBUTING.md|AGENTS.md|\
-            oracle/rust-core/*.md) ;;
-            oracle/rust-core/view-wasm.check.ts|src/view-scene.check.ts|tests/blood-view.check.ts|\
-            oracle/rust-core/*motion-reference.jsonl|oracle/rust-core/saved-ride-release-reference.jsonl) view_wasm=view-wasm ;;
+            README.md|docs/*.md|CONTRIBUTING.md|AGENTS.md) ;;
+            tests/viewer/*|src/view-scene.check.ts|tests/blood-view.check.ts) view_wasm=view-wasm ;;
             src/authoring/view-module-headless.ts) application=application; gpu=gpu ;;
             src/authoring/view-*.ts|scripts/build-view-wasm.sh) application=application; gpu=gpu; browser=browser ;;
             src/testing/legacy-ride.ts|src/testing/sampled-ride.ts|src/testing/*-scene.ts) application=application; gpu=gpu ;;
@@ -130,9 +128,9 @@ select_checks() {
             tests/preload.ts) core=blood-core; application=application; gpu=gpu ;;
             src/authoring/preload.ts) printf '%s\n' "$all"; return ;;
             tests/resolved-march/*) core=blood-core; focus=focus ;;
-            oracle/rust-core/canonical/straight.kex) application=application; gpu=gpu ;;
-            oracle/rust-core/canonical/manual.kex) browser=browser ;;
-            oracle/rust-core/canonical/*) ;;
+            tests/canonical/straight.kex) application=application; gpu=gpu ;;
+            tests/canonical/manual.kex) browser=browser ;;
+            tests/canonical/*) ;;
             src/*.gpu.test.ts) application=application; gpu=gpu ;;
             src/trajectory/*.test.ts|src/path/*.test.ts) focus=focus ;;
             src/*.test.ts) application=application ;;

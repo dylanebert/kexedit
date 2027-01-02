@@ -10,7 +10,7 @@ function check(id: string, field: string, actual: unknown, expected: unknown) {
 }
 
 const root = join(import.meta.dir, "..");
-const canonical = (name: string) => join(root, "oracle/rust-core/canonical", `${name}.kex`);
+const canonical = (name: string) => join(root, "tests/canonical", `${name}.kex`);
 const text = (file: string) => readFileSync(file, "utf8");
 function run(...args: string[]) {
     const result = Bun.spawnSync([cli, ...args]);

@@ -150,7 +150,7 @@ case "${1:-}" in
                     bun test --path-ignore-patterns '**/*.gpu.test.ts' ;;
                 view-wasm)
                     build_view
-                    bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts ./tests/blood-view.check.ts ;;
+                    bun test ./tests/viewer/view-wasm.check.ts ./src/view-scene.check.ts ./tests/blood-view.check.ts ;;
                 blood-core)
                     blood test --release --engine native
                     mkdir -p "$stage"

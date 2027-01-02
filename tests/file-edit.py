@@ -138,7 +138,7 @@ with tempfile.TemporaryDirectory() as scratch:
     assert ride.read_bytes() == original
     for data, ops, reason in [
         (b'{', edit, b'malformed JSON'),
-        ((repo / 'oracle/rust-core/canonical/manual.kex').read_bytes(), edit, b'requires a version 5 ride'),
+        ((repo / 'tests/canonical/manual.kex').read_bytes(), edit, b'requires a version 5 ride'),
         (original, edit[:-1] + b',' + edit[1:], b'op 1'),
         (original, b'[{"p":[],"p":[]}]', b'duplicate JSON member'),
     ]:

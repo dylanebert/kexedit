@@ -16,7 +16,7 @@ def invoke(data, *args, status=0, warning=b''):
 
 
 # Level driven cruise along -Z, 25 m/s at 100 Hz: every station is dyadic.
-ride = json.loads((root / 'oracle/rust-core/canonical/straight.kex').read_bytes())
+ride = json.loads((root / 'tests/canonical/straight.kex').read_bytes())
 span = ride['spans'][0]
 ride['initial']['speed'] = span['target'][0]['value'] = 25
 origin = ride['initial']['position'] = [2000000.01, -2000000.02, 1e16]

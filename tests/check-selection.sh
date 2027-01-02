@@ -70,7 +70,7 @@ expect "$hosted_full" --hosted missing HEAD
 expect "$hosted_full" --hosted "$base" missing
 put docs/notes.md changed
 put README.md
-put oracle/rust-core/convergence.md
+put docs/convergence.md
 docs=$(commit)
 expect '' "$selector" "$docs"
 expect '' --hosted "$selector" "$docs"
@@ -101,10 +101,10 @@ git rm -q pkg/saved/lib.blood
 deletion=$(commit)
 shared='blood-core blood-workers native-cli view-wasm application native-presentation gpu browser runtime-package'
 expect "$shared" "$rename" "$deletion"
-put oracle/rust-core/v6-motion-reference.jsonl
+put tests/viewer/v6-motion-reference.jsonl
 sampled=$(commit)
 expect 'view-wasm' "$deletion" "$sampled"
-put oracle/rust-core/v1-v4-motion-reference.jsonl
+put tests/viewer/v1-v4-motion-reference.jsonl
 saved=$(commit)
 expect 'view-wasm' "$sampled" "$saved"
 put pkg/kinematics/march.blood
@@ -295,7 +295,7 @@ put src/authoring/view-wasm.ts
 view_binding=$(commit)
 expect 'view-wasm application gpu browser' "$view_source" "$view_binding"
 expect_local 'view-wasm static' "$view_source" "$view_binding"
-put oracle/rust-core/view-wasm.check.ts
+put tests/viewer/view-wasm.check.ts
 view_oracle=$(commit)
 expect 'view-wasm' "$view_binding" "$view_oracle"
 
@@ -318,10 +318,10 @@ view_input src/testing/sampled-ride.ts 'application gpu'
 view_input src/timeline/lanes.ts 'view-wasm application gpu browser'
 view_input src/timeline/observations.ts 'view-wasm application gpu browser'
 view_input src/trajectory/motion-types.ts 'blood-core view-wasm application gpu browser'
-view_input oracle/rust-core/v1-v4-motion-reference.jsonl 'view-wasm'
-view_input oracle/rust-core/v5-motion-reference.jsonl 'view-wasm'
-view_input oracle/rust-core/v6-motion-reference.jsonl 'view-wasm'
-view_input oracle/rust-core/saved-ride-release-reference.jsonl 'view-wasm'
+view_input tests/viewer/v1-v4-motion-reference.jsonl 'view-wasm'
+view_input tests/viewer/v5-motion-reference.jsonl 'view-wasm'
+view_input tests/viewer/v6-motion-reference.jsonl 'view-wasm'
+view_input tests/viewer/saved-ride-release-reference.jsonl 'view-wasm'
 view_input scripts/build-view-wasm.sh 'view-wasm application gpu browser'
 view_build_driver=$previous
 view_input tests/blood-view.check.ts view-wasm
@@ -366,9 +366,9 @@ unknown_runtime=$(commit)
 expect "$hosted_full" --hosted "$previous" "$unknown_runtime"
 expect_local 'selection static' "$previous" "$unknown_runtime"
 previous=$unknown_runtime
-view_input oracle/rust-core/canonical/first-drop.kex 'native-cli'
-host_input oracle/rust-core/canonical/manual.kex 'native-cli browser' native-windows
-view_input oracle/rust-core/canonical/straight.kex 'blood-workers native-cli application gpu'
+view_input tests/canonical/first-drop.kex 'native-cli'
+host_input tests/canonical/manual.kex 'native-cli browser' native-windows
+view_input tests/canonical/straight.kex 'blood-workers native-cli application gpu'
 view_input src/authoring/stalled.kex 'blood-workers application gpu browser'
 host_input scripts/build-native-cli.sh 'native-cli application native-presentation browser' native-windows
 host_input bin/kexedit 'native-cli application native-presentation browser' ''
@@ -475,7 +475,7 @@ for route in "$(bash "$runner" plan "$view_base" "$view_source")" \
     "$(bash "$runner" plan "$view_oracle" "$view_scene_input")" \
     "$(bash "$runner" plan "$view_build_driver" "$view_check")" "$(bash "$runner" plan)"; do
     commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $route)
-    check='bun test ./oracle/rust-core/view-wasm.check.ts ./src/view-scene.check.ts ./tests/blood-view.check.ts'
+    check='bun test ./tests/viewer/view-wasm.check.ts ./src/view-scene.check.ts ./tests/blood-view.check.ts'
     if [[ $(grep -Fxc "$check" <<< "$commands") != 1 ]]; then
         printf 'View WASM route [%s] must run once: %s\n' "$route" "$check" >&2
         exit 1

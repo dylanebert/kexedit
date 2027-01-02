@@ -1,6 +1,6 @@
 # Absolute error budget for the varying-intent fixture
 
-The [resolved-march fixture](../../pkg/traces/trace.blood) starts at 10 m/s, runs for `T = 2 s`, and holds angular rate and acceleration at each tick midpoint. Let `h = 1/rate`. Apply the bounds to each unpacked tick by using elapsed time instead of `T`, while retaining the full-fixture speed cap and the numerical reserve. There is no binary32 packing allowance.
+The [resolved-march fixture](../pkg/traces/trace.blood) starts at 10 m/s, runs for `T = 2 s`, and holds angular rate and acceleration at each tick midpoint. Let `h = 1/rate`. Apply the bounds to each unpacked tick by using elapsed time instead of `T`, while retaining the full-fixture speed cap and the numerical reserve. There is no binary32 packing allowance.
 
 Taking the Euclidean norm of the componentwise sinusoid amplitude bounds gives:
 
