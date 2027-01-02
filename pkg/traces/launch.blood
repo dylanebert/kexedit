@@ -68,6 +68,70 @@ pub fn ramp() -> u64 {
 
 test "drive ramp captures, holds, brakes and reads each limit" { assert ramp() == 0 }
 
+@export("checkCruiseGuards")
+pub fn cruise_guards() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let shape = kinematics.Shape.Geometry(math.DVec3.new(0.25,0.5,-0.5))
+    let speeds = [0.0f64,-1.0,std.f64.INFINITY,std.f64.NAN,1.0,1.0,5.0]
+    for i in 0..speeds.len() {
+        let speed = speeds[i]
+        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed, distance: 0.0 }
+        let target = if i == 4 { std.f64.from_bits(speed.to_bits()+1) } else { speed }
+        let energy: kinematics.Energy = if i == 5 { .Free } else { .Driven { target, accel: 1.0 } }
+        let steps = Vec.new<kinematics.Intent>()
+        // The final approach loses positive speed even though mu*g itself
+        // underflows. A zero numeric remainder cannot establish cruise.
+        if i == 6 { steps.push(kinematics.Intent { shape: .Rates(zero), energy: .Free }) }
+        steps.push(kinematics.Intent { shape, energy })
+        let c = kinematics.Constants { g: 0.25, mass: 1.0, heart_to_com: 0.0, friction: 5e-324, drag: 0.0 }
+        let accepted = Vec.new<kinematics.Accepted>()
+        let _result = try { kinematics.march(s,steps,2.0,c,mut accepted)? } catch {
+            kinematics.EvaluationError.GeometryCruise => { if accepted.len()+1 != steps.len() { return 10+i }; continue },
+            _ => return 20+i
+        }
+        return 1+i
+    }
+    0
+}
+
+test "only finite forward driven cruise accepts geometry" { assert cruise_guards() == 0 }
+
+// Integrate Rodrigues' formula about n=(1,2,2)/3 at 1.5 rad/s.
+// For F=(0,0,-1), n(n.F)=(-2,-4,-4)/9 and n cross F=(-2,1,0)/3.
+@export("checkHelix")
+pub fn helix() -> u64 {
+    let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed: 2.0, distance: 0.0 }
+    let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let omega = math.DVec3.new(0.5,1.0,-1.0)
+    for geometry in [true,false] {
+        let shape: kinematics.Shape = if geometry { .Geometry(math.DVec3.new(0.25,0.5,-0.5)) } else { .Rates(omega) }
+        let step = kinematics.Intent { shape, energy: .Driven { target: 2.0, accel: 1.0 } }
+        let p = try { kinematics.evaluate_prefix(3.0,s,[step,step,step],2.0,c)? } catch { _ => return 1 }
+        if !(p.verdict is .Complete && p.accepted.len() == 3) { return 2 }
+        for i in 0..3 {
+            let row = p.accepted[i]
+            let code = if geometry { 10+i } else { 50+i }
+            let t = (i+1).to_f64()/2.0
+            let angle = 1.5*t
+            let sine = angle.sin()/1.5
+            let cross = (1.0-angle.cos())/4.5
+            let along = (t-sine)/9.0
+            let pos = math.DVec3.new(-2.0*along-2.0*cross,-4.0*along+cross,-4.0*along-sine).scale(2.0)
+            if row.input.omega != omega || kinematics.acceleration(row.end.rotation,row.input) != 0.0 { return code }
+            if row.end.speed != 2.0 || row.end.distance != 2.0*t { return code+10 }
+            if !(row.end.position.sub(pos).length() <= 1e-9) { return code+20 }
+            let q = row.end.rotation
+            let sign = if q.w < 0.0 { -1.0f64 } else { 1.0f64 }
+            let d = sign*(angle/2.0).sin()/3.0
+            let xyz = math.DVec3.new(q.x-d,q.y-2.0*d,q.z-2.0*d)
+            if !(xyz.length().hypot(q.w-sign*(angle/2.0).cos()) <= 1e-9) { return code+30 }
+        }
+    }
+    0
+}
+
+test "geometry and rates integrate the same analytic helix" { assert helix() == 0 }
+
 // Decoded 5.03 exceeds 503/100. Braking by 3/100 leaves a
 // positive gap of 7 * 2^-48 in acceleration units, not a cruise.
 @export("checkCruiseEntry")
