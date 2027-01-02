@@ -575,12 +575,10 @@ function checkSharp(location: string[]) {
     text(["sample", ...location, "2"], "sample step: expected an integer in [0, 2)\n", 1);
     text(["sample", ...location, "-1"], "sample step: expected a nonnegative integer\n", 1);
 
-    for (const [tick, expectedNormal] of [[0, 1], [1, 1], [2, 1 + Math.cos(0.01)]]) {
-        // Flat 1g needs no pitch. At the start of step 1, 2g needs an extra
-        // 10 m/s² at 10 m/s: 1 rad/s for 10 ms. At arrival the centripetal
-        // term is still 1g, but the gravity projection is cos(0.01) g.
-        // Speed and rate are exact in f32. In 1 - 2*qx² the f32 packing
-        // error of qx = sin(0.005) is at most 2^-32, giving < 5e-12 in g.
+    // At 10 m/s the extra 1g needs 1 rad/s for 10 ms. The arriving
+    // frame denotes the angle of the packed pair, independent of norm.
+    const pitch = 2 * Math.atan2(Math.fround(Math.sin(0.005)), Math.fround(Math.cos(0.005)));
+    for (const [tick, expectedNormal] of [[0, 1], [1, 1], [2, 1 + Math.cos(pitch)]]) {
         const { label, output } = run(["observe", ...location, String(tick)]);
         const { observation, ...boundary } = parseObserve(output);
         assert.deepEqual(boundary, { length: 2, endTick: 2, endReason: "complete", refusal: null, tick, offsetMeters: 0 }, label);

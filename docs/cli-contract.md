@@ -116,16 +116,16 @@ Example: kexedit solve drop.kex
 $ kexedit solve drop.kex
 Verdict: complete
 Ticks: 650 of 650
-Signed distance [m]: 159.58270263671875
+Signed distance [m]: 159.58273315429688
 Height [m]: min -91.7587890625 @595 max 0 @0
 Speed [m/s]: min 6.699999809265137 @0 max 42.95576095581055 @595
-Normal [g]: min -0.5173187853334096 @276 max 4.597305746610901 @579
+Normal [g]: min -0.51731881407992 @276 max 4.597305746722222 @579
 Lateral [g]: min 0 @0 max 0 @0
-Position [m]: 0 -86.9980239868164 -105.8514633178711
+Position [m]: 0 -86.9980239868164 -105.85150146484375
 Rotation [xyzw]: 0.19884876906871796 0 0 0.9800301790237427
 Omega [rad/s]: 0.6182672381401062 0 0
 End speed [m/s]: 41.85440444946289
-End acceleration [m/s²]: -3.7955503463745117
+End acceleration [m/s²]: -3.8235023021698
 ```
 
 ```console
@@ -206,9 +206,9 @@ Ticks: 650 of 650
 Observation: realized
 Observation tick: 325
 Offset [m]: 0
-Normal [g]: -0.25922087270271854
+Normal [g]: -0.2592208822929373
 Lateral [g]: 0
-Longitudinal [g]: -0.00021868705852265844
+Longitudinal [g]: 3.358408361693167e-8
 Roll rate [rad/s]: 0
 Speed [m/s]: 23.770206451416016
 ```

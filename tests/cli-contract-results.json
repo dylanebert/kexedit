@@ -10,18 +10,18 @@
     "endReason": "complete",
     "endTick": 650,
     "endpoint": {
-      "position": [0, -86.9980239868164, -105.8514633178711],
+      "position": [0, -86.9980239868164, -105.85150146484375],
       "rotation": [0.19884876906871796, 0, 0, 0.9800301790237427],
       "speed": 41.85440444946289,
-      "distance": 159.58270263671875,
+      "distance": 159.58273315429688,
       "omega": [0.6182672381401062, 0, 0],
-      "a": -3.7955503463745117
+      "a": -3.8235023021698
     },
     "refusal": null,
     "extremes": {
       "height": {"min": {"value": -91.7587890625, "tick": 595}, "max": {"value": 0, "tick": 0}},
       "speed": {"min": {"value": 6.699999809265137, "tick": 0}, "max": {"value": 42.95576095581055, "tick": 595}},
-      "normal": {"min": {"value": -0.5173187853334096, "tick": 276}, "max": {"value": 4.597305746610901, "tick": 579}},
+      "normal": {"min": {"value": -0.51731881407992, "tick": 276}, "max": {"value": 4.597305746722222, "tick": 579}},
       "lateral": {"min": {"value": 0, "tick": 0}, "max": {"value": 0, "tick": 0}}
     }
   },
@@ -38,5 +38,5 @@
       "lateral": {"min": {"value": 0, "tick": 0}, "max": {"value": 0, "tick": 0}}
     }
   },
-  "observation": {"lateral": 0, "normal": -0.25922087270271854, "longitudinal": -0.00021868705852265844, "rollRadPerSecond": 0, "speedMps": 23.770206451416016}
+  "observation": {"lateral": 0, "normal": -0.2592208822929373, "longitudinal": 3.358408361693167e-8, "rollRadPerSecond": 0, "speedMps": 23.770206451416016}
 }
