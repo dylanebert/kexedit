@@ -166,6 +166,11 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
             }
             arrival.pending += 1
         }
+        let drag = k*v.abs()
+        // Either division or multiplication can overflow even though
+        // the quotient speed and net acceleration are both finite.
+        let exact_drag = level && rate == 100.0 && c.friction == 0.0
+        let overflow = exact_drag && !drag.is_finite()
         let grade = c.g*rise
         accumulate(mut arrival.parts,-grade)
         accumulate(mut arrival.parts,-c.g.fma(rise,-grade))
@@ -174,28 +179,30 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
             accumulate(mut arrival.parts,(-dir*c.friction).fma(load,coulomb))
             accumulate(mut arrival.parts,-dir*c.friction*load_tail(normal,lateral,load))
         }
-        let drag = k*v.abs()
-        let divisor = rate+drag
-        rebase(mut arrival.parts,v,0.0,rate)
-        let u = remainder(arrival.parts)/divisor
-        rebase(mut arrival.parts,0.0,u,rate)
-        if k != 0.0 {
-            let low = k.fma(v.abs(),-drag) + k*dir*(tail/rate)
-            rebase(mut arrival.parts,0.0,u,drag)
-            accumulate(mut arrival.parts,-u*low)
-            let residual = remainder(arrival.parts)*(rate/divisor)
-            arrival.parts.clear()
-            arrival.parts.push(residual)
+        let speed = 0.0f64
+        if !overflow {
+            let divisor = rate+drag
+            rebase(mut arrival.parts,v,0.0,rate)
+            let u = remainder(arrival.parts)/divisor
+            rebase(mut arrival.parts,0.0,u,rate)
+            if k != 0.0 {
+                let low = k.fma(v.abs(),-drag) + k*dir*(tail/rate)
+                rebase(mut arrival.parts,0.0,u,drag)
+                accumulate(mut arrival.parts,-u*low)
+                let residual = remainder(arrival.parts)*(rate/divisor)
+                arrival.parts.clear()
+                arrival.parts.push(residual)
+            }
+            speed = corrected(mut arrival.parts,u,rate)
+            arrival.below = short && rise == 0.0 && v.abs() == 5.0 && speed == v
         }
-        let speed = corrected(mut arrival.parts,u,rate)
-        arrival.below = short && rise == 0.0 && v.abs() == 5.0 && speed == v
-        if level && (speed.abs() == 5.0 || speed.abs() <= std.f64.EPSILON*v.abs()) {
-            if rate == 100.0 && c.friction == 0.0 {
+        if overflow || (level && (speed.abs() == 5.0 || speed.abs() <= std.f64.EPSILON*v.abs())) {
+            if exact_drag {
                 let ratio = coast_ratio(mut arrival,c,v)
                 speed = report_ratio(mut arrival,ratio)
             } else { speed = drag_speed(mut arrival,rate,c,dir) }
         }
-        (speed,(-drag).fma(speed,-coulomb))
+        (speed,if overflow { (speed-v)*rate } else { (-drag).fma(speed,-coulomb) })
     } else {
         arrival = Arrival {}
         let work = Work {

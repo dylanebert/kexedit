@@ -373,6 +373,15 @@ fn drag_decisions() -> u64 {
     // After 100/(10+d), add d then brake by 10. The survivor is
     // d²/(10+d), not rest. A single rounded quotient residual loses it.
     let fast = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 10.0, distance: 0.0 }
+    // Neither d/m nor dV/m need fit. The exact endpoint remains
+    // positive and the acceleration rounds to -1000, not NaN.
+    for mass in [1.0f64,1e-310] {
+        let huge = kinematics.Constants { g: 10.0, mass, heart_to_com: 0.0, friction: 0.0, drag: if mass == 1.0 { 1e308 } else { 1.0 } }
+        let run = try { kinematics.evaluate_prefix(2.0,fast,[coast,force],100.0,huge,true)? } catch { _ => return 22 }
+        if !(run.verdict is .UnsatisfiableSpeedMagnitude { tick: 1,.. } && run.accepted.len() == 1) { return 23 }
+        let step = run.accepted[0]
+        if !(step.end.speed > 0.0 && step.input.a == -1000.0 && step.end.distance == 0.05) { return 24 }
+    }
     let trim = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 500.0 } }
     let shifted = try { kinematics.evaluate_prefix(3.0,fast,[coast,trim,force],100.0,faint,true)? } catch { _ => return 15 }
     if !(shifted.verdict is .UnsatisfiableSpeedMagnitude { tick: 2,.. } && shifted.accepted.len() == 2) { return 16 }
