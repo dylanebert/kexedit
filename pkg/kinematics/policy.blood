@@ -284,16 +284,31 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
             // Include the incoming remainder before deciding whether the
             // constant rolling loss leaves a strictly moving endpoint.
             let q = s.rotation
-            if c.drag == 0.0 && q.x == 0.0 && q.z == 0.0 && omega.x == 0.0 && omega.y == 0.0 && omega.z == 0.0 {
+            if q.x == 0.0 && q.z == 0.0 && omega.x == 0.0 && omega.y == 0.0 && omega.z == 0.0 {
                 if v == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
                 let loss = c.friction*c.g
                 let a = -sign(v)*loss
                 let short = arrival.below || (arrival.tail == 0.0 && c.friction > 0.0 && c.g > 0.0)
                 arrival.tail = arrival.tail - sign(v)*c.friction.fma(c.g,-loss)
-                let speed = compensated(v,v+a/rate,a,rate,mut arrival)
+                let k = c.drag/c.mass
+                let (speed,specific) = if k == 0.0 {
+                    (compensated(v,v+a/rate,a,rate,mut arrival),a)
+                } else {
+                    // (r + k|V|)u = rV + a, with V = v + tail/r.
+                    // Cancel rolling work before adding the incoming tail.
+                    let gain = v.fma(rate,a)
+                    let net = gain+arrival.tail
+                    let drag = k*v.abs()
+                    let divisor = rate+drag
+                    let u = net/divisor
+                    let low = add_tail(rate,drag,divisor) + k.fma(v.abs(),-drag) + k*sign(v)*(arrival.tail/rate)
+                    let residual = (-u).fma(divisor,net) + (add_tail(gain,arrival.tail,net)-u*low)
+                    arrival.tail = residual*(rate/divisor)
+                    (u,(-drag).fma(u,a))
+                }
                 if !(speed*sign(v) > 0.0) { fail .Energy { tick, need: 0.0, have: speed } }
                 arrival.below = short && v.abs() == 5.0 && speed == v
-                (speed,a)
+                (speed,specific)
             } else {
                 arrival = Arrival {}
                 coast(s, omega, t, rate, c, tick)?
