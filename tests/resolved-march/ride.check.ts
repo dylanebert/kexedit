@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
-import { bloodTrace } from "./blood";
+import { TICK_BYTES, TICK_LANES } from "../../src/trajectory/trajectory";
+import { bloodTrace, targets } from "./blood";
 
 const constants = { g: 10, heartToCom: 0, mass: 500, friction: 0, drag: 0 };
 const initial = (speed: number) => ({ position: [1, 2, 3], rotation: [0, 0, 0, 1], speed });
@@ -25,7 +26,13 @@ function brake(v = 100) {
     } };
 }
 
-for (const target of ["native", "wasm"] as const) {
+for (const target of targets) {
+    test(`${target}: Blood tick offsets and stride match the reader schema`, async () => {
+        const layout = await bloodTrace(target, "tickLayout");
+        const offsets = Object.values(TICK_LANES).map(k => k * Float32Array.BYTES_PER_ELEMENT);
+        const mismatch = layout(Float64Array.of(...offsets, TICK_BYTES), new Float64Array(0));
+        assert.equal(mismatch, 0, `mismatched ${[...Object.keys(TICK_LANES), "stride"][mismatch - 1]}`);
+    });
     const trace = await bloodTrace(target, "rideTrace");
     function run(doc: string, ops = "") {
         const bytes = new TextEncoder().encode(doc);

@@ -1,7 +1,6 @@
-import { bloodTrace } from "../../tests/resolved-march/blood";
+import { bloodTrace, targets as observationTargets } from "../../tests/resolved-march/blood";
 import { TICK_FLOATS } from "../../src/trajectory/trajectory";
 import { check } from "./compare";
-import { targets as observationTargets } from "./policy-targets";
 
 export { observationTargets };
 

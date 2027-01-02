@@ -32,24 +32,3 @@ fn store(mut rows: [f64], k: u64, s: kinematics.State) -> () {
     rows[k+7] = s.speed
     rows[k+8] = s.distance
 }
-
-fn decode(src: [f64], start: u64, rail: bool) -> (kinematics.Constants, kinematics.State, Vec<kinematics.Intent>) {
-    let c = kinematics.Constants {
-        g: src[1], heart_to_com: src[2], heart_to_rail: if rail { .Some(src[3]) } else { .None }, friction: src[4], drag: src[5], mass: src[6]
-    }
-    let s = kinematics.State {
-        position: math.DVec3.new(src[7], src[8], src[9])
-        rotation: math.DQuat { x: src[10], y: src[11], z: src[12], w: src[13] }
-        speed: src[14], distance: src[15]
-    }
-    let intents = Vec.new<kinematics.Intent>()
-    for i in 0..((src.len()-start)/7) {
-        let j = start+i*7
-        let v = math.DVec3.new(src[j+1], src[j+2], src[j+3])
-        let shape: kinematics.Shape = if src[j] == 0.0 { .Rates(v) } else if src[j] == 1.0 { .Geometry(v) }
-            else { .Forces { normal: v.x, lateral: v.y, roll: v.z } }
-        let energy: kinematics.Energy = if src[j+4] == 0.0 { .Free } else { .Driven { target: src[j+5], accel: src[j+6] } }
-        intents.push(kinematics.Intent { shape, energy })
-    }
-    (c, s, intents)
-}

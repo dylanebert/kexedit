@@ -113,39 +113,127 @@ pub fn check_rows() -> u64 {
 
 test "row length, finite lanes, quaternion and padding report the first invalid field" { assert check_rows() == 0 }
 
-@export("publicationTrace")
-pub fn publication_trace(src: [f64], mut out: [f64]) -> u32 {
-    let (c, s, intents) = decode(src, 18, src[16] != 0.0)
-    if intents.len() == 0 {
-        out[0] = 1.0
-        return message(mut out, "run intents: expected at least one intent")
+// The consumer supplies the byte offsets and stride from its own schema.
+@export("tickLayout")
+pub fn tick_layout(bytes: [f64], mut unused: [f64]) -> u32 {
+    if bytes.len() != kinematics.OFFSETS.len() { return 10 }
+    for i in 0..bytes.len() {
+        if bytes[i] != 4.0*kinematics.OFFSETS[i].to_f64() { return (i+1).to_u32() }
     }
-    let accepted = Vec.new<kinematics.Accepted>()
-    let verdict = try { kinematics.march(s, intents, src[0], c, mut accepted)? } catch {
-        kinematics.EvaluationError.GeometryCruise => { out[0] = 2.0; return message(mut out, "geometry: only driven forward cruise is supported") },
-        kinematics.EvaluationError.NonfiniteForceRate => { out[0] = 2.0; return message(mut out, "forces: nonfinite angular rate") },
-        kinematics.EvaluationError.Length | kinematics.EvaluationError.Rate => { assert false; return 0 }
-    }
-    let prefix = kinematics.Prefix { length: intents.len(), origin: math.DVec3.new(0.0,0.0,0.0), initial: s, rate: src[0], constants: c, accepted, verdict }
-    let ticks = Vec.filled<f32>(src[17].to_u64()/4, std.f32.from_bits(4294967295))
-    let h = try { kinematics.publish(prefix, .Bits32, mut ticks)? } catch {
-        kinematics.PublicationError { diagnostic } => { out[0] = 3.0; return message(mut out, diagnostic) }
-    }
-    out[1] = h.version.to_f64(); out[2] = h.count.to_f64(); out[3] = h.rate; out[5] = h.end_tick.to_f64()
-    out[6] = h.constants.g; out[7] = h.constants.heart_to_com
-    match h.constants.heart_to_rail { .Some(x) => { out[8] = 1.0; out[9] = x }, .None => {} }
-    out[10] = h.constants.friction; out[11] = h.constants.drag; out[12] = h.constants.mass
-    match prefix.verdict {
-        .Complete => {},
-        .Stalled { tick, need, have } => { out[4] = 1.0; out[14] = tick.to_f64(); out[15] = need; out[16] = have },
-        .UnsatisfiableSpeedMagnitude { tick, need, have } => { out[4] = 2.0; out[14] = tick.to_f64(); out[15] = need; out[16] = have }
-    }
-    out[13] = out[4]
-    out[17] = std.mem.size_of<[f32; 16]>().to_f64()
-    for i in 0..8 {
-        out[18+2*i] = kinematics.OFFSETS[i].to_f64()*4.0
-        out[19+2*i] = (kinematics.OFFSETS[i+1]-kinematics.OFFSETS[i]).to_f64()*4.0
-    }
-    for i in 0..ticks.len() { out[34+i] = ticks[i].to_bits().to_f64() }
     0
 }
+
+// At 2 Hz the drive adds 1, 1/2 and 0 m/s. A quarter roll on
+// the first hold changes orientation but leaves travel along -Z.
+@export("checkPackedDrive")
+pub fn packed_drive() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 1.0, distance: 0.0 }
+    let c = kinematics.Constants { g: 10.0, mass: 500.0, heart_to_com: -1.0, heart_to_rail: .Some(-1.25), friction: 0.03125, drag: 0.0001220703125 }
+    let roll = kinematics.Intent { shape: .Rates(math.DVec3.new(0.0,0.0,std.f64.PI)), energy: .Driven { target: 3.0, accel: 2.0 } }
+    let drive = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 2.5, accel: 2.0 } }
+    let p = try { kinematics.evaluate_prefix(3.0,s,[roll,drive,drive],2.0,c)? } catch { _ => return 1 }
+    let rows = Vec.filled<f32>(65,17.0)
+    let h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
+    if !(p.verdict is .Complete && h.version == 1 && h.count == 4 && h.end_tick == 3 && h.rate == 2.0 && rows[64] == 17.0) { return 3 }
+    let actual = h.constants
+    if actual.g != c.g || actual.mass != c.mass || actual.heart_to_com != c.heart_to_com || actual.heart_to_rail != c.heart_to_rail || actual.friction != c.friction || actual.drag != c.drag { return 4 }
+    let speed = [1.0f32,2.0,2.5,2.5]
+    let distance = [0.0f32,0.75,1.875,3.125]
+    let a = [2.0f32,2.0,1.0,0.0]
+    for i in 0..4 {
+        let w = if i < 2 { std.f64.PI.to_f32() } else { 0.0f32 }
+        let q = 0.5f64.sqrt().to_f32()
+        let z = if i == 0 { 0.0f32 } else { -q }
+        let r = if i == 0 { 1.0f32 } else { q }
+        let expected = [0.0f32,0.0,-distance[i],0.0,0.0,0.0,z,r,speed[i],distance[i],0.0,0.0,w,a[i],0.0,0.0]
+        for k in 0..16 { if rows[16*i+k] != expected[k] { return 10+16*i+k } }
+    }
+    // Banked entry puts gravity compensation on local +X. At speed g,
+    // (normal, 1-lateral, roll) gives distinct pitch, yaw and roll lanes.
+    let bank = kinematics.State { position: zero, rotation: math.DQuat { x: 0.5, y: 0.5, z: 0.5, w: 0.5 }, speed: 10.0, distance: 0.0 }
+    let energy = kinematics.Energy.Driven { target: 10.0, accel: 1.0 }
+    let force = kinematics.Intent { shape: .Forces { normal: 2.0, lateral: -2.0, roll: 4.0 }, energy }
+    let geometry = kinematics.Intent { shape: .Geometry(math.DVec3.new(0.125,-0.25,0.375)), energy }
+    let banked = try { kinematics.evaluate_prefix(2.0,bank,[force,geometry],2.0,c)? } catch { _ => return 80 }
+    let _header = try { kinematics.publish(banked,.Bits64,mut rows)? } catch { _ => return 81 }
+    if rows[26] != 2.0 || rows[27] != 3.0 || rows[28] != 4.0 || rows[42] != 1.25 || rows[43] != -2.5 || rows[44] != 3.75 { return 82 }
+    // Check narrowing and lane order independently of the rotation solver.
+    for i in 1..3 {
+        let state = banked.accepted[i-1].end
+        let q = state.rotation
+        let x = state.position
+        let values = [x.x,x.y,x.z,0.0,q.x,q.y,q.z,q.w,state.speed,state.distance]
+        for k in 0..10 { if rows[i*16+k] != values[k].to_f32() { return 90+k } }
+    }
+    0
+}
+
+test "packed drive pairs each endpoint with its own input and preserves all lanes" { assert packed_drive() == 0 }
+
+@export("checkPackedPrefix")
+pub fn packed_prefix() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 0.0, distance: 0.0 }
+    let c = kinematics.Constants { g: 10.0, mass: 500.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let stop = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 4.0 } }
+    for force in [true,false] {
+        let shape: kinematics.Shape = if force { .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 } } else { .Rates(zero) }
+        let reject = kinematics.Intent { shape, energy: .Free }
+        for count in 1..3 {
+            s.speed = if count == 1 { 0.0 } else { 1.0 }
+            let steps = [stop,reject,stop]
+            let p = try { kinematics.evaluate_prefix((count+1).to_f64(),s,steps[2-count..3],2.0,c)? } catch { _ => return 1 }
+            let rows = Vec.filled<f32>(48,17.0)
+            let h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
+            if h.count != count || h.end_tick != count-1 || h.constants.heart_to_rail != .None { return 3 }
+            if force {
+                if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,need,have } && tick == h.end_tick && need == 5.0 && have == 0.0) { return 4 }
+            } else if !(p.verdict is .Stalled { tick,need,have } && tick == h.end_tick && need == 0.0 && have == 0.0) { return 5 }
+            for i in 0..count {
+                let d = if i == 0 { 0.0f32 } else { 0.25f32 }
+                let v = if i == 0 { s.speed.to_f32() } else { 0.0f32 }
+                let a = if count == 1 { 0.0f32 } else { -2.0f32 }
+                let expected = [0.0f32,0.0,-d,0.0,0.0,0.0,0.0,1.0,v,d,0.0,0.0,0.0,a,0.0,0.0]
+                for k in 0..16 { if rows[16*i+k] != expected[k] { return 10+16*i+k } }
+            }
+            for i in (count*16)..48 { if rows[i] != 17.0 { return 6 } }
+        }
+    }
+    // Even an immediate refusal still publishes the initial row.
+    s.speed = 0.0
+    let invalid = try { kinematics.evaluate_prefix(1.0,s,[kinematics.Intent { shape: .Rates(zero), energy: .Free }],1.0,c)? } catch { _ => return 43 }
+    invalid.initial.distance = -1e40
+    invalid.initial.position.x = 1e40
+    for i in 0..2 {
+        let rows = Vec.filled<f32>(16,17.0)
+        let _header = try { kinematics.publish(invalid,.Bits64,mut rows)? } catch {
+            kinematics.PublicationError { diagnostic } => {
+                let expected = if i == 0 { "trajectory position: tick 0 float 0 is Infinity" } else { "trajectory distance: tick 0 float 9 is -Infinity" }
+                if diagnostic != expected { return 44 }
+                for x in rows { if x != 17.0 { return 45 } }
+                invalid.initial.position.x = 0.0
+                continue
+            }
+        }
+        return 46
+    }
+    // Check the actual destination, not a copy made only on success.
+    let fast = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 1e40, accel: 1e40 } }
+    let late = try { kinematics.evaluate_prefix(2.0,s,[stop,fast],1.0,c)? } catch { _ => return 50 }
+    for size in 47..49 {
+        let rows = Vec.filled<f32>(size,17.0)
+        let _h = try { kinematics.publish(late,.Bits32,mut rows)? } catch {
+            kinematics.PublicationError { diagnostic } => {
+                let expected = if size == 47 { "trajectory ticks: cannot allocate space for count 3" } else { "trajectory position: tick 2 float 2 is -Infinity" }
+                if diagnostic != expected { return 51 }
+                for x in rows { if x != 17.0 { return 52 } }
+                continue
+            }
+        }
+        return 53
+    }
+    0
+}
+
+test "publication writes only accepted rows and leaves failures untouched" { assert packed_prefix() == 0 }

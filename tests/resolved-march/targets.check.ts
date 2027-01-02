@@ -1,8 +1,7 @@
-import { bloodTrace } from "./blood";
+import { bloodTrace, targets } from "./blood";
 import { beforeAll, test } from "bun:test";
 import { check, compare } from "../../oracle/rust-core/compare";
 import { checkOrder, error, flat, helix, initial, inputsAt, truth, varying, varyingBounds } from "../../oracle/rust-core/rk4";
-import { targets } from "../../oracle/rust-core/policy-targets";
 import type { Input, State } from "../../src/trajectory/motion-types";
 import { compareTrace, type Trace } from "./trace";
 

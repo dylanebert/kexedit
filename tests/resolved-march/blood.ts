@@ -2,11 +2,12 @@ import { dlopen, suffix } from "bun:ffi";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 
+export const targets = ["native", "wasm"] as const;
 const cwd = join(import.meta.dir, "../..");
 let directory: string;
 const built = new Set<string>();
 
-export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "publicationTrace" | "observationTrace" | "pathTrace" | "rideTrace" = "resolvedTrace") {
+export async function bloodTrace(target: "native" | "wasm", entry: "resolvedTrace" | "tickLayout" | "observationTrace" | "pathTrace" | "rideTrace" = "resolvedTrace") {
     const native = target === "native";
     if (!directory) {
         const root = join(cwd, ".artifacts");
