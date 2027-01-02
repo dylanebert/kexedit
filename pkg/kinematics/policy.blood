@@ -280,20 +280,23 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
     let t = geometry(s.rotation, omega, dt)
     let (end,a) = match energy {
         .Free => {
-            let (u,a) = coast(s, omega, t, rate, c, tick)?
-            // Straight and level: no gravity or offset work. The loss is
-            // mu*g/rate; its sign survives even when the product underflows.
+            // Straight and level: cancel positive travel in the work law.
+            // Include the incoming remainder before deciding whether the
+            // constant rolling loss leaves a strictly moving endpoint.
             let q = s.rotation
             if c.drag == 0.0 && q.x == 0.0 && q.z == 0.0 && omega.x == 0.0 && omega.y == 0.0 && omega.z == 0.0 {
+                if v == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
                 let loss = c.friction*c.g
+                let a = -sign(v)*loss
                 let short = arrival.below || (arrival.tail == 0.0 && c.friction > 0.0 && c.g > 0.0)
                 arrival.tail = arrival.tail - sign(v)*c.friction.fma(c.g,-loss)
-                let speed = compensated(v,u,-sign(v)*loss,rate,mut arrival)
+                let speed = compensated(v,v+a/rate,a,rate,mut arrival)
+                if !(speed*sign(v) > 0.0) { fail .Energy { tick, need: 0.0, have: speed } }
                 arrival.below = short && v.abs() == 5.0 && speed == v
                 (speed,a)
             } else {
                 arrival = Arrival {}
-                (u,a)
+                coast(s, omega, t, rate, c, tick)?
             }
         },
         .Driven { target, accel } => {

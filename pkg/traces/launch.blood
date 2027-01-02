@@ -329,6 +329,15 @@ pub fn capture() -> u64 {
     for bits in 0..2 {
         let v = std.f64.from_bits(0.3f64.to_bits()+bits)
         let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: v, distance: 0.0 }
+        // Release to straight rolling loss 500/100. Only the upper
+        // neighbor has kinetic energy left: 4/(5*2^54) m/s remains.
+        let losses = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 50.0, drag: 0.0 }
+        let push = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 6.0, accel: 470.0 } }
+        let release = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+        let coast = try { kinematics.evaluate_prefix(2.0,s,[push,release],100.0,losses)? } catch { _ => return 12 }
+        if bits == 0 {
+            if !(coast.verdict is .Stalled { tick: 1,.. } && coast.accepted.len() == 1) { return 13 }
+        } else if !(coast.verdict is .Complete && coast.accepted[1].end.speed == 1.0/22517998136852480.0) { return 14 }
         for target in [5.0f64,6.0] {
             let drive = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target, accel: 470.0 } }
             let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
