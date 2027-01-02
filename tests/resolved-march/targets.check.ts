@@ -109,6 +109,58 @@ for (const target of targets) {
     });
 }
 
+// Noncommuting entry: half-turn about X, then body axis (2,2,-1)/3.
+// The scaled rate norm is exact: sqrt(1+1+.25) = 1.5. Same arithmetic
+// assumptions as yaw. A Hamilton component is a four-term dot product:
+// absolute products sum to <= product of norms, so rounding costs < 5u
+// per component, 10u total. Turn error < 6u as above. Max-scaled length
+// now has three adds (< 8u relative including rescale); divisions restore
+// norm within 10u. Normalization doubles the 16u perturbation at most
+// up to the incoming norm factor; allow 48u unit chord or 128u radians
+// per step. Right multiplication is isometric, so these add from zero.
+//
+// For vectors of norm <=1.01, a rounded cross costs < 4u (two products
+// and subtraction, absolute cross terms have norm <= sqrt(2)*1.01²).
+// Thus T=2qv×v costs < 8u, q.w*T and qv×T each < 18u including T error,
+// and both adds < 10u together. Changing q by e costs <= 10e by expanding
+// the two quadratic terms. Midpoint error < 110u. Axis division costs 1u,
+// axial projection < 4u (dot just negates z); subtract, sinc scale and
+// add back give < 140u total. Outer normalized rotation preserves that
+// error; norm drift and rotation arithmetic add < 150u. Allow 512u per
+// meter including scale, position addition (|p|<=1.01*travel to date,
+// <=16 times this increment) and reference. Speed and travel are exact.
+for (const target of targets) {
+    test(`${target}: mixed-axis holds preserve axial travel and compose in body order`, () => {
+        const u = 2 ** -53, w = 3/8192;
+        for (const a of [0, 2]) {
+            const inputs = Array<Input>(16).fill({ omega: [2/8192, 2/8192, 1/8192], a });
+            const rows = releaseTrace(target, { ...start, speed: 1, rotation: [1,0,0,0] }, inputs, 1);
+            let bound = 0;
+            rows.forEach(([x, y, z, i, j, k, r, v, d], n) => {
+                const id = `${target} mixed a=${a} step=${n}`;
+                const t = n*w, b = t*t, travel = n*(1 + a*n/2);
+                // Integrate Rodrigues' series against speed. Moment m weights
+                // (s/n)^m. Through degree six, tail <= travel*t^7/7! < u*travel.
+                // Each term has < 24 roundings, absolute sum < 1.01*travel;
+                // allow 64u*travel including vector assembly and comparison.
+                const moment = (m: number) => n*(1/(m+1) + a*n/(m+2));
+                const B = t*(moment(1) - b*moment(3)/6 + b*b*moment(5)/120);
+                const C = b*(moment(2)/2 - b*moment(4)/24 + b*b*moment(6)/720);
+                const X = -2*B/3 + 2*C/9, Y = -2*B/3 - 2*C/9, Z = travel - 8*C/9;
+                const s = t/6*(1 - b/24 + b*b/1920);
+                const c = 1 - b/8 + b*b/384 - b*b*b/46080;
+                check(id, "speed", v, 1 + a*n);
+                check(id, "distance", d, travel);
+                compare(id, "norm", Math.hypot(i,j,k,r), { kind: "scalar", value: 1, bound: 16*u });
+                compare(id, "frame chord", [i,j,k,r], { kind: "quaternion", normalize: true,
+                    value: [c,s,2*s,-2*s], bound: (48*n + 16)*u });
+                if (n) bound += (1 + a*(n-0.5))*(512 + 128*(n-1))*u + a*w/12;
+                compare(id, "position (m)", Math.hypot(x-X, y-Y, z-Z), { kind: "scalar", value: 0, bound });
+            });
+        }
+    });
+}
+
 const straightStart: State = { position: [1, 2, 3], rotation: [0, 1, 0, 0], speed: 3, distance: 8 };
 const analytic = (fn: (t: number) => number[]) => Array.from({ length: rate + 1 }, (_, tick) => fn(tick * dt));
 const held = (omega: Input["omega"], a: number) => Array<Input>(rate).fill({ omega, a });
