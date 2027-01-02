@@ -105,16 +105,18 @@ fn com_work(w: math.DVec3, l: math.DVec3, offset: f64, rate: f64) -> (f64,f64) {
 // does work a_specific*x on signed travel x. Add COM rise and discrete losses.
 // v1 = 2 rate x - v - shift, where shift is twice the gravity contribution
 // to mean speed beyond the endpoint average.
-fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -> (f64,f64) fails { Stop } {
+fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, mut arrival: Arrival) -> (f64,f64) fails { Stop } {
     let rise = t.chord.y
     let shift = 2.0*c.g*t.moment.y/rate
     let v = s.speed
     let l = lift(s.rotation, c.g)
     let (high,low_work) = com_work(w,l,c.heart_to_com,rate)
     let height = (high+low_work)/rate/rate
-    let dir = if v != 0.0 { sign(v) } else if l.z != 0.0 { sign(l.z) } else { -sign(rise) }
+    let tail = remainder(arrival.parts)
+    let entry = if v == 0.0 { tail } else { v }
+    let dir = if entry != 0.0 { sign(entry) } else if l.z != 0.0 { sign(l.z) } else { -sign(rise) }
     // At rest only a downhill launch along body forward starts a design pass.
-    if v == 0.0 && !(dir > 0.0) { fail .Energy { tick, need: 0.0, have: v } }
+    if entry == 0.0 && !(dir > 0.0) { fail .Energy { tick, need: 0.0, have: v } }
     let normal = v*w.x+l.y
     let lateral = l.x-v*w.y
     let load = normal.hypot(lateral)
@@ -129,17 +131,42 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -
     let (end,specific) = if height != 0.0 && rise == 0.0 && shift == 0.0 && c.friction == 0.0 && k == 0.0 {
         // Level heart. Compare kinetic and COM work before rounding either
         // to a single number. At equality the endpoint is stationary.
+        arrival = Arrival {}
         let speed = v*rate
         let remaining = speed.fma(speed,-2.0*high) + 2.0*(speed*v.fma(rate,-speed)-low_work)
         if !(remaining >= 0.0) { fail .Energy { tick, need: 0.0, have: v } }
         let u = dir*remaining.sqrt()/rate
         (u,(u-v)*rate)
     } else if height == 0.0 && rolling == 0.0 {
-        let gain = v.fma(rate,-(c.g*rise))
-        let net = (-dir*c.friction).fma(load,gain) - dir*c.friction*load_tail(normal,lateral,load)
-        let u = net/(rate+k*v.abs())
-        (u, -coulomb-k*v.abs()*u)
+        // (r + k|V|)u = rV - g*rise - dir*friction*load. Accumulate
+        // work before division so the incoming miss survives cancellation.
+        let short = arrival.below || (tail == 0.0 && c.friction > 0.0 && load > 0.0)
+        let grade = c.g*rise
+        accumulate(mut arrival.parts,-grade)
+        accumulate(mut arrival.parts,-c.g.fma(rise,-grade))
+        if c.friction != 0.0 {
+            accumulate(mut arrival.parts,-coulomb)
+            accumulate(mut arrival.parts,(-dir*c.friction).fma(load,coulomb))
+            accumulate(mut arrival.parts,-dir*c.friction*load_tail(normal,lateral,load))
+        }
+        let drag = k*v.abs()
+        let divisor = rate+drag
+        rebase(mut arrival.parts,v,0.0,rate)
+        let u = remainder(arrival.parts)/divisor
+        rebase(mut arrival.parts,0.0,u,rate)
+        if k != 0.0 {
+            let low = k.fma(v.abs(),-drag) + k*dir*(tail/rate)
+            rebase(mut arrival.parts,0.0,u,drag)
+            accumulate(mut arrival.parts,-u*low)
+            let residual = remainder(arrival.parts)*(rate/divisor)
+            arrival.parts.clear()
+            arrival.parts.push(residual)
+        }
+        let speed = corrected(mut arrival.parts,u,rate)
+        arrival.below = short && rise == 0.0 && v.abs() == 5.0 && speed == v
+        (speed,(-drag).fma(speed,-coulomb))
     } else {
+        arrival = Arrival {}
         let work = Work {
             a: 2.0*(1.0+k*v.abs()/rate)
             b: dir*((c.g*rise+coulomb-dir*k*v*(v+shift))/rate-(2.0*v+shift))
@@ -150,10 +177,11 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -
         (u, (u-v)*rate+c.g*rise)
     }
     // With both endpoints at rest only the gravity moment can supply travel.
-    if !(end*dir >= 0.0) || (v == 0.0 && end == 0.0 && !(shift*dir > 0.0)) {
+    let candidate = if end == 0.0 { remainder(arrival.parts) } else { end }
+    if !(candidate*dir >= 0.0) || (entry == 0.0 && candidate == 0.0 && !(shift*dir > 0.0)) {
         fail .Energy { tick, need: 0.0, have: end }
     }
-    if v == 0.0 && dir*(specific+l.z) < 0.0 { fail .Energy { tick, need: 0.0, have: v } }
+    if entry == 0.0 && dir*(specific+l.z) < 0.0 { fail .Energy { tick, need: 0.0, have: v } }
     if v.abs() <= (specific.abs()+c.g)/rate {
         if interior_speed(v,end,dir,w,l,specific,rate) is .Some(low) && !(low*dir > 0.0) {
             fail .Energy { tick, need: 0.0, have: low }
@@ -247,6 +275,7 @@ struct Arrival { parts: Vec<f64> = [], below: bool = false }
 // Grow a nonoverlapping expansion, smallest first. FastTwoSum recovers
 // each rounding error; a later cancellation can expose any of them.
 pub fn accumulate(mut parts: Vec<f64>, value: f64) {
+    if value == 0.0 { return }
     let x = value
     let used = 0u64
     for i in 0..parts.len() {
@@ -306,53 +335,7 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
     let dt = 1.0/rate
     let t = geometry(s.rotation, omega, dt)
     let (end,a) = match energy {
-        .Free => {
-            // Straight and level: cancel positive travel in the work law.
-            // Include the incoming remainder before deciding whether the
-            // constant rolling loss reaches rest or crosses it.
-            let q = s.rotation
-            if q.x == 0.0 && q.z == 0.0 && omega.x == 0.0 && omega.y == 0.0 && omega.z == 0.0 {
-                let dir = sign(if v == 0.0 { remainder(arrival.parts) } else { v })
-                if dir == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
-                let loss = c.friction*c.g
-                let a = -dir*loss
-                let tail = remainder(arrival.parts)
-                let short = arrival.below || (tail == 0.0 && c.friction > 0.0 && c.g > 0.0)
-                accumulate(mut arrival.parts,-dir*c.friction.fma(c.g,-loss))
-                let k = c.drag/c.mass
-                let (speed,specific) = if k == 0.0 {
-                    let next = v+a/rate
-                    accumulate(mut arrival.parts,a)
-                    rebase(mut arrival.parts,v,next,rate)
-                    (corrected(mut arrival.parts,next,rate),a)
-                } else {
-                    // (r + k|V|)u = rV + a, with V = v + tail/r.
-                    // Drag depends on entry speed, before rolling loss.
-                    let drag = k*v.abs()
-                    let low = k.fma(v.abs(),-drag) + k*dir*(tail/rate)
-                    let divisor = rate+drag
-                    accumulate(mut arrival.parts,a)
-                    rebase(mut arrival.parts,v,0.0,rate)
-                    let u = remainder(arrival.parts)/divisor
-                    // Recover the quotient error before rounding the speed.
-                    rebase(mut arrival.parts,0.0,u,rate)
-                    rebase(mut arrival.parts,0.0,u,drag)
-                    accumulate(mut arrival.parts,-u*low)
-                    let residual = remainder(arrival.parts)*(rate/divisor)
-                    arrival.parts.clear()
-                    arrival.parts.push(residual)
-                    let end = corrected(mut arrival.parts,u,rate)
-                    (end,(-drag).fma(end,a))
-                }
-                let candidate = if speed == 0.0 { remainder(arrival.parts) } else { speed }
-                if !(candidate*dir >= 0.0) { fail .Energy { tick, need: 0.0, have: speed } }
-                arrival.below = short && v.abs() == 5.0 && speed == v
-                (speed,specific)
-            } else {
-                arrival = Arrival {}
-                coast(s, omega, t, rate, c, tick)?
-            }
-        },
+        .Free => coast(s,omega,t,rate,c,tick,mut arrival)?,
         .Driven { target, accel } => {
             // The stored speed can equal the target before capture. Compare
             // in acceleration units so the incoming remainder participates.

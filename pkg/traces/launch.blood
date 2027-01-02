@@ -374,6 +374,16 @@ pub fn capture() -> u64 {
         // excess is 4/(5*2^54); only k=2^-52 consumes more than that.
         if bits == 1 {
             let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
+            // Pitch wt on release costs 10(1-cos(.01w))/w m/s.
+            // The 4/(5*2^54) excess covers 2e-17 but not 1e-16.
+            for pitch in [4e-14f64,2e-13] {
+                let bend = kinematics.Intent { shape: .Rates(math.DVec3.new(pitch,0.0,0.0)), energy: .Free }
+                let p = try { kinematics.evaluate_prefix(3.0,s,[push,bend,force],100.0,c)? } catch { _ => return 22 }
+                if p.accepted.len() < 2 || p.accepted[1].end.speed != 5.0 { return 23 }
+                if pitch == 4e-14 {
+                    if !(p.verdict is .Complete) { return 24 }
+                } else if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick: 2, need, have } && need == 5.0 && have == 5.0) { return 25 }
+            }
             for scale in [1.0f64,2.0] {
                 let tiny = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: scale/9007199254740992.0 }
                 let p = try { kinematics.evaluate_prefix(4.0,s,[harder,trim,release,force],100.0,tiny)? } catch { _ => return 18 }
