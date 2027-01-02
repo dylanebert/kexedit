@@ -80,21 +80,23 @@ pub fn at_tick(rows: [f32], verdict: Verdict, g: f64, tick: f64) -> Option<Obser
     .Some(reading(rows,i,g,frame(rows,i),rates(rows,i)))
 }
 
-// Invert the solved hold in meters. The station fraction only seeds Newton.
-fn free_station(entry: State, input: Input, h: f64, target: f64, f: f64) -> (f64,f64) {
+// Invert distance from the nearer endpoint. Signed time evaluates the
+// same hold backward; distance magnitude still grows at the local speed.
+fn free_station(anchor: State, input: Input, h: f64, target: f64, span: f64) -> (f64,f64) {
     let lo: f64 = 0.0
     let high = h
-    let t = f*h
+    let t = target.abs()/span*h
     loop {
-        let part = geometry(entry.rotation,input.omega,t)
-        let speed = entry.speed+(input.a-input.gravity*part.chord.y)*t
-        let residual = t*((entry.speed+speed)*0.5+input.gravity*t*part.moment.y)-target
-        if residual == 0.0 { return (t,speed) }
+        let dt = if target < 0.0 { -t } else { t }
+        let part = geometry(anchor.rotation,input.omega,dt)
+        let speed = anchor.speed+(input.a-input.gravity*part.chord.y)*dt
+        let residual = t*((anchor.speed+speed)*0.5+input.gravity*dt*part.moment.y)-target.abs()
+        if residual == 0.0 { return (dt,speed) }
         if residual > 0.0 { high = t } else { lo = t }
         let mid = (lo+high)*0.5
-        if mid == lo || mid == high { return (t,speed) }
+        if mid == lo || mid == high { return (dt,speed) }
         let next = if speed > 0.0 { t-residual/speed } else { mid }
-        if next == t { return (t,speed) }
+        if next == t { return (dt,speed) }
         t = if lo < next && next < high { next } else { mid }
     }
 }
@@ -131,15 +133,18 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
         let entry = if hi == 1 { reader.initial } else { reader.steps[hi-2].end }
         let start = entry.distance
         let target = (s-start)+tail
-        let f = target/(end-start)
-        let u = entry.speed
+        let left = (end-s)-tail
+        let backward = input.gravity != 0.0 && left < target
+        let anchor = if backward { state } else { entry }
         let (dt,station_speed) = if input.gravity != 0.0 {
-            free_station(entry,input,1.0/reader.rate,target,f)
+            free_station(anchor,input,1.0/reader.rate,if backward { -left } else { target },end-start)
         } else {
+            let u = entry.speed
+            let f = target/(end-start)
             // A drive holds acceleration, so d(v²)/ds = 2a.
             // Near a braking stop f can round to one while the remaining
             // distance still determines the entire station speed.
-            let remaining = ((end-s)-tail)/(end-start)
+            let remaining = left/(end-start)
             let at = (remaining.sqrt()*u).hypot(f.sqrt()*v)
             if at == 0.0 { return .None }
             (f*(u+v)/(u+at)/reader.rate,at)
@@ -147,7 +152,7 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
         v = station_speed
         if !(v > 0.0) { return .None }
         let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
-        q = turned(entry.rotation, r, r.length())
+        q = turned(anchor.rotation, r, r.length())
     } else if hi+1 < n && station_distance(reader,hi+1) == s {
         // Even solved distances can coincide after rounding.
         return .None

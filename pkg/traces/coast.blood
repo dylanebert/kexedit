@@ -191,6 +191,16 @@ test "drag preserves reciprocal speed and bounds trapezoid travel" { assert drag
 pub fn coast_stop() -> u64 {
     let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 0.0, friction: 1.0, drag: 0.0 }
     let zero = math.DVec3.new(0.0,0.0,0.0)
+    // From 4 m/s to rest in 0.5 s, the final 2^-60 m is still
+    // moving even though subtracting it from one meter rounds to one.
+    let start = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 4.0, distance: 0.0 }
+    let hold = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+    let p = try { kinematics.evaluate_prefix(1.0,start,[hold],2.0,c)? } catch { _ => return 5 }
+    let rows = Vec.filled<f32>(32,0.0)
+    let _h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 6 }
+    let reader = try { kinematics.stations(rows,p,-1.0/1152921504606846976.0)? } catch { _ => return 7 }
+    let .Some(o) = kinematics.read_station(reader,1.0) else { return 8 }
+    if o.speed_mps != 0.0 || o.longitudinal != -1.0 || o.normal != 1.0 { return 9 }
     for offset in [Option.None<f64>, .Some(-1.0)] {
         c.heart_to_rail = offset
         for speed in [-8.0f64, -5.0, -4.0, -3.0, 3.0, 4.0, 5.0, 8.0] {
