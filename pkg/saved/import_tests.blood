@@ -89,9 +89,9 @@ test "variable speed integrates each active hold, not the entry or final speed" 
     // A rounded sum of 100 is not necessarily a crossing. These two
     // representable increments total 100 - 2^-48 exactly.
     let parts: Vec<f64> = [75.0]
-    accumulate(mut parts,std.f64.from_bits(25.0f64.to_bits()-1))
+    kinematics.accumulate(mut parts,std.f64.from_bits(25.0f64.to_bits()-1))
     assert short_of(parts,100.0)
-    accumulate(mut parts,3.552713678800501e-15)
+    kinematics.accumulate(mut parts,3.552713678800501e-15)
     assert !short_of(parts,100.0)
 }
 

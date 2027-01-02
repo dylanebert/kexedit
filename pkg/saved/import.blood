@@ -3,24 +3,8 @@ namespace saved
 struct Conversion { state: State, length: u64, lanes: kinematics.Lanes }
 
 // At 100 Hz the first crossing is sum(rail chord speeds) >= 100*meters.
-// The RHS is exact for a binary32 length. Keep a nonoverlapping expansion
-// (FastTwoSum, small components first) so a final rounding cannot turn a
-// strictly shorter sum into equality. Only lookup coordinates need division.
-fn accumulate(mut parts: Vec<f64>, speed: f64) {
-    let x = speed
-    let used = 0u64
-    for i in 0..parts.len() {
-        let y = parts[i]
-        if x.abs() < y.abs() { let t = x; x = y; y = t }
-        let sum = x+y
-        let low = y-(sum-x)
-        if low != 0.0 { parts[used] = low; used += 1 }
-        x = sum
-    }
-    parts.truncate(used)
-    parts.push(x)
-}
-
+// The RHS is exact for a binary32 length. Read the expansion before
+// rounding so a strictly shorter sum cannot turn into equality.
 fn short_of(parts: [f64], target: f64) -> bool {
     let i = parts.len()-1
     if parts[i] != target { return parts[i] < target }
@@ -152,7 +136,7 @@ fn append_graph(mut doc: Conversion, node: GraphNode) fails { GraphError } {
             b.push(-graph_sample(node.keys[4],t,0.0)*rate)
         }
         if distance {
-            accumulate(mut parts,travel)
+            kinematics.accumulate(mut parts,travel)
             mid.push((before+parts[parts.len()-1])/200.0)
         } else { mid.push((tick+0.5)/100.0) }
         doc.length += 1

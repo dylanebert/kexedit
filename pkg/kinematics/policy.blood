@@ -238,22 +238,45 @@ pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, 
 }
 
 // Remainder in acceleration units, before division by the tick rate.
-struct Arrival { tail: f64 = 0.0, below: bool = false }
+struct Arrival { parts: Vec<f64> = [], below: bool = false }
 
-// Signed miss of a candidate speed in acceleration units. Subtract
-// before scaling, retaining the low part even for widely separated speeds.
-fn arrival_error(v: f64, candidate: f64, a: f64, rate: f64, tail: f64) -> f64 {
-    let delta = v-candidate
-    let high = delta.fma(rate,a)
-    let low = add_tail(v,-candidate,delta).fma(rate,tail)
-    high+low
+// Grow a nonoverlapping expansion, smallest first. FastTwoSum recovers
+// each rounding error; a later cancellation can expose any of them.
+pub fn accumulate(mut parts: Vec<f64>, value: f64) {
+    let x = value
+    let used = 0u64
+    for i in 0..parts.len() {
+        let y = parts[i]
+        if x.abs() < y.abs() { let t = x; x = y; y = t }
+        let sum = x+y
+        let low = y-(sum-x)
+        if low != 0.0 { parts[used] = low; used += 1 }
+        x = sum
+    }
+    parts.truncate(used)
+    if x != 0.0 || used == 0 { parts.push(x) }
 }
 
-fn compensated(v: f64, next: f64, a: f64, rate: f64, mut arrival: Arrival) -> f64 {
-    let error = arrival_error(v,next,a,rate,arrival.tail)
-    if !error.is_finite() { arrival.tail = 0.0; return next }
-    let end = next + error/rate
-    arrival.tail = (next-end).fma(rate,error)
+fn remainder(parts: [f64]) -> f64 {
+    let sum = 0.0f64
+    for i in 0..parts.len() { sum += parts[i] }
+    sum
+}
+
+// Change the reference speed without changing r*v + sum(parts).
+fn rebase(mut parts: Vec<f64>, v: f64, next: f64, rate: f64) {
+    let delta = v-next
+    for x in [delta,add_tail(v,-next,delta)] {
+        if x == 0.0 { continue }
+        let high = x*rate
+        accumulate(mut parts,x.fma(rate,-high))
+        accumulate(mut parts,high)
+    }
+}
+
+fn corrected(mut parts: Vec<f64>, next: f64, rate: f64) -> f64 {
+    let end = next + remainder(parts)/rate
+    rebase(mut parts,next,end,rate)
     end
 }
 
@@ -263,7 +286,7 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
         .Rates(w) => w,
         .Geometry(curvature) => {
             let .Driven { target, .. } = energy else { fail .GeometryCruise }
-            if !v.is_finite() || v <= 0.0 || target != v || arrival.tail != 0.0 || arrival.below { fail .GeometryCruise }
+            if !v.is_finite() || v <= 0.0 || target != v || remainder(arrival.parts) != 0.0 || arrival.below { fail .GeometryCruise }
             curvature.scale(v)
         },
         .Forces { normal, lateral, roll } => {
@@ -288,22 +311,27 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
                 if v == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
                 let loss = c.friction*c.g
                 let a = -sign(v)*loss
-                let short = arrival.below || (arrival.tail == 0.0 && c.friction > 0.0 && c.g > 0.0)
-                arrival.tail = arrival.tail - sign(v)*c.friction.fma(c.g,-loss)
+                let short = arrival.below || (remainder(arrival.parts) == 0.0 && c.friction > 0.0 && c.g > 0.0)
+                accumulate(mut arrival.parts,-sign(v)*c.friction.fma(c.g,-loss))
                 let k = c.drag/c.mass
                 let (speed,specific) = if k == 0.0 {
-                    (compensated(v,v+a/rate,a,rate,mut arrival),a)
+                    let next = v+a/rate
+                    accumulate(mut arrival.parts,a)
+                    rebase(mut arrival.parts,v,next,rate)
+                    (corrected(mut arrival.parts,next,rate),a)
                 } else {
                     // (r + k|V|)u = rV + a, with V = v + tail/r.
                     // Cancel rolling work before adding the incoming tail.
                     let gain = v.fma(rate,a)
-                    let net = gain+arrival.tail
+                    let tail = remainder(arrival.parts)
+                    let net = gain+tail
                     let drag = k*v.abs()
                     let divisor = rate+drag
                     let u = net/divisor
-                    let low = add_tail(rate,drag,divisor) + k.fma(v.abs(),-drag) + k*sign(v)*(arrival.tail/rate)
-                    let residual = (-u).fma(divisor,net) + (add_tail(gain,arrival.tail,net)-u*low)
-                    arrival.tail = residual*(rate/divisor)
+                    let low = add_tail(rate,drag,divisor) + k.fma(v.abs(),-drag) + k*sign(v)*(tail/rate)
+                    let residual = (-u).fma(divisor,net) + (add_tail(gain,tail,net)-u*low)
+                    arrival.parts.clear()
+                    arrival.parts.push(residual*(rate/divisor))
                     (u,(-drag).fma(u,a))
                 }
                 if !(speed*sign(v) > 0.0) { fail .Energy { tick, need: 0.0, have: speed } }
@@ -317,18 +345,26 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
         .Driven { target, accel } => {
             // The stored speed can equal the target before capture. Compare
             // in acceleration units so the incoming remainder participates.
-            let required = (target-v).fma(rate,-arrival.tail)
+            // An overflowing gap exceeds any finite limit. Keep the
+            // reference at entry rather than putting infinity in the sum.
+            let gap = (target-v)*rate
+            let reference = if gap.is_finite() { target } else { v }
+            rebase(mut arrival.parts,v,reference,rate)
+            let required = if gap.is_finite() { -remainder(arrival.parts) } else { gap }
             let a = sign(required)*accel
             arrival.below = false
-            if sign(required)*arrival_error(v,target,a,rate,arrival.tail) >= 0.0 {
-                arrival.tail = 0.0
+            accumulate(mut arrival.parts,a)
+            if gap.is_finite() && sign(required)*remainder(arrival.parts) >= 0.0 {
+                arrival.parts.clear()
                 (target,required)
             } else {
-                (compensated(v,v+a/rate,a,rate,mut arrival),a)
+                let next = v+a/rate
+                rebase(mut arrival.parts,reference,next,rate)
+                (corrected(mut arrival.parts,next,rate),a)
             }
         }
     }
-    arrival.below = arrival.below || (end.abs() == 5.0 && sign(end)*arrival.tail < 0.0)
+    arrival.below = arrival.below || (end.abs() == 5.0 && sign(end)*remainder(arrival.parts) < 0.0)
     let input = Input { omega, a, gravity: if energy is .Free { c.g } else { 0.0 } }
     (input, finish_step(s,t,end,input.gravity,dt))
 }

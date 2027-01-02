@@ -314,8 +314,31 @@ test "unrepresentable normal and lateral rates preserve the accepted prefix" { a
 
 // Decoded 5.01 is 5 + 11258999068426 / 2^50. After braking,
 // reaching 5 on the next hold requires exactly 3 * 2^-47 m/s².
+// The second drive adds exactly what the brake removes. Even when
+// the launch is smaller than an ulp of the intermediate remainder,
+// the level coast starts in motion and retains the launch speed.
+fn cancellation() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 0.0, distance: 0.0 }
+    let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let push = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 2.0, accel: 10.0 } }
+    let brake = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 10.0 } }
+    let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+    for accel in [1e-31f64,1e-32,1e-100] {
+        // The distant target need not be representable in acceleration units.
+        let target = if accel == 1e-100 { 1e308f64 } else { 1.0 }
+        let launch = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target, accel } }
+        let p = try { kinematics.evaluate_prefix(4.0,s,[launch,push,brake,coast],100.0,c)? } catch { _ => return 1 }
+        if !(p.verdict is .Complete && p.accepted.len() == 4) { return 2 }
+        if p.accepted[2].end.speed != accel/100.0 || p.accepted[3].end.speed != accel/100.0 { return 3 }
+    }
+    0
+}
+
 @export("checkCapture")
 pub fn capture() -> u64 {
+    let miss = cancellation()
+    if miss != 0 { return 30+miss }
     let zero = math.DVec3.new(0.0,0.0,0.0)
     let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
     // Binary64 0.1 exceeds 1/10 by 1/(5*2^55). Braking at 10
