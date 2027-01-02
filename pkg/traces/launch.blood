@@ -350,12 +350,18 @@ fn drag_decisions() -> u64 {
     let zero = math.DVec3.new(0.0,0.0,0.0)
     let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
     let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
+    // Positive drag takes an exact 5 strictly below the floor even when
+    // d/m underflows. A drive with zero authority cannot restore it.
+    let floor = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 5.0, distance: 0.0 }
+    let hold = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 6.0, accel: 0.0 } }
+    let faint = kinematics.Constants { g: 10.0, mass: 1e100, heart_to_com: 0.0, friction: 0.0, drag: 1e-300 }
+    let short = try { kinematics.evaluate_prefix(3.0,floor,[coast,hold,force],100.0,faint,true)? } catch { _ => return 10 }
+    if !(short.verdict is .UnsatisfiableSpeedMagnitude { tick: 2,.. } && short.accepted.len() == 2) { return 11 }
     // 5+5/100 is not binary64. With d/m=20/101 the coast returns
     // exactly to 5, despite the incoming drive's nonzero remainder.
-    let start = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 5.0, distance: 0.0 }
     let push = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 6.0, accel: 5.0 } }
     let drag = kinematics.Constants { g: 10.0, mass: 101.0, heart_to_com: 0.0, friction: 0.0, drag: 20.0 }
-    let exact = try { kinematics.evaluate_prefix(3.0,start,[push,coast,force],100.0,drag,true)? } catch { _ => return 2 }
+    let exact = try { kinematics.evaluate_prefix(3.0,floor,[push,coast,force],100.0,drag,true)? } catch { _ => return 2 }
     if !(exact.verdict is .Complete && exact.accepted.len() == 3) { return 3 }
     // 11 -> 10 -> 0. The coast is not close to either threshold,
     // but the next brake consumes exactly its entire arrival speed.

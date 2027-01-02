@@ -140,7 +140,8 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
     } else if height == 0.0 && rolling == 0.0 {
         // (r + k|V|)u = rV - g*rise - dir*friction*load. Accumulate
         // work before division so the incoming miss survives cancellation.
-        let short = arrival.below || (tail == 0.0 && c.friction > 0.0 && load > 0.0)
+        let loses_speed = c.drag > 0.0 || (c.friction > 0.0 && load > 0.0)
+        let short = arrival.below || (tail == 0.0 && loses_speed)
         // A level straight repeats the same fractional linear map. Save
         // its entry once, so decisions can be refined without replaying poses.
         let level = c.drag > 0.0 && rise == 0.0 && (c.friction == 0.0 || (w.x == 0.0 && w.y == 0.0 && load == c.g))
@@ -498,7 +499,7 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
             rebase(mut arrival.parts,v,reference,rate)
             let required = if gap.is_finite() { 0.0-remainder(arrival.parts) } else { gap }
             let a = sign(required)*accel
-            arrival.below = false
+            arrival.below = arrival.below && accel == 0.0
             accumulate(mut arrival.parts,a)
             if gap.is_finite() && sign(required)*remainder(arrival.parts) >= 0.0 {
                 arrival.parts.clear()
