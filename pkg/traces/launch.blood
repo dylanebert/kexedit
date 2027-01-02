@@ -318,6 +318,27 @@ test "unrepresentable normal and lateral rates preserve the accepted prefix" { a
 pub fn capture() -> u64 {
     let zero = math.DVec3.new(0.0,0.0,0.0)
     let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    // Binary64 0.1 exceeds 1/10 by 1/(5*2^55). Braking at 10
+    // leaves that speed until the next tick, not an immediate stop.
+    let slow = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 0.1, distance: 0.0 }
+    let stop = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 10.0 } }
+    let braking = try { kinematics.evaluate_prefix(2.0,slow,[stop,stop],100.0,c)? } catch { _ => return 10 }
+    if braking.accepted.len() != 2 || braking.accepted[0].end.speed != 1.0/180143985094819840.0 || braking.accepted[1].end.speed != 0.0 { return 11 }
+    // Binary64 0.3 is 3/10 - 1/(5*2^54). At 470 m/s² the
+    // next speed rounds to 5 but is still below the force floor.
+    for bits in 0..2 {
+        let v = std.f64.from_bits(0.3f64.to_bits()+bits)
+        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: v, distance: 0.0 }
+        for target in [5.0f64,6.0] {
+            let drive = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target, accel: 470.0 } }
+            let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
+            let p = try { kinematics.evaluate_prefix(2.0,s,[drive,force],100.0,c)? } catch { _ => return 6 }
+            if p.accepted.is_empty() || p.accepted[0].end.speed != 5.0 { return 7 }
+            if bits == 0 {
+                if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick: 1,need,have } && need == 5.0 && have == 5.0) { return 8 }
+            } else if !(p.verdict is .Complete) { return 9 }
+        }
+    }
     let unit = 1.0f64/140737488355328.0
     for dir in [1.0f64,-1.0] {
         let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: dir*5.01, distance: 0.0 }
