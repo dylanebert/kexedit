@@ -111,21 +111,29 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
     if n == 1 { let .Complete = reader.verdict else { return .None } }
     let i = tick.to_u64()
     if reader.offset == 0.0 { return .Some(reading(rows, i, reader.g, frame(rows, i), rates(rows, i))) }
-    let s = distance(rows, i)+reader.offset
-    if n == 1 || s < distance(rows, 0) || s > distance(rows, n-1) { return .None }
+    let origin = distance(rows, i)
+    let s = origin+reader.offset
+    let first = distance(rows, 0)
+    let last = distance(rows, n-1)
+    if n == 1 || s < first || s > last { return .None }
+    // Packed distances are exact in binary64. Only equality with the
+    // rounded sum needs its remainder to decide coverage or ownership.
+    let tail = add_tail(origin,reader.offset,s)
+    if (s == first && tail < 0.0) || (s == last && tail > 0.0) { return .None }
     // Lower bound: the arriving hold owns its endpoint.
     let lo: u64 = 0
     let hi = n-1
     while lo < hi {
         let mid = (lo+hi)/2
-        if distance(rows, mid) < s { lo = mid+1 } else { hi = mid }
+        let knot = distance(rows, mid)
+        if knot < s || (knot == s && tail > 0.0) { lo = mid+1 } else { hi = mid }
     }
     let w = rates(rows, hi)
     let v = speed(rows, hi)
     let q = frame(rows, hi)
-    if s != distance(rows, hi) {
+    if s != distance(rows, hi) || tail != 0.0 {
         let start = distance(rows, hi-1)
-        let f = (s-start)/(distance(rows, hi)-start)
+        let f = ((s-start)+tail)/(distance(rows, hi)-start)
         let u = speed(rows, hi-1)
         let (dt,station_speed) = if !reader.free.is_empty() && reader.free[hi-1] {
             free_station(reader,hi,f,w)

@@ -26,6 +26,33 @@ pub fn packed_bank() -> u64 {
 
 test "packed bank preserves unit gravity at an arrival and a displaced station" { assert packed_bank() == 0 }
 
+// A quarter ulp or less at every knot. Addition rounds to the knot,
+// but only an exact hit belongs to the arriving interval.
+@export("checkStationBoundary")
+pub fn station_boundary() -> u64 {
+    let rows = Vec.filled<f32>(48,0.0)
+    for i in 0..3 {
+        rows[16*i+7] = 1.0
+        rows[16*i+8] = 1.0
+        rows[16*i+9] = (i+1).to_f32()
+    }
+    rows[44] = 1.0
+    rows[38] = -0.5f64.sin().to_f32()
+    rows[39] = 0.5f64.cos().to_f32()
+    for d in [1.0f64/36028797018963968.0,5e-324] {
+        let ahead = try { kinematics.stations(rows,.Complete,8.0,1.0,d,[])? } catch { _ => return 1 }
+        let behind = try { kinematics.stations(rows,.Complete,8.0,1.0,-d,[])? } catch { _ => return 2 }
+        if !(kinematics.read_station(ahead,2.0) is .None) { return 3 }
+        if !(kinematics.read_station(behind,0.0) is .None) { return 4 }
+        let .Some(after) = kinematics.read_station(ahead,1.0) else { return 5 }
+        let .Some(before) = kinematics.read_station(behind,1.0) else { return 6 }
+        if before.roll_rad_per_second != 0.0 || after.roll_rad_per_second != 1.0 { return 7 }
+    }
+    0
+}
+
+test "station coverage and arriving ownership use the exact offset sum" { assert station_boundary() == 0 }
+
 // Test transport: one binary64 word per packed lane; diagnostic bytes follow results.
 @export("observationTrace")
 pub fn observation_trace(src: [f64], mut out: [f64]) -> u32 {
