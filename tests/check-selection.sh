@@ -130,8 +130,8 @@ preload=$(commit)
 expect 'blood-core view-wasm application gpu' "$native_documents" "$preload"
 put src/authoring/first-drop.kex
 fixture=$(commit)
-expect 'native-cli view-wasm application gpu browser' "$preload" "$fixture"
-expect "native-cli view-wasm application gpu browser native-windows $presentation_hosts" --hosted "$preload" "$fixture"
+expect 'blood-core native-cli view-wasm application gpu browser' "$preload" "$fixture"
+expect "blood-core native-cli view-wasm application gpu browser native-windows $presentation_hosts" --hosted "$preload" "$fixture"
 put src/trajectory/fixtures.fixture.ts
 trajectory_fixture=$(commit)
 expect 'blood-core application gpu browser' "$fixture" "$trajectory_fixture"
@@ -241,6 +241,7 @@ expect_local() {
         exit 1
     fi
 }
+expect_local 'blood-core' "$preload" "$fixture"
 expect_local '' "$selector" "$docs"
 expect_local 'selection' "$base" "$selector"
 expect_local 'selection' "$unknown" "$selector_test"

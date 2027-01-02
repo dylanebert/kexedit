@@ -10,7 +10,7 @@ select_local_checks() {
             src/authoring/view-wasm.ts|src/view-scene.check.ts) view=view-wasm; static=static ;;
             pkg/viewer/*.blood) view=view-wasm ;;
             pkg/solver/*.blood|tests/solve-streams.py|src/authoring/shuttle.kex) workers=blood-workers ;;
-            workspace.blood|package.lock|pkg/*/*.blood|src/authoring/flat-turn.kex|tests/resolved-march/*|tests/driven-policy/*) core=blood-core ;;
+            workspace.blood|package.lock|pkg/*/*.blood|src/authoring/flat-turn.kex|src/authoring/first-drop.kex|tests/resolved-march/*|tests/driven-policy/*) core=blood-core ;;
             docs/driven-preview.kex|src/authoring/pullout.kex|scripts/build-native-cli.sh|bin/kexedit|tests/file-edit.py|tests/live-session.py) cli=native-cli ;;
             scripts/build-view-wasm.sh|tests/blood-view.check.ts|oracle/rust-core/view-wasm.check.ts|oracle/rust-core/*motion-reference.jsonl|oracle/rust-core/saved-ride-release-reference.jsonl) view=view-wasm ;;
             oracle/rust-core/canonical/*) cli=native-cli ;;
@@ -59,6 +59,7 @@ select_checks() {
         fi
         # Only shared Blood sources feed every consumer. Keep leaf checks separate.
         case "$path" in
+            src/authoring/first-drop.kex) core=blood-core ;;
             pkg/traces/*.blood|pkg/*_tests.blood|src/authoring/flat-turn.kex) core=blood-core; continue ;;
             pkg/kexedit/*.blood)
                 core=blood-core; native_cli=native-cli; native_presentation=native-presentation

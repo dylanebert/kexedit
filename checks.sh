@@ -158,10 +158,15 @@ case "${1:-}" in
                     bun -e '
                         const { instance: { exports: e } } = await WebAssembly.instantiate(await Bun.file(process.argv[1]).arrayBuffer());
                         e.__wasm_call_ctors();
-                        for (const name of ["checkDrive", "checkRailWork", "checkRailTangent", "checkFallingCom", "checkCoulomb", "checkLaunch", "checkRollWork", "checkCoastStop", "checkRollBoundary"]) {
-                            const failure = e[name]();
+                        const bytes = await Bun.file("src/authoring/first-drop.kex").bytes();
+                        const ptr = e.blood_alloc(bytes.length, 16) >>> 0;
+                        if (!ptr) throw new Error("WASM fixture allocation failed");
+                        new Uint8Array(e.memory.buffer, ptr, bytes.length).set(bytes);
+                        for (const name of ["checkDrop", "checkDrive", "checkRailWork", "checkRailTangent", "checkFallingCom", "checkCoulomb", "checkLaunch", "checkRollWork", "checkCoastStop", "checkRollBoundary"]) {
+                            const failure = name === "checkDrop" ? e[name](ptr, bytes.length) : e[name]();
                             if (failure) throw new Error(`${name} failed: ${failure}`);
                         }
+                        e.blood_free(ptr, bytes.length);
                     ' "$stage/checks.wasm"
                     bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
                         ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;

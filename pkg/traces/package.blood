@@ -1,5 +1,5 @@
 Package {
     name: "traces"
-    ffi: Ffi { symbols: ["checkDrive", "checkRailWork", "checkRailTangent", "checkFallingCom", "checkCoulomb", "checkLaunch", "checkRollWork", "checkCoastStop", "checkRollBoundary", "resolvedTrace", "policyTrace", "publicationTrace", "validateTrace", "observationTrace", "pathTrace", "rideTrace"] }
+    ffi: Ffi { symbols: ["checkDrop", "checkDrive", "checkRailWork", "checkRailTangent", "checkFallingCom", "checkCoulomb", "checkLaunch", "checkRollWork", "checkCoastStop", "checkRollBoundary", "resolvedTrace", "policyTrace", "publicationTrace", "validateTrace", "observationTrace", "pathTrace", "rideTrace"] }
     deps: [Dep { name: "saved" }, Dep { name: "math", source: .Blood }, Dep { name: "kinematics" }]
 }

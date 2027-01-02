@@ -1,5 +1,66 @@
 namespace traces
 
+// Planar, lossless first drop. Evaluate the authored cubic in Bernstein
+// form, resolve pitch against our own incoming speed and integrate gravity
+// with cos(angle)-cos(start) in product form. Height follows from energy.
+// Return the first bad one-based tick. The host supplies only file bytes.
+@export("checkDrop")
+pub fn check_drop(bytes: [u8]) -> u64 {
+    let ride = try { saved.open_saved_ride(std.text.from_utf8_lossy(bytes))? } catch { _ => return 651 }
+    let .Shaped(doc) = ride else { return 652 }
+    if doc.length != 650 || doc.transitions.len() != 2 { return 653 }
+    let p = try { saved.solve_ride(ride)? } catch { _ => return 654 }
+    if p.accepted.len() != 650 { return 655 }
+    let ticks = Vec.filled<f32>(651*16,0.0)
+    let _h = try { kinematics.publish(p,.Bits64,mut ticks)? } catch { _ => return 656 }
+    let pitch: f64 = 0.0; let speed: f64 = 6.7
+    let d: f64 = 0.0; let z: f64 = 0.0
+    let start = doc.seeds[0].value
+    for j in 0..2 {
+        let span = doc.transitions[j]
+        let .Pair { first,second } = span.params else { return 657 }
+        for i in 0..325 {
+            let tick = 325*j+i+1
+            let t = (i.to_f64()+0.5)/325.0
+            let u = 1.0-t
+            let normal = u*u*u*start + 3.0*u*u*t*first + 3.0*u*t*t*second + t*t*t*span.to
+            let w = 9.81*(normal-pitch.cos())/speed
+            if !(w.abs() < 1.0 && w != 0.0 && speed < 44.0) { return tick }
+            // Simpson, eight panels per hold. |(v cos pitch)''''| < 200
+            // here, so the quadrature term over 6.5 s is below 2e-11 m.
+            let end = speed
+            for k in 0..9 {
+                let half = w*k.to_f64()/1600.0
+                end = speed - 19.62*(pitch+half).sin()*half.sin()/w
+                let weight = if k == 0 || k == 8 { 1.0 } else if k%2 == 0 { 2.0 } else { 4.0 }
+                let ds = weight*end/2400.0
+                d = d+ds
+                z = z-ds*(pitch+2.0*half).cos()
+            }
+            speed = end
+            pitch = pitch+w/100.0
+            let y = (6.7*6.7-speed*speed)/19.62
+            let k = 16*tick
+            if ticks[k] != 0.0 || ticks[k+1] != y.to_f32() || ticks[k+2] != z.to_f32() ||
+                ticks[k+4] != (pitch*0.5).sin().to_f32() || ticks[k+7] != (pitch*0.5).cos().to_f32() ||
+                ticks[k+8] != speed.to_f32() || ticks[k+9] != d.to_f32() || ticks[k+10] != w.to_f32() ||
+                ticks[k+13] != (-9.81*pitch.sin()).to_f32() { return tick }
+        }
+        start = span.to
+    }
+    0
+}
+
+@tag("host")
+test "first drop agrees with independent planar dynamics at every packed arrival" {
+    provide { std.sys.Host } {
+        let root = std.sys.Fs.resolve(".")?
+        while !std.sys.Fs.exists("$root/workspace.blood")? { root = std.path.parent_in(std.path.host_flavor(),root)? }
+        let bytes = std.sys.Fs.read("$root/src/authoring/first-drop.kex")?
+        assert check_drop(bytes) == 0
+    }
+}
+
 fn text(src: [f64]) -> str {
     let bytes = Vec.new<u8>()
     for n in src { bytes.push(n.to_u64().to_u8()) }
