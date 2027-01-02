@@ -111,14 +111,14 @@ put pkg/kinematics/march.blood
 native=$(commit)
 expect "$shared" "$saved" "$native"
 expect "$shared native-windows presentation-windows" --hosted "$saved" "$native"
-put oracle/rust-core/observation-displaced.check.ts
+put oracle/rust-core/rk4.ts
 oracle_execution=$(commit)
 expect 'blood-core focus' "$native" "$oracle_execution"
 expect "$shared" "$saved" "$oracle_execution"
 put src/trajectory/transport.test.ts
 test=$(commit)
 expect 'focus' "$oracle_execution" "$test"
-put oracle/rust-core/observation-native.check.ts
+put oracle/rust-core/perturb.test.ts
 oracle=$(commit)
 expect 'blood-core focus' "$test" "$oracle"
 put tests/native-documents.check.ts
@@ -451,7 +451,7 @@ done
 plan=$(bash "$runner" plan "$docs" "$kernel")
 commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $plan)
 for required in \
-    'bun test ./tests/resolved-march/targets.check.ts ./tests/resolved-march/path.check.ts ./tests/resolved-march/ride.check.ts ./oracle/rust-core/observation-native.check.ts ./oracle/rust-core/observation-displaced.check.ts' \
+    'bun test ./tests/resolved-march/targets.check.ts ./tests/resolved-march/path.check.ts ./tests/resolved-march/ride.check.ts' \
     'bun test --path-ignore-patterns **/*.gpu.test.ts src/trajectory src/path oracle/rust-core tests/resolved-march'; do
     if ! grep -Fxq "$required" <<< "$commands"; then
         printf 'Resolved-motion route omitted: %s\n' "$required" >&2
