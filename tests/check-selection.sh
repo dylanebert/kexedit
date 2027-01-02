@@ -70,7 +70,7 @@ expect "$hosted_full" --hosted missing HEAD
 expect "$hosted_full" --hosted "$base" missing
 put docs/notes.md changed
 put README.md
-put oracle/rust-core/README.md
+put oracle/rust-core/convergence.md
 docs=$(commit)
 expect '' "$selector" "$docs"
 expect '' --hosted "$selector" "$docs"
@@ -111,20 +111,13 @@ put pkg/kinematics/march.blood
 native=$(commit)
 expect "$shared" "$saved" "$native"
 expect "$shared native-windows presentation-windows" --hosted "$saved" "$native"
-put oracle/rust-core/rk4.ts
-oracle_execution=$(commit)
-expect 'blood-core focus' "$native" "$oracle_execution"
-expect "$shared" "$saved" "$oracle_execution"
 put src/trajectory/transport.test.ts
 test=$(commit)
-expect 'focus' "$oracle_execution" "$test"
-put oracle/rust-core/perturb.test.ts
-oracle=$(commit)
-expect 'blood-core focus' "$test" "$oracle"
+expect 'focus' "$native" "$test"
 put tests/native-documents.check.ts
 native_documents=$(commit)
-expect 'native-cli' "$oracle" "$native_documents"
-expect 'native-cli native-windows' --hosted "$oracle" "$native_documents"
+expect 'native-cli' "$test" "$native_documents"
+expect 'native-cli native-windows' --hosted "$test" "$native_documents"
 put tests/preload.ts
 preload=$(commit)
 expect 'blood-core view-wasm application gpu' "$native_documents" "$preload"
@@ -258,7 +251,8 @@ expect_local "$local_full" "$base" missing 2>/dev/null
 expect_local 'blood-core' "$docs" "$kernel"
 expect_local 'static' "$kernel" "$interaction"
 expect_local 'blood-core static' "$docs" "$interaction"
-expect_local 'selection blood-core view-wasm static' "$docs" "$unknown"
+expect_local 'selection blood-core native-cli view-wasm static' "$docs" "$unknown"
+expect_local 'native-cli' "$test" "$native_documents"
 previous=$runner_change
 host_input() {
     put "$1" "$previous"
@@ -380,8 +374,6 @@ host_input scripts/build-native-cli.sh 'native-cli application native-presentati
 host_input bin/kexedit 'native-cli application native-presentation browser' ''
 host_input scripts/native-inspection.ts 'native-cli application native-presentation browser' native-windows
 view_input tests/native-cli.ts 'native-cli application gpu browser'
-view_input oracle/rust-core/compare.ts 'blood-core native-cli focus'
-expect_local 'blood-core native-cli' "$previous^" "$previous"
 view_input src/capture/presentation-companion.ts 'native-presentation'
 host_input src/capture/capture.ts 'native-presentation' ''
 view_input tests/native-host-view.ts 'native-presentation'
@@ -452,7 +444,7 @@ plan=$(bash "$runner" plan "$docs" "$kernel")
 commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $plan)
 for required in \
     'bun test ./tests/resolved-march/targets.check.ts ./tests/resolved-march/path.check.ts ./tests/resolved-march/ride.check.ts' \
-    'bun test --path-ignore-patterns **/*.gpu.test.ts src/trajectory src/path oracle/rust-core tests/resolved-march'; do
+    'bun test --path-ignore-patterns **/*.gpu.test.ts src/trajectory src/path'; do
     if ! grep -Fxq "$required" <<< "$commands"; then
         printf 'Resolved-motion route omitted: %s\n' "$required" >&2
         exit 1

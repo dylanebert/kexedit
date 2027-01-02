@@ -141,7 +141,7 @@ case "${1:-}" in
                         fi
                         browser_checks tests/host-view.e2e.ts
                     fi ;;
-                focus) bun test --path-ignore-patterns '**/*.gpu.test.ts' src/trajectory src/path oracle/rust-core tests/resolved-march ;;
+                focus) bun test --path-ignore-patterns '**/*.gpu.test.ts' src/trajectory src/path ;;
                 static) static_checks ;;
                 application)
                     static_checks

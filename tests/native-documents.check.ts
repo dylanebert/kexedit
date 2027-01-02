@@ -3,7 +3,11 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { cli } from "./native-cli";
-import { check } from "../oracle/rust-core/compare";
+import assert from "node:assert/strict";
+
+function check(id: string, field: string, actual: unknown, expected: unknown) {
+    assert.deepEqual(actual, expected, `${id} ${field}`);
+}
 
 const root = join(import.meta.dir, "..");
 const canonical = (name: string) => join(root, "oracle/rust-core/canonical", `${name}.kex`);
