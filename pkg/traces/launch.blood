@@ -408,6 +408,11 @@ fn drag_decisions() -> u64 {
             if !(back.verdict is .UnsatisfiableSpeedMagnitude { tick: 3,.. } && back.accepted.len() == 3) { return 20 }
         } else if !(back.verdict is .Complete && back.accepted.len() == 4) { return 21 }
     }
+    // With rolling loss too: 6 -> 1711/440 -> 493/55 -> 5.
+    let both = kinematics.Constants { g: 10.0, mass: 29.0, heart_to_com: 0.0, friction: 1.0, drag: 250.0 }
+    let boost = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 20.0, accel: 507.5 } }
+    let released = try { kinematics.evaluate_prefix(4.0,six,[coast,boost,coast,force],100.0,both,true)? } catch { _ => return 25 }
+    if !(released.verdict is .Complete && released.accepted.len() == 4) { return 26 }
     // Rolling costs 10 m/s². (700-10)/(100+38) is still exactly 5.
     let seven = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 7.0, distance: 0.0 }
     let losses = kinematics.Constants { g: 10.0, mass: 7.0, heart_to_com: 0.0, friction: 1.0, drag: 38.0 }

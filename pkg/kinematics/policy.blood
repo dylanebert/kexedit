@@ -122,7 +122,6 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
         arrival.pending += 1
         return (0.0,0.0)
     }
-    if c.friction != 0.0 || rise != 0.0 || height != 0.0 { arrival.exact = .None }
     let entry = if v == 0.0 { tail } else { v }
     let dir = if entry != 0.0 { sign(entry) } else if l.z != 0.0 { sign(l.z) } else { -sign(rise) }
     // At rest only a downhill launch along body forward starts a design pass.
@@ -155,7 +154,7 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
         // A level straight repeats the same fractional linear map. Save
         // its entry once, so decisions can be refined without replaying poses.
         let level = c.drag > 0.0 && rise == 0.0 && (c.friction == 0.0 || (w.x == 0.0 && w.y == 0.0 && load == c.g))
-        if !level { arrival.den.clear() }
+        if !level { arrival.den.clear(); arrival.exact = .None }
         else {
             if arrival.den.is_empty() && arrival.exact.is_none() {
                 arrival.pending = 0
@@ -197,7 +196,7 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
             arrival.below = short && rise == 0.0 && v.abs() == 5.0 && speed == v
         }
         if overflow || (level && (speed.abs() == 5.0 || speed.abs() <= std.f64.EPSILON*v.abs())) {
-            if exact_drag {
+            if rate == 100.0 {
                 let ratio = coast_ratio(mut arrival,c,v)
                 speed = report_ratio(mut arrival,ratio)
             } else { speed = drag_speed(mut arrival,rate,c,dir) }
@@ -368,7 +367,7 @@ fn rescale(mut parts: Vec<f64>, unit: f64) {
 // division: V' = m(rA-dir*μgB)/(mrB+d|A|). The matrix [p q; t p]
 // squares to [p²+qt 2pq; 2pt p²+qt]. Apply powers for the set bits
 // in the hold count, canceling common powers of two before products.
-fn drag_speed(mut a: Arrival, r: f64, c: Constants, dir: f64) -> f64 {
+fn compose_drag(mut a: Arrival, r: f64, c: Constants, dir: f64) {
     let scale = binary_scale(c.mass.max(c.drag))
     let mass = c.mass/scale
     let drag = c.drag/scale
@@ -392,12 +391,27 @@ fn drag_speed(mut a: Arrival, r: f64, c: Constants, dir: f64) -> f64 {
         rescale(mut q,scale)
         rescale(mut t,scale)
         if a.pending%2 == 1 {
-            let unit = binary_scale(remainder(a.den))
-            rescale(mut a.num,unit)
-            rescale(mut a.den,unit)
-            let num = products(p,a.num,q,a.den)
-            a.den = products(t,a.num,p,a.den)
-            a.num = num
+            if r == 100.0 {
+                let x = entry_ratio(mut a)
+                // In acceleration quanta V=A/(SB), S=100·2^1074.
+                // Apply the same matrix before dividing either entry.
+                let s = std.bigint.BigInt.from_u64(100).shl(1074)
+                let b = s.mul(x.den)
+                let diagonal = total_quanta(p)
+                let num = diagonal.mul(x.num).add(total_quanta(q).mul(b)).mul(s)
+                let den = total_quanta(t).mul(x.num).add(diagonal.mul(b))
+                let i = den.trailing_zeros().unwrap_or(0)
+                let j = num.trailing_zeros().unwrap_or(i)
+                let shift = if i < j { i } else { j }
+                a.exact = .Some(Ratio { num: num.shr(shift), den: den.shr(shift) })
+            } else {
+                let unit = binary_scale(remainder(a.den))
+                rescale(mut a.num,unit)
+                rescale(mut a.den,unit)
+                let num = products(p,a.num,q,a.den)
+                a.den = products(t,a.num,p,a.den)
+                a.num = num
+            }
         }
         a.pending /= 2
         if a.pending == 0 { break }
@@ -406,6 +420,10 @@ fn drag_speed(mut a: Arrival, r: f64, c: Constants, dir: f64) -> f64 {
         t = products(p,t,p,t)
         p = diagonal
     }
+}
+
+fn drag_speed(mut a: Arrival, r: f64, c: Constants, dir: f64) -> f64 {
+    compose_drag(mut a,r,c,dir)
     let divisor = remainder(a.den)
     let u = remainder(a.num)/divisor
     for i in 0..2 {
@@ -460,18 +478,17 @@ fn rounded_ratio(x: std.bigint.BigInt, den: std.bigint.BigInt) -> f64 {
     if x.is_neg() { -value } else { value }
 }
 
+fn entry_ratio(mut state: Arrival) -> Ratio {
+    state.exact.take() ?? Ratio { num: total_quanta(state.num), den: std.bigint.BigInt.one() }
+}
+
 // At 100 Hz store 100V as an integer ratio in quanta. A pure drag
 // run adds n*d/(100m) to reciprocal speed. Keep the denominator on
 // return to free motion: the next quotient can land on a threshold.
 fn coast_ratio(mut state: Arrival, c: Constants, v: f64) -> Ratio {
     let rate = std.bigint.BigInt.from_u64(100)
-    let ratio = if state.exact.take() is .Some(x) { x }
-    else if c.friction == 0.0 {
-        Ratio { num: total_quanta(state.num), den: std.bigint.BigInt.one() }
-    } else {
-        if state.pending > 0 { let _ = drag_speed(mut state,100.0,c,sign(v)) }
-        Ratio { num: total_quanta(state.num).mul(rate).shl(1074), den: total_quanta(state.den) }
-    }
+    if c.friction != 0.0 && state.pending > 0 { compose_drag(mut state,100.0,c,sign(v)) }
+    let ratio = entry_ratio(mut state)
     if state.pending > 0 {
         let scale = quanta(c.mass).mul(rate).mul(rate).shl(1074)
         let loss = quanta(c.drag).mul(ratio.num.abs()).mul(std.bigint.BigInt.from_u64(state.pending))
@@ -507,7 +524,7 @@ fn report_ratio(mut state: Arrival, move ratio: Ratio) -> f64 {
     let error = ratio.num.sub(quanta(end).mul(divisor))
     state.parts.push(rounded_ratio(error,ratio.den))
     state.below = end.abs() == 5.0 && (if end < 0.0 { error.is_pos() } else { error.is_neg() })
-    state.exact = .Some(ratio)
+    if !ratio.num.is_zero() { state.exact = .Some(ratio) }
     end
 }
 
