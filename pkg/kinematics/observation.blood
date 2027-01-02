@@ -133,13 +133,17 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
     let q = frame(rows, hi)
     if s != distance(rows, hi) || tail != 0.0 {
         let start = distance(rows, hi-1)
-        let f = ((s-start)+tail)/(distance(rows, hi)-start)
+        let end = distance(rows, hi)
+        let f = ((s-start)+tail)/(end-start)
         let u = speed(rows, hi-1)
         let (dt,station_speed) = if !reader.free.is_empty() && reader.free[hi-1] {
             free_station(reader,hi,f,w)
         } else {
             // A drive holds acceleration, so d(v²)/ds = 2a.
-            let at = ((1.0-f).sqrt()*u).hypot(f.sqrt()*v)
+            // Near a braking stop f can round to one while the remaining
+            // distance still determines the entire station speed.
+            let remaining = ((end-s)-tail)/(end-start)
+            let at = (remaining.sqrt()*u).hypot(f.sqrt()*v)
             if at == 0.0 { return .None }
             (f*(u+v)/(u+at)/reader.rate,at)
         }

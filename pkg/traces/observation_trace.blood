@@ -102,6 +102,14 @@ pub fn displaced() -> u64 {
         let knot = try { kinematics.stations(rows,.Complete,8.0,1.0,2.0*i.to_f64()-1.0,[])? } catch { _ => return 11 }
         if !(kinematics.read_station(knot,1.0) is .None) { return 12 }
     }
+    // One meter braking from 2 to 0, then 1/8 m launching to 1/4.
+    // From the last row go back 1/8 + 2^-54 m. The remaining brake
+    // distance is 2^-54, so v=2^-26 and roll scales by 2^24.
+    rows[8] = 2.0; rows[24] = 0.0; rows[27] = 0.0; rows[28] = 1.0
+    rows[40] = 0.25; rows[41] = 1.125
+    let near = try { kinematics.stations(rows,.Complete,8.0,1.0,-0.125-1.0/18014398509481984.0,[])? } catch { _ => return 18 }
+    let .Some(brake) = kinematics.read_station(near,2.0) else { return 19 }
+    if brake.roll_rad_per_second != 16777216.0 { return 20 }
     // Each last-row defect alone invalidates even a query near the start.
     for reverse in [false,true] {
         rows[40] = if reverse { -2.0f32 } else { 0.0f32 }
