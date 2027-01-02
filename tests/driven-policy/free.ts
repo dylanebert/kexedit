@@ -1,7 +1,7 @@
 import type { Intent, State } from "../../src/trajectory/motion-types";
 import type { RideConstants } from "../../src/trajectory/trajectory";
 import { check, compare } from "../../oracle/rust-core/compare";
-import { constants, drive, rate, straight, type Trace } from "./cases";
+import { constants, drive, straight, type Trace } from "./cases";
 import pinned from "./free-prefix.json";
 
 const rates = (pitch = 0, yaw = 0, roll = 0) => ({ kind: "rates", omega: [pitch, yaw, roll] } as const);
@@ -13,7 +13,7 @@ const bank = (speed: number, angle: number): State => ({
 });
 const slope: State = { ...straight(0), rotation: [0.5, 0, 0, Math.sqrt(0.75)] };
 
-type FreeCase = { id: string; initial: State; intents: Intent[]; constants?: RideConstants; rollWork?: true };
+type FreeCase = { id: string; initial: State; intents: Intent[]; constants?: RideConstants };
 export const freeCases: FreeCase[] = [
     { id: "level rest stalls before input", initial: straight(-0), intents: [coast(), driven(1)] },
     { id: "downhill launches backward from rest", initial: slope, intents: [coast(), coast()] },
@@ -22,12 +22,6 @@ export const freeCases: FreeCase[] = [
         constants: { ...constants, heartToCom: 1 } },
     { id: "rail loss has no moving root", initial: straight(1), intents: [coast(rates(0, 0, 1)), driven(1)],
         constants: { ...constants, friction: 1, heartToRail: -2 } },
-    ...([undefined, 0, -1.5] as const).map((heartToRail): FreeCase => ({
-        id: `banking work with rail ${heartToRail}`, initial: bank(7, 0),
-        intents: Array.from({ length: 8 }, () => coast(rates(0, 0, 0.25))),
-        constants: { ...constants, heartToCom: -0.75, heartToRail, mass: 4, friction: 0.125, drag: 0.25 },
-        rollWork: true,
-    })),
     { id: "drive through reversal then coast backward", initial: straight(0.25),
         intents: [coast(), driven(-0.25), coast(), coast()],
         constants: { ...constants, friction: 0.015625, drag: 0.125 } },
@@ -38,32 +32,7 @@ export const freeCases: FreeCase[] = [
     { id: "force floor precedes energy at rest", initial: straight(0), intents: [coast(forces), driven(6)] },
 ];
 
-// On level pure roll the heart stays horizontal. The COM height is h cos(roll),
-// and the magnitude of the heart's transverse load is exactly g. The midpoint
-// rail velocity adds a lateral component orthogonal to heart travel. Use the
-// prescribed angles and the accepted end speeds, not the energy solver's roots.
-export function verifyRollWork(id: string, fixture: FreeCase, states: Trace["states"]) {
-    const { g, mass, heartToCom, heartToRail = 0, friction, drag } = fixture.constants!;
-    let total = 0;
-    for (let i = 1; i < states.length; i++) {
-        const v0 = states[i - 1].speed, v1 = states[i].speed;
-        const travel = (v0 + v1) / (2 * rate);
-        const height = heartToCom * (Math.cos(i / 8) - Math.cos((i - 1) / 8));
-        const rail = Math.hypot(travel, heartToRail / (4 * rate));
-        const work = -g * height - friction * g * rail - drag / mass * v0 * v1 * travel;
-        const kinetic = (v1 ** 2 - v0 ** 2) / 2;
-        // At speeds under 8 m/s and angles under 1 rad, the absolute budget
-        // allows 128 binary64 ulps of 64 J/kg per tick (including root residual).
-        const bound = 2 ** -40;
-        compare(id, `tick ${i} work balance`, kinetic, { kind: "scalar", value: work, bound });
-        total += work;
-        compare(id, `tick ${i} cumulative work`, (v1 ** 2 - states[0].speed ** 2) / 2,
-            { kind: "scalar", value: total, bound: i * bound });
-    }
-}
-
 export function verifyFree(id: string, fixture: FreeCase, actual: Trace) {
-    if (fixture.rollWork) verifyRollWork(id, fixture, actual.states);
     check(id, "diagnostic", actual.diagnostic, undefined);
     const { inputs, states, refusal } = pinned[fixture.id as keyof typeof pinned];
     const row = (prefix: string, values: readonly number[], expected: readonly (number | string)[]) => {

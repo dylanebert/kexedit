@@ -22,8 +22,9 @@ the wider check.
 
 `free-prefix.json` records unpacked histories and refusals from `policies.run`
 at reference pin `bcadf86277e53c6a4e93072bcd96c33810129f5c`, captured before the
-Rust port. `"-0"` preserves signed zero. The banking cases also check independent
-per-tick and cumulative work; matching the pin alone does not prove energy balance.
+Rust port. `"-0"` preserves signed zero. Matching the pin alone does not prove
+energy balance. For independent per-tick and cumulative work through the first
+stall in both directions, see [checkRollWork](../../pkg/traces/coast.blood#L8).
 
 `level rolling work and zero-speed root` checks straight rolling loss on the
 heartline and rail, in both directions. Its control keeps the successful
