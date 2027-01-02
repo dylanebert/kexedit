@@ -99,11 +99,15 @@ test("path drawing consumes a new publication and synchronizes the world generat
         world.resource(PathGeometry).set(eid, view);
         world.resource(EditorScene).ride = eid;
         const document = straightRates(100);
-        projectRideDocument(world, { ...document, initial: { ...document.initial, position: [2, 0, 0] } });
+        // Translation moves the entire scene. Change heading as well to
+        // distinguish the replacement local path from the previous one.
+        projectRideDocument(world, { ...document, initial: { ...document.initial,
+            position: [2, 0, 0], rotation: [0, -Math.SQRT1_2, 0, Math.SQRT1_2] } });
+        app.transport.scrub(25);
         app.world.step(0);
         expect(view.ride).not.toBe(ride);
         expect(view.generation).toBe(published.generation);
-        expect(world.storage(Transform).translation.x.get(app.train)).toBe(2);
+        expect(world.storage(Transform).translation.x.get(app.train)).toBe(0.5);
         expect(app.world.storage(RideHeader).generation.get(app.ride)).toBe(view.generation);
         expect(view.asset).toBe(asset);
     } finally { app.dispose(); }
