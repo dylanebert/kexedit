@@ -61,6 +61,174 @@ test "first drop agrees with independent planar dynamics at every packed arrival
     }
 }
 
+fn document(version: u64, position: str, rotation: str, speed: str, body: str) -> str {
+    let head = r#"{"constants":{"g":10,"mass":500,"heartToCom":0,"friction":0,"drag":0},"version":"#
+    let initial = r#", "initial":{"position":"#
+    "$head$version$initial$position,\"rotation\":$rotation,\"speed\":$speed},$body}"
+}
+
+@export("checkSavedFrame")
+pub fn saved_frame() -> u64 {
+    let straight = r#""length":1,"lanes":{"pitch":[{"start":0,"end":1,"quantity":"pitchRadPerSecond","values":[0]}],"yaw":[{"start":0,"end":1,"quantity":"yawRadPerSecond","values":[0]}],"roll":[{"start":0,"end":1,"quantity":"rollRadPerSecond","values":[0]}],"speed":[{"start":0,"end":1,"quantity":"speedMps","values":[6],"accelerationLimit":1}]}"#
+    let bank = "[0.50004,0.50004,0.50004,0.50004]"
+    for q in ["[0,1,0,0]","[0,1.00009,0,0]",bank.clone()] {
+        let ride = try { saved.open_saved_ride(document(6,"[0,0,0]",q,"6",straight))? } catch { _ => return 1 }
+        let p = try { saved.solve_ride(ride)? } catch { _ => return 2 }
+        if !(p.verdict is .Complete && p.accepted.len() == 1 && p.initial.rotation.length() == 1.0) { return 3 }
+        let direction = if q == bank { math.DVec3.new(-0.06,0.0,0.0) } else { math.DVec3.new(0.0,0.0,0.06) }
+        if p.accepted[0].end.position != direction { return 4 }
+        let rows = Vec.filled<f32>(32,0.0)
+        let _h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 5 }
+        if rows[16] != direction.x.to_f32() || rows[17] != 0.0 || rows[18] != direction.z.to_f32() { return 6 }
+    }
+    // World up is local X. At g=v, one normal g and zero lateral g
+    // require one radian per second of both pitch and yaw.
+    let force = r#""length":1,"energy":{"kind":"free"},"initialLanes":{"pitch":{"quantity":"normalG","value":1},"yaw":{"quantity":"lateralG","value":0},"roll":{"quantity":"rollRadPerSecond","value":0}},"transitions":[]"#
+    let ride = try { saved.open_saved_ride(document(5,"[1,2,3]",bank,"10",force))? } catch { _ => return 7 }
+    let p = try { saved.solve_ride(ride)? } catch { _ => return 8 }
+    if p.accepted.len() != 1 || p.accepted[0].input.omega != math.DVec3.new(1.0,1.0,0.0) { return 9 }
+    0
+}
+
+test "saved frame is normalized before entry loads, motion and packing" { assert saved_frame() == 0 }
+
+// Inputs differ by 2^-36, well below binary32 resolution. The roll
+// remains about -Z as the two 10 ms holds advance 1 and 0.5 meters.
+@export("checkSavedBrake")
+pub fn saved_brake() -> u64 {
+    let body = r#""length":5,"lanes":{"pitch":[{"start":0,"end":2,"quantity":"pitchRadPerSecond","values":[0,0]},{"start":2,"end":5,"quantity":"normalG","values":[1,1.000000000014552,0.9999999999854481]}],"yaw":[{"start":0,"end":2,"quantity":"yawRadPerSecond","values":[0,0]},{"start":2,"end":5,"quantity":"lateralG","values":[-0,-2.000000000014552,2.000000000014552]}],"roll":[{"start":0,"end":5,"quantity":"rollRadPerSecond","values":[10.000000000014552,9.999999999985448,0,3.000000000014552,-3.000000000014552]}],"speed":[{"start":0,"end":2,"quantity":"speedMps","values":[100,0],"accelerationLimit":10000},{"start":2,"end":5,"quantity":"speedMps","values":[4,4.000000000014552,3.999999999985448],"accelerationLimit":[5,4.999999999985448,5.000000000014552]}]}"#
+    let e = 1.0f64/68719476736.0
+    let angle = (10.0+e)/100.0
+    let angles = [0.0f64,angle/2.0,angle,0.2]
+    let expected = [[0.0f64,0.0,10.0+e,100.0,10000.0],[0.0,0.0,10.0-e,0.0,10000.0],
+        [1.0,0.0,0.0,4.0,5.0],[1.0+e,-2.0-e,3.0+e,4.0+e,5.0-e],[1.0-e,2.0+e,-3.0-e,4.0-e,5.0+e]]
+    let reference = Vec.new<f32>()
+    for position in ["[1,2,3]","[2000000,-2000000,1e16]"] {
+        let ride = try { saved.open_saved_ride(document(6,position,"[0,0,0,1]","100",body))? } catch { _ => return 1 }
+        let p = try { saved.solve_ride(ride)? } catch { _ => return 2 }
+        if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,have,need } && tick == 2 && have == 0.0 && need == 5.0 && p.accepted.len() == 2) { return 3 }
+        let inputs = try { saved.resolve(ride)? } catch { _ => return 4 }
+        if inputs.len() != 5 { return 5 }
+        for i in 0..5 {
+            let row = expected[i]
+            let intent = inputs[i]
+            if !(intent.energy is .Driven { target,accel } && target == row[3] && accel == row[4]) { return 10+i }
+            if i < 2 {
+                if !(intent.shape is .Rates(v) && v == math.DVec3.new(0.0,0.0,row[2])) { return 20+i }
+            } else if !(intent.shape is .Forces { normal,lateral,roll } && normal == row[0] && lateral == row[1] && roll == row[2]) { return 30+i }
+        }
+        let rows = Vec.filled<f32>(48,0.0)
+        let h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 6 }
+        let .Some(path) = try { kinematics.spatial_path(p.length,rows)? } catch { _ => return 7 } else { return 8 }
+        if h.count != 3 || path.poses.len() != 4 { return 9 }
+        for i in 0..3 {
+            let k = 16*i
+            let j = if i == 0 { 0u64 } else { i+1 }
+            if !brake_frame(rows[k..k+8],j,angles[j]) { return 40+i }
+            let speed = if i == 2 { 0.0f32 } else { 100.0f32 }
+            let a = if i == 2 { -10000.0f32 } else { 0.0f32 }
+            let tail = [speed,j.to_f32()/2.0,0.0,0.0,10.0,a,0.0,0.0]
+            for lane in 0..8 { if rows[k+8+lane] != tail[lane] { return 50+10*i+lane } }
+        }
+        for j in 0..4 {
+            if !brake_frame(path.poses[j],j,angles[j]) { return 80+j }
+            for x in path.poses[j] { rows.push(x) }
+        }
+        if reference.is_empty() { reference = rows }
+        else { for j in 0..rows.len() { if reference[j] != rows[j] { return 100+j } } }
+    }
+    0
+}
+
+fn brake_frame(row: [f32], j: u64, angle: f64) -> bool {
+    // Endpoint rounding <= 2^-25. The midpoint normalizes a sum of
+    // norm > 1.99 before one more rounding.
+    let q = [0.0f64,0.0,-(angle/2.0).sin(),(angle/2.0).cos()]
+    for i in 0..4 { if !((row[4+i].to_f64()-q[i]).abs() <= 3.0/33554432.0) { return false } }
+    row[0] == 0.0 && row[1] == 0.0 && row[2] == -j.to_f32()/2.0 && row[3] == 0.0
+}
+
+test "saved brake preserves post-refusal samples and translation-independent rows" { assert saved_brake() == 0 }
+
+// Differences of 2^-36 survive document decoding but not narrowing.
+// Keys use integer ticks, shaped transitions use half-tick samples.
+@export("checkSavedInputs")
+pub fn saved_inputs() -> u64 {
+    let e = 1.0f64/68719476736.0
+    let keyed = r#""spans":[{"start":0,"end":6,"normal":[{"tick":0,"value":1,"ease":"linear"},{"tick":4,"value":1.0000000001164153,"ease":"linear"}],"lateral":[{"tick":0,"value":0,"ease":"linear"}],"roll":[{"tick":0,"value":0,"ease":"linear"}],"target":[{"tick":0,"value":7.000000000014552,"ease":"linear"}],"accel":[{"tick":0,"value":1.999999999985448,"ease":"linear"}]}]"#
+    let shaped = r#""length":6,"energy":{"kind":"free"},"initialLanes":{"pitch":{"quantity":"normalG","value":1},"yaw":{"quantity":"lateralG","value":0},"roll":{"quantity":"rollRadPerSecond","value":0}},"transitions":[{"lane":"pitch","quantity":"normalG","start":1,"end":5,"to":1.0000000001164153,"shape":{"id":"linear","params":null}}]"#
+    for version in [1u64,2,5] {
+        let body = if version == 5 { shaped.clone() } else if version == 2 { "$keyed,\"targetTransitions\":[]" } else { keyed.clone() }
+        let ride = try { saved.open_saved_ride(document(version,"[1,2,3]","[0,0,0,1]","0",body))? } catch { _ => return 1 }
+        let p = try { saved.solve_ride(ride)? } catch { _ => return 2 }
+        if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,.. } && tick == 0 && p.accepted.len() == 0) { return 3 }
+        let inputs = try { saved.resolve(ride)? } catch { _ => return 4 }
+        if inputs.len() != 6 { return 5 }
+        let ramp = if version == 5 { [0u64,1,3,5,7,8] } else { [0u64,2,4,6,8,8] }
+        for t in 0..6 {
+            let hold = inputs[t]
+            if !(hold.shape is .Forces { normal,lateral,roll } && normal == 1.0+ramp[t].to_f64()*e && lateral == 0.0 && roll == 0.0) { return 100*version+10+t }
+            if version == 5 { if !(hold.energy is .Free) { return 6 } }
+            else if !(hold.energy is .Driven { target,accel } && target == 7.0+e && accel == 2.0-e) { return 7 }
+        }
+    }
+    let rates = r#""span":{"start":0,"end":4,"definition":"body-rates","parameters":{"pitchRadPerSecond":1.000000000014552,"yawRadPerSecond":-2.000000000014552,"rollRadPerSecond":2.999999999985448}}"#
+    let spans = r#""spans":[{"start":0,"end":2,"definition":"forces","parameters":{"normalG":1.000000000014552,"lateralG":-2.000000000014552,"rollRadPerSecond":2.999999999985448}},{"start":2,"end":4,"definition":"geometry","parameters":{"pitchRadPerMeter":1.000000000014552,"yawRadPerMeter":-2.000000000014552,"rollRadPerMeter":2.999999999985448}}]"#
+    let drive = r#""energy":{"kind":"driven","target":8,"accel":2.000000000014552}"#
+    for version in [3u64,4] {
+        let body = if version == 3 { "$rates,$drive" } else { "$spans,$drive" }
+        let ride = try { saved.open_saved_ride(document(version,"[1,2,3]","[0,0,0,1]","8",body))? } catch { _ => return 8 }
+        let inputs = try { saved.resolve(ride)? } catch { _ => return 9 }
+        let p = try { saved.solve_ride(ride)? } catch { _ => return 10 }
+        if !(p.verdict is .Complete && p.accepted.len() == 4 && inputs.len() == 4) { return 11 }
+        let expected = math.DVec3.new(1.0+e,-2.0-e,3.0-e)
+        for t in 0..4 {
+            let hold = inputs[t]
+            if !(hold.energy is .Driven { target,accel } && target == 8.0 && accel == 2.0+e) { return 12 }
+            if version == 3 {
+                if !(hold.shape is .Rates(v) && v == expected) { return 13 }
+            } else if t < 2 {
+                if !(hold.shape is .Forces { normal,lateral,roll } && math.DVec3.new(normal,lateral,roll) == expected) { return 14 }
+            } else if !(hold.shape is .Geometry(v) && v == expected) { return 15 }
+        }
+    }
+    0
+}
+
+test "saved keys, rates and shaped holds retain binary64 units across handoffs" { assert saved_inputs() == 0 }
+
+// One 10 ms stop from 2^29 m/s travels 2^29/200 meters. The next
+// force hold refuses, but the authored tail still costs a second page.
+@export("checkSavedCapacity")
+pub fn saved_capacity() -> u64 {
+    let spans = r#""spans":[{"start":0,"end":1024,"definition":"forces","parameters":{"normalG":1,"lateralG":0,"rollRadPerSecond":0}}],"energy":{"kind":"driven","target":0,"accel":53687091200}"#
+    let ride = try { saved.open_saved_ride(document(4,"[1,2,3]","[0,0,0,1]","536870912",spans))? } catch { _ => return 1 }
+    let p = try { saved.solve_ride(ride)? } catch { _ => return 2 }
+    if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,.. } && tick == 1 && p.accepted.len() == 1) { return 3 }
+    let ticks = Vec.filled<f32>(32,0.0)
+    let _h = try { kinematics.publish(p,.Bits32,mut ticks)? } catch { _ => return 4 }
+    let travel = (536870912.0f64/200.0).to_f32()
+    if ticks[25] != travel { return 5 }
+    let pages = ((travel.to_f64()*2.0+2.0)/1024.0).ceil().to_u64()
+    let bytes = 1049152+16+2*(72+1024*108)+pages*1024*64
+    try { let _path = kinematics.spatial_path(p.length,ticks)?; return 6 } catch {
+        kinematics.CapacityError { diagnostic } => {
+            if diagnostic != "ride capacity: $bytes bytes exceeds the kernel's 268435456" { return 7 }
+        }
+    }
+    let huge = r#""length":2472960,"energy":{"kind":"free"},"initialLanes":{"pitch":{"quantity":"normalG","value":1},"yaw":{"quantity":"lateralG","value":0},"roll":{"quantity":"rollRadPerSecond","value":0}},"transitions":[]"#
+    let too_long = try { saved.open_saved_ride(document(5,"[1,2,3]","[0,0,0,1]","0",huge))? } catch { _ => return 8 }
+    try { let _p = saved.solve_ride(too_long)?; return 9 } catch {
+        kinematics.PrescriptionError { diagnostic } => {
+            if diagnostic != "ride intents: cannot materialize 2472960 ticks" { return 10 }
+        },
+        _ => return 11
+    }
+    0
+}
+
+test "saved capacity counts the authored tail before reporting refusal" { assert saved_capacity() == 0 }
+
 fn text(src: [f64]) -> str {
     let bytes = Vec.new<u8>()
     for n in src { bytes.push(n.to_u64().to_u8()) }
@@ -72,9 +240,8 @@ fn units(mut out: [f64], value: [u16]) -> u32 {
     value.len().to_u32()
 }
 
-// UTF-8 document followed by optional operations. Return UTF-16 diagnostics
-// or artifacts, or the inputs, both packed streams and (if accepted) the
-// first binary64 endpoint position to distinguish march from packing error.
+// The host parses serialized edits and compares first document diagnostics.
+// Solve each serialized output again to verify the edit and undo boundaries.
 @export("rideTrace")
 pub fn ride_trace(src: [f64], mut out: [f64]) -> u32 {
     let split = 1+src[0].to_u64()
@@ -87,54 +254,19 @@ pub fn ride_trace(src: [f64], mut out: [f64]) -> u32 {
             let b = saved.apply_lane_batch(d,ops,items)?
             let inverse = saved.serialize_edit_inverse(b.inverse)
             let document = saved.stamped_document(b.document)
+            let edited = saved.open_saved_ride(document)?
+            let p = saved.solve_ride(edited)?
+            if p.initial.speed == 8.0 {
+                if !(p.verdict is .Complete && p.accepted.len() == 6) { return 0 }
+            } else if !(p.initial.speed == 0.0 && p.verdict is .UnsatisfiableSpeedMagnitude { tick,.. } && tick == 0 && p.accepted.len() == 0) { return 0 }
             return units(mut out,std.utf16.utf8_to_utf16("$inverse$document"))
         }
-        let p = saved.solve_ride(ride)?
-        let ticks = Vec.filled<f32>(16*(p.accepted.len()+1),0.0)
-        let h = kinematics.publish(p,.Bits32,mut ticks)?
-        let path = kinematics.spatial_path(p.length,ticks)?
-        // Observe the entire prescription separately: the solved prefix
-        // deliberately discards unconsumed inputs.
-        let inputs = saved.resolve(ride)?
-        out[0] = inputs.len().to_f64()
-        out[1] = h.count.to_f64()
-        out[2] = match p.verdict {
-            .Complete => -1.0,
-            .Stalled { tick,.. } => tick.to_f64(),
-            .UnsatisfiableSpeedMagnitude { tick,.. } => tick.to_f64()
-        }
-        out[3] = 0.0
-        let k = 4u64
-        for intent in inputs {
-            let row: [f64; 4] = match intent.shape {
-                .Rates(v) => [0.0,v.x,v.y,v.z],
-                .Forces { normal,lateral,roll } => [1.0,normal,lateral,roll],
-                .Geometry(v) => [2.0,v.x,v.y,v.z]
-            }
-            for x in row { out[k] = x; k += 1 }
-            // Acceleration limits are nonnegative, including on a zero target.
-            if intent.energy is .Driven { target,accel } { out[k] = target; out[k+1] = accel }
-            else { out[k+1] = -1.0 }
-            k += 2
-        }
-        for x in ticks { out[k] = x.to_f64(); k += 1 }
-        if path is .Some(q) {
-            kinematics.validate_path(q)?
-            out[3] = q.generation.to_f64()
-            for pose in q.poses { for x in pose { out[k] = x.to_f64(); k += 1 } }
-        }
-        if p.accepted.len() > 0 {
-            let v = p.accepted[0].end.position
-            for x in [v.x,v.y,v.z] { out[k] = x; k += 1 }
-        }
-        return k.to_u32()
+        return 0
     } catch {
         saved.Invalid { diagnostic } => return units(mut out,diagnostic),
         saved.BadOps { message } => message,
         saved.ComponentError { index,reason } => return units(mut out,saved.diagnostic(saved.ComponentError { index,reason })),
         kinematics.PrescriptionError { diagnostic } => diagnostic,
-        kinematics.CapacityError { diagnostic } => diagnostic,
-        kinematics.PublicationError { diagnostic } => diagnostic,
         _ => "unexpected evaluation failure"
     }
     units(mut out,std.utf16.utf8_to_utf16(message))
