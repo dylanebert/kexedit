@@ -18,6 +18,21 @@ test "source guards precede even an immediate evaluation error" {
     }
 }
 
+// A level map with P=100·2^1000 has powers too large for BigInt.shl
+// after 2^20 ticks. The entire interval stays above 9 m/s and below
+// the launch target, so deciding the drive needs no exact power.
+test "tiny losses certify a long level handoff without a matrix power" {
+    let tiny = std.f64.from_bits(23u64 << 52)
+    let c = Constants { g: 1.0, mass: 1.0, friction: tiny, drag: tiny, heart_to_com: 0.0 }
+    let bounds = SpeedRange { lo: 10.0, hi: 10.0 }
+    for _ in 0..1048576 {
+        let .Some(next) = straight_range(bounds,.Free,c) else { assert false; return }
+        bounds = next
+    }
+    let .Some(exit) = straight_range(bounds,.Driven { target: 11.0, accel: 1.0 },c) else { assert false; return }
+    assert exit.lo > 10.0 && exit.hi < 11.0
+}
+
 // All nonempty words through five ticks, including arbitrary tails after a stop.
 // Level, 1 Hz, g=16 m/s², unit rolling coefficient: a moving coast loses
 // 16 m/s in one second (cancel travel in specific work), rest cannot launch.

@@ -36,13 +36,80 @@ pub struct Prefix {
     pub verdict: Verdict
 }
 
+@derive(Copy)
+struct SpeedRange { lo: f64, hi: f64 }
+
+// Neighboring binary64 values enclose an operation rounded to nearest.
+// Only nonnegative magnitudes enter these bounds.
+fn lower(x: f64) -> f64 { if x > 0.0 { std.f64.from_bits(x.to_bits()-1) } else { 0.0 } }
+fn upper(x: f64) -> f64 { if x.is_finite() { std.f64.from_bits(x.to_bits()+1) } else { x } }
+
+// On a level straight the free map is increasing in speed wherever
+// travel is forward. A drive translates both bounds until capture.
+fn straight_range(b: SpeedRange, energy: Energy, c: Constants) -> Option<SpeedRange> {
+    let next = match energy {
+        .Free => {
+            let low = lower(lower(100.0*b.lo)-upper(c.g*c.friction))
+            let high = upper(upper(100.0*b.hi)-lower(c.g*c.friction))
+            if !(low > 0.0 && high.is_finite()) { return .None }
+            let k = c.drag/c.mass
+            let lo = lower(low/upper(100.0+upper(upper(k)*b.lo)))
+            let hi = upper(high/lower(100.0+lower(lower(k)*b.hi)))
+            SpeedRange { lo,hi }
+        },
+        .Driven { target,accel } => {
+            let delta = accel/100.0
+            if upper(b.hi+upper(delta)) < target {
+                SpeedRange { lo: lower(b.lo+lower(delta)), hi: upper(b.hi+upper(delta)) }
+            } else if lower(b.lo-upper(delta)) > target {
+                SpeedRange { lo: lower(b.lo-upper(delta)), hi: upper(b.hi-lower(delta)) }
+            } else { return .None }
+        }
+    }
+    if next.lo > 0.0 && next.hi.is_finite() { .Some(next) } else { .None }
+}
+
+// Only the decision state needs replay when a later cancellation
+// consumes the margin. The certified drives were all limited.
+fn restore_straight(mut arrival: Arrival, initial: f64, intents: [Intent], c: Constants) -> f64 {
+    arrival = Arrival { pitch_only: true }
+    rebase(mut arrival.num,initial,0.0,100.0)
+    for intent in intents {
+        match intent.energy {
+            .Free => { arrival.pending += 1 },
+            .Driven { target,accel } => {
+                let _ = drive_ratio(mut arrival,target,accel,c,1.0,100.0)
+            }
+        }
+    }
+    let ratio = coast_ratio(mut arrival,c,1.0,100.0)
+    report_ratio(mut arrival,ratio,100.0)
+}
+
 // The diagnostic trace can inspect partial work even on an evaluation error.
 // The motion boundary returns no trajectory in that case.
 pub fn march(initial: State, intents: [Intent], rate: f64, c: Constants, mut accepted: Vec<Accepted>, saved: bool = false) -> Verdict fails { EvaluationError } {
     let arrival = Arrival { pitch_only: saved && initial.rotation == math.DQuat {} }
+    let bounds = SpeedRange { lo: initial.speed, hi: initial.speed }
+    let straight = saved && rate == 100.0 && arrival.pitch_only && c.drag > 0.0 && initial.speed > 0.0
+    let deferred = false
     for i in 0..intents.len() {
         let s = if i == 0 { initial } else { accepted[i-1].end }
         let intent = intents[i]
+        if straight {
+            let level = intent.shape is .Rates(w) && w == math.DVec3.new(0.0,0.0,0.0)
+            let range: Option<SpeedRange> = if level { straight_range(bounds,intent.energy,c) } else { .None }
+            if range is .Some(next) {
+                bounds = next
+                if intent.energy is .Driven { .. } && arrival.pending > 0 {
+                    arrival.pending = 0
+                    deferred = true
+                }
+            } else {
+                straight = false
+                if deferred { s.speed = restore_straight(mut arrival,initial.speed,intents[0..i],c) }
+            }
+        }
         let (input, end) = try { advance_hold(s, intent.shape, intent.energy, rate, c, i, mut arrival, saved)? } catch {
             Stop.HalfTurn { tick } => fail .HalfTurn { tick },
             Stop.GeometryCruise => fail .GeometryCruise,
