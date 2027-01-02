@@ -137,6 +137,50 @@ pub fn roll_work() -> u64 {
 
 test "free roll balances COM, rolling and drag work at every tick" { assert roll_work() == 0 }
 
+// Cancel nonzero travel: 1/u1 - 1/u0 = dt/8 for magnitude u.
+// Thus u(t)=8/(1+t). Since u'' decreases, its endpoint values bound
+// the trapezoid excess on each interval by u'' dt³/12 from either side.
+@export("checkDrag")
+pub fn drag_history() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = kinematics.Constants { g: 8.0, mass: 8.0, heart_to_com: 0.0, friction: 0.0, drag: 1.0 }
+    let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+    for dir in [-1.0f64,1.0] {
+        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: dir*8.0, distance: 0.0 }
+        for n in [8u64,16,32] {
+            let steps = Vec.new<kinematics.Intent>()
+            for _ in 0..n { steps.push(coast) }
+            let rate = n.to_f64()
+            let p = try { kinematics.evaluate_prefix(rate,s,steps,rate,c)? } catch { _ => return 1 }
+            if !(p.verdict is .Complete && p.accepted.len() == n) { return 2 }
+            // Binary dt and nonexpanding speed map: allow 64 eps at 8 m/s per step.
+            let bound = rate/8796093022208.0
+            let lo = 0.0f64
+            let hi = 0.0f64
+            let left = 16.0f64
+            let distance = 0.0f64
+            for i in 0..n {
+                let x = 1.0+(i+1).to_f64()/rate
+                let end = p.accepted[i].end
+                if !((end.speed-dir*8.0/x).abs() <= bound) { return 10+i }
+                let right = 16.0/(x*x*x)
+                lo = lo+right
+                hi = hi+left
+                left = right
+                distance = distance+4.0/rate*(1.0/(x-1.0/rate)+1.0/x)
+                if !((dir*end.distance-distance).abs() <= bound && (dir*end.position.z+distance).abs() <= bound) { return 50+i }
+            }
+            let scale = 12.0*rate*rate*rate
+            // Integral over the first second: 8 ln 2.
+            let error = dir*p.accepted[n-1].end.distance-5.545177444479562
+            if !(error >= lo/scale-bound && error <= hi/scale+bound) { return 3 }
+        }
+    }
+    0
+}
+
+test "drag preserves reciprocal speed and bounds trapezoid travel" { assert drag_history() == 0 }
+
 // Level, no drag: cancel nonzero travel in the work equation. Speed
 // magnitude falls by exactly g/rate = 4. Equality is not a moving end.
 @export("checkCoastStop")
