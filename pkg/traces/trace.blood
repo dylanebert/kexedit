@@ -76,6 +76,14 @@ pub fn turn_moments() -> u64 {
     let reverse = kinematics.step(start,kinematics.Input { omega: math.DVec3.new(0.0,k,0.0), a: -2.0 },1.0)
     let c = 2.0/(k*k)-1.0/k
     if !(reverse.speed == -1.0 && reverse.distance == 0.0 && reverse.position.sub(math.DVec3.new(c,0.0,-c)).length() < eps) { return 1 }
+    // Last binary64 yaw below the moment switch. Integrate -sin and
+    // -cos against 1-2t through degree 14 in exact rationals: each term
+    // is (-1)^floor(m/2) m w^m / ((m+1)(m+2)m!), odd for x, even for z.
+    // Tail < 8e-28 m. No chord or prior frame error on this reversal.
+    let w = 0.09999999999999999f64
+    let edge = kinematics.step(start,kinematics.Input { omega: math.DVec3.new(0.0,w,0.0), a: -2.0 },1.0)
+    let reference = math.DVec3.new(0.0166416765853728,0.0,-0.0008327779265652577)
+    if !(edge.position.sub(reference).length() <= 4.0e-15) { return 7 }
     let pitch = kinematics.Input { omega: math.DVec3.new(k,0.0,0.0), a: 0.0, gravity: 1.0 }
     let up = kinematics.step(start,pitch,1.0)
     if !((up.speed-(1.0-1.0/k)).abs() < eps && (up.distance-(1.0-1.0/k+1.0/(k*k))).abs() < eps) { return 2 }
