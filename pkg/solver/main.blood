@@ -19,12 +19,12 @@ fn vector(mut out: str, values: [f32]) {
     out.push("]")
 }
 
-fn cars(mut out: str, path: kinematics.Path, tick: u64) {
+fn cars(mut out: str, prefix: kinematics.Prefix, tick: u64) {
     out.push("[")
     let offsets = [3.675f64,1.225,-1.225,-3.675]
     for i in 0..offsets.len() {
         if i != 0 { out.push(",") }
-        let pose = kinematics.place_asset(path,tick,offsets[i],1.8,math.DVec3.new(0.0,-0.5,0.0))
+        let pose = kinematics.place_car(prefix,tick,offsets[i],1.8,math.DVec3.new(0.0,-0.5,0.0))
         let p = pose.position
         let q = pose.rotation
         out.push("[")
@@ -47,7 +47,7 @@ fn write_solve(prefix: kinematics.Prefix, preview: bool) needs { std.sys.Stdio }
     let n = prefix.accepted.len()
     let rows = Vec.filled<f32>((n+1)*16,0.0)
     let _ = kinematics.publish(prefix,.Bits64,mut rows)?
-    let path = kinematics.spatial_path(prefix.length,rows)?
+    let path = kinematics.framed_path(prefix,rows)?
     let (end,why) = match prefix.verdict {
         .Complete => ("complete","null"),
         .Stalled { need,have,.. } => ("stalled",reason("Energy",need,have)),
@@ -62,9 +62,13 @@ fn write_solve(prefix: kinematics.Prefix, preview: bool) needs { std.sys.Stdio }
     std.text.push_f64_shortest(mut out,o.z)
     out.push("],\"end\":\"$end\",\"tick\":$n,\"reason\":$why,\"path\":")
     if path is .Some(p) {
-        out.push("{\"spacing\":")
-        std.text.push_f64_shortest(mut out,p.spacing)
-        out.push(",\"poses\":[")
+        out.push("{\"meters\":[")
+        for i in 0..p.meters.len() {
+            if i != 0 { out.push(",") }
+            std.text.push_f64_shortest(mut out,p.meters[i])
+            flush_chunk(mut out)?
+        }
+        out.push("],\"poses\":[")
         for i in 0..p.poses.len() {
             if i != 0 { out.push(",") }
             vector(mut out,p.poses[i])
@@ -94,7 +98,7 @@ fn write_solve(prefix: kinematics.Prefix, preview: bool) needs { std.sys.Stdio }
         if path is .Some(p) && p.length >= 1.8 {
             for i in 0..(n+1) {
                 if i != 0 { out.push(",") }
-                cars(mut out,p,i)
+                cars(mut out,prefix,i)
                 flush_chunk(mut out)?
             }
         }

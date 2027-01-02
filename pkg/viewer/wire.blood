@@ -68,7 +68,7 @@ fn refusal(reason: str, lane: str, tick: u64, need: f64, have: f64) -> (str,str)
     (reason.clone(),"{\"reason\":\"$reason\",\"tick\":$tick,\"need\":\"${number(need)}\",\"have\":\"${number(have)}\",\"lane\":$lane}")
 }
 
-fn header(version: u64, prefix: kinematics.Prefix, warning: Option<str>, h: kinematics.Header, path: Option<kinematics.Path>) -> str {
+fn header(version: u64, prefix: kinematics.Prefix, warning: Option<str>, h: kinematics.Header, path: Option<kinematics.FramedPath>) -> str {
     let (reason,why) = match prefix.verdict {
         .Complete => ("complete","null"),
         .Stalled { tick,need,have } => refusal("stalled","\"energy\"",tick,need,have),
@@ -84,7 +84,7 @@ fn header(version: u64, prefix: kinematics.Prefix, warning: Option<str>, h: kine
     if c.heart_to_rail is .Some(rail) { out.push(",\"heartToRail\":${number(rail)}") }
     out.push("}},\"path\":")
     if path is .Some(p) {
-        out.push("{\"generation\":${p.generation},\"header\":{\"version\":${p.version},\"count\":${p.poses.len()},\"spacing\":${number(p.spacing)},\"length\":${number(p.length)},\"aux\":[]}}")
+        out.push("{\"generation\":1,\"header\":{\"version\":1,\"count\":${p.poses.len()},\"spacing\":null,\"length\":${number(p.length)},\"aux\":[]}}")
     } else { out.push("null") }
     out.push("}")
     out

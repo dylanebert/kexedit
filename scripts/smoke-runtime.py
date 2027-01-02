@@ -28,7 +28,7 @@ ticks = full.pop('ticks')
 cars = full.pop('cars')
 assert full == preview, 'preview and full disagree on the solved prefix'
 assert (preview['end'], preview['tick'], preview['reason']) == ('complete', 160, None), preview
-assert preview['path']['spacing'] > 0 and preview['path']['poses'], 'missing pose stream'
+assert len(preview['path']['meters']) == len(preview['path']['poses']) > 0, 'missing pose stream'
 assert len(ticks) == len(cars) == 161 and all(len(row) == 4 for row in cars), 'missing tick or car rows'
 
 track = invoke('kexedit-blitz', json.dumps({'ticks': ticks, 'end': preview['end']}).encode())

@@ -162,6 +162,7 @@ function reader(wasm: ReturnType<typeof session>) {
                 trajectory: readTrajectory({ header: h.trajectory, ticks: floats(result, 1) }),
                 path: h.path ? { generation: h.path.generation, path: readPath({
                     header: h.path.header, poses: floats(result, 2),
+                    meters: new Float64Array(bytes(result, 5, 8).slice().buffer),
                 }) } : undefined,
                 refusal: refusal ? { ...refusal, ...(explanation && { explanation }) } : undefined,
                 observe(offsetMeters = 0) {

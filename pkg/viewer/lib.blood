@@ -23,7 +23,7 @@ struct Published {
     lanes: str
     ticks: Vec<f32>
     prefix: kinematics.Prefix
-    path: Option<kinematics.Path>
+    path: Option<kinematics.FramedPath>
 }
 struct Owner { response: Response, car: Vec<f64>, query_error: str = "" }
 enum Response { Success { value: Published }, Error { diagnostic: Vec<u16> } }
@@ -36,8 +36,8 @@ fn publish(input: [u8]) -> Response {
         let prefix = saved.solve_ride(ride)?
         let ticks = Vec.filled<f32>(16*(prefix.accepted.len()+1),0.0)
         let h = kinematics.publish(prefix,.Bits32,mut ticks)?
-        let path = kinematics.spatial_path(prefix.length,ticks)?
-        if path is .Some(p) { kinematics.validate_path(p)? }
+        let path = kinematics.framed_path(prefix,ticks)?
+        if path is .Some(p) { kinematics.validate_frames(p.poses)? }
         let info = header(version,prefix,warning,h,path)
         let wire = if ride is .Regions { lanes: data,.. } { lanes(data,version) }
                    else { lanes(saved.regions(ride)?,version) }
@@ -64,6 +64,7 @@ fn stream_of(response: Response, stream: u32) -> u64 needs { Memory } {
     if stream == 0 { return span(Memory.bytes(r.header),r.header.len()) }
     if stream == 1 { return span(Memory.floats(r.ticks),4*r.ticks.len()) }
     if stream == 2 && r.path is .Some(p) { return span(Memory.floats(p.poses[0]),32*p.poses.len()) }
+    if stream == 5 && r.path is .Some(p) { return span(Memory.doubles(p.meters),8*p.meters.len()) }
     if stream == 4 { return span(Memory.bytes(r.lanes),r.lanes.len()) }
     0
 }
@@ -78,8 +79,8 @@ fn stream_of(response: Response, stream: u32) -> u64 needs { Memory } {
 @export("view_car_pose") pub fn car(handle: u64, tick: u32, noseward: f64, wheelbase: f64, x: f64, y: f64, z: f64) -> u32 needs { Memory } {
     let r = std.hot.box_take<Owner>(handle)
     let address = 0u32
-    if r.response is .Success(s) && s.path is .Some(p) && tick.to_u64() < p.stations.len() {
-        let pose = kinematics.place_asset(p,tick.to_u64(),noseward,wheelbase,math.DVec3.new(x,y,z))
+    if r.response is .Success(s) && s.path is .Some(_) && tick.to_u64() <= s.prefix.accepted.len() {
+        let pose = kinematics.place_car(s.prefix,tick.to_u64(),noseward,wheelbase,math.DVec3.new(x,y,z))
         let v = pose.position
         let q = pose.rotation
         let values = [v.x,v.y,v.z,q.x,q.y,q.z,q.w]

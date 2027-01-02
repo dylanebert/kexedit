@@ -22,6 +22,7 @@ test(
     () => {
         for (const [name, path] of Object.entries(FIXTURES)) {
             const { count, spacing, length } = path.header;
+            if (spacing === null) throw new Error(`${name} is not a uniform curve`);
             if (count < 2) throw new Error(`${name} has ${count} poses`);
             let total = 0;
             for (let i = 0; i + 1 < count; i++) {

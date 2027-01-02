@@ -25,7 +25,7 @@ data = json.dumps(ride).encode() + b'\n'
 assert invoke(data, '--import') == data
 q = [0, 0, 0, 1]
 preview = dict(origin=origin, end='complete', tick=8, reason=None, path=dict(
-    spacing=0.5, poses=[[0, 0, -i/2, 0, *q] for i in range(5)]))
+    meters=[0, 2], poses=[[0, 0, z, 0, *q] for z in (0, -2)]))
 assert json.loads(invoke(data, '--preview')) == preview
 full = json.loads(invoke(data))
 assert full.pop('ticks') == [[[0, 0, -i/4], q, i/4, 25] for i in range(9)]

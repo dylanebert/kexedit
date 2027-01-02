@@ -7,8 +7,8 @@
 // sense of Shallot's `Xform.quat`, and it rotates that local frame into world. Roll is derived from
 // the quaternion, never stored.
 //
-// Arclength of pose `i` is `min(i * spacing, length)`: the stream is uniform except that the last
-// interval may be short, and `length` is the authored total.
+// Solved poses carry their own distances in meters. Uniform curves instead
+// place pose i at min(i * spacing, length), with a possibly short last interval.
 //
 // `w` is reserved zero. The stride is read from the schema; a second hand-authored stride is layout
 // drift.
@@ -43,7 +43,7 @@ export const UNIT_TOLERANCE = 1e-4;
 export interface PathHeader {
     version: number;
     count: number;
-    spacing: number;
+    spacing: number | null;
     length: number;
     aux: readonly string[];
 }
@@ -51,6 +51,7 @@ export interface PathHeader {
 export interface Path {
     header: PathHeader;
     poses: Float32Array;
+    meters?: Float64Array;
     aux?: Float32Array;
 }
 
@@ -108,7 +109,14 @@ export function readPath(path: Path): Path {
     if (!Number.isInteger(header.count) || header.count < 0) {
         throw new Error(`path count: expected a non-negative integer, got ${header.count}`);
     }
-    if (!(header.spacing > 0)) throw new Error(`path spacing: expected > 0, got ${header.spacing}`);
+    if (header.spacing === null) {
+        const { meters } = path;
+        if (!(meters instanceof Float64Array) || meters.length !== header.count || meters[0] !== 0 ||
+            meters.at(-1) !== header.length) throw new Error("path meters: expected one station per pose from zero to length");
+        for (let i = 0; i < meters.length; i++) {
+            if (!Number.isFinite(meters[i]) || (i && meters[i] < meters[i-1])) throw new Error(`path meters: invalid station ${i}`);
+        }
+    } else if (!(header.spacing > 0)) throw new Error(`path spacing: expected > 0, got ${header.spacing}`);
     if (!(poses instanceof Float32Array)) throw new Error("path poses: expected a Float32Array");
     if (aux !== undefined && !(aux instanceof Float32Array)) {
         throw new Error("path aux: expected a Float32Array");

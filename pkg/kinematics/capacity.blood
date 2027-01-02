@@ -7,9 +7,20 @@ pub struct CapacityError { pub diagnostic: str }
 // Compatibility budget, not a native allocation estimate. Reserve tick zero
 // and the authored tail, but measure absolute travel on packed endpoints only.
 pub fn capacities(length: u64, travel: f64, spacing: f64) -> Capacity fails { CapacityError } {
-    let chunks = ((length.to_f64()+1.0)/1024.0).ceil()
     let required = ((travel/spacing+2.0)/1024.0).ceil()
-    let pose_chunks = if required < 1.0 { 1.0 } else { required }
+    let result = check_chunks(length,if required < 1.0 { 1.0 } else { required })?
+    if !(spacing > 0.0) {
+        let count = (travel/spacing).ceil()+1.0
+        if !count.is_finite() || count < 0.0 {
+            fail CapacityError { diagnostic: "path count: expected a non-negative integer, got ${number(count)}" }
+        }
+        fail CapacityError { diagnostic: "path spacing: expected > 0, got ${number(spacing)}" }
+    }
+    result
+}
+
+fn check_chunks(length: u64, pose_chunks: f64) -> Capacity fails { CapacityError } {
+    let chunks = ((length.to_f64()+1.0)/1024.0).ceil()
     let ticks = chunks*1024.0
     let poses = pose_chunks*1024.0
     if !poses.is_finite() {
@@ -19,13 +30,6 @@ pub fn capacities(length: u64, travel: f64, spacing: f64) -> Capacity fails { Ca
     let bytes = 1049152.0 + ticks*32.0 + ticks*64.0 + chunks*72.0 + ticks*8.0 + ticks*4.0 + poses*32.0 + poses*32.0 + 16.0
     if bytes > 268435456.0 {
         fail CapacityError { diagnostic: "ride capacity: ${number(bytes)} bytes exceeds the kernel's 268435456" }
-    }
-    if !(spacing > 0.0) {
-        let count = (travel/spacing).ceil()+1.0
-        if !count.is_finite() || count < 0.0 {
-            fail CapacityError { diagnostic: "path count: expected a non-negative integer, got ${number(count)}" }
-        }
-        fail CapacityError { diagnostic: "path spacing: expected > 0, got ${number(spacing)}" }
     }
     Capacity { ticks: ticks.to_u64(), poses: poses.to_u64() }
 }

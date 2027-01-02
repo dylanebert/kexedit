@@ -1,28 +1,41 @@
 namespace kinematics
 
-fn axle(path: Path, s: f64) -> Pose {
-    let count = path.poses.len()
-    if count == 1 || s <= 0.0 || s >= path.length {
-        let last = count > 1 && s > 0.0
-        let p = unpack_pose(path.poses[if last { count-1 } else { 0 }])
-        let d = if last { s-path.length } else { s }
-        return Pose { position: p.position.add(tangent(p.rotation).scale(d)), rotation: p.rotation }
+@derive(Copy)
+pub struct Pose { pub position: math.DVec3, pub rotation: math.DQuat }
+
+fn tangent(q: math.DQuat) -> math.DVec3 { rotate(q, math.DVec3.new(0.0, 0.0, -1.0)) }
+
+// Placement reads solved holds, never the display tessellation.
+fn solved_axle(p: Prefix, tick: u64, offset: f64) -> Pose {
+    let origin = if tick == 0 { p.initial } else { p.accepted[tick-1].end }
+    if offset == 0.0 { return Pose { position: origin.position, rotation: origin.rotation } }
+    let s = origin.distance+offset
+    let tail = add_tail(origin.distance,offset,s)
+    let lo = 0u64
+    let hi = p.accepted.len()
+    while lo < hi {
+        let mid = (lo+hi)/2
+        let d = p.accepted[mid].end.distance
+        if d < s || (d == s && tail > 0.0) { lo = mid+1 } else { hi = mid }
     }
-    let index = (s/path.spacing).to_u64()
-    let i = if index < count-1 { index } else { count-2 }
-    let start = i.to_f64()*path.spacing
-    let t = (s-start)/(knot(i+1, path.spacing, path.length)-start)
-    let a = unpack_pose(path.poses[i])
-    let b = unpack_pose(path.poses[i+1])
-    Pose { position: a.position.add(b.position.sub(a.position).scale(t)), rotation: blend(a.rotation, b.rotation, t) }
+    let a = if lo == 0 { p.initial } else { p.accepted[lo-1].end }
+    let target = (s-a.distance)+tail
+    if target <= 0.0 || lo == p.accepted.len() {
+        return Pose { position: a.position.add(tangent(a.rotation).scale(target)), rotation: a.rotation }
+    }
+    let hold = p.accepted[lo]
+    let left = (hold.end.distance-s)-tail
+    if left == 0.0 { return Pose { position: hold.end.position, rotation: hold.end.rotation } }
+    let (dt,v) = station_time(a,hold.end,hold.input,p.rate,target,left)
+    let anchor = if dt < 0.0 { hold.end } else { a }
+    let state = finish_step(anchor,geometry(anchor.rotation,hold.input.omega,dt),v,hold.input.gravity,dt)
+    Pose { position: state.position, rotation: state.rotation }
 }
 
-// Metres from a solved tick, positive along the body’s forward axis.
-pub fn place_asset(path: Path, tick: u64, noseward: f64, wheelbase: f64, offset: math.DVec3) -> Pose {
-    let s = path.stations[tick]+noseward
-    let rear = axle(path, s-wheelbase/2.0)
-    let front = if wheelbase == 0.0 { rear } else { axle(path, s+wheelbase/2.0) }
-    let q = blend(rear.rotation, front.rotation, 0.5)
+pub fn place_car(p: Prefix, tick: u64, noseward: f64, wheelbase: f64, offset: math.DVec3) -> Pose {
+    let rear = solved_axle(p,tick,noseward-wheelbase/2.0)
+    let front = if wheelbase == 0.0 { rear } else { solved_axle(p,tick,noseward+wheelbase/2.0) }
+    let q = if wheelbase == 0.0 { rear.rotation } else { rear.rotation.slerp(front.rotation,0.5) }
     let mid = rear.position.add(front.position).scale(0.5)
     Pose { position: mid.add(rotate(q, offset)), rotation: q }
 }

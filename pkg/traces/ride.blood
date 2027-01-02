@@ -153,8 +153,8 @@ pub fn saved_brake() -> u64 {
         }
         let rows = Vec.filled<f32>(48,0.0)
         let h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 6 }
-        let .Some(path) = try { kinematics.spatial_path(p.length,rows)? } catch { _ => return 7 } else { return 8 }
-        if h.count != 3 || path.poses.len() != 4 { return 9 }
+        let .Some(path) = try { kinematics.framed_path(p,rows)? } catch { _ => return 7 } else { return 8 }
+        if h.count != 3 || path.length != 1.5 { return 9 }
         for i in 0..3 {
             let k = 16*i
             let j = if i == 0 { 0u64 } else { i+1 }
@@ -164,8 +164,17 @@ pub fn saved_brake() -> u64 {
             let tail = [speed,j.to_f32()/2.0,0.0,0.0,10.0,a,0.0,0.0]
             for lane in 0..8 { if rows[k+8+lane] != tail[lane] { return 50+10*i+lane } }
         }
-        for j in 0..4 {
-            if !brake_frame(path.poses[j],j,angles[j]) { return 80+j }
+        for j in 0..path.poses.len() {
+            let d = path.meters[j]
+            // v falls linearly to zero over the last half meter.
+            let phase = if d <= 1.0 { angle*d } else { 0.2-(0.2-angle)*(3.0-2.0*d).sqrt() }
+            if path.poses[j][2] != (-d).to_f32() || !((path.poses[j][6].to_f64()+(phase/2.0).sin()).abs() < 1e-8) { return 80+j }
+            if j > 0 {
+                let mid = (d+path.meters[j-1])/2.0
+                let exact = if mid <= 1.0 { angle*mid } else { 0.2-(0.2-angle)*(3.0-2.0*mid).sqrt() }
+                let interpolated = -path.poses[j-1][6].to_f64().asin()-path.poses[j][6].to_f64().asin()
+                if !((interpolated-exact).abs() < 0.001) { return 90+j }
+            }
             for x in path.poses[j] { rows.push(x) }
         }
         if reference.is_empty() { reference = rows }
@@ -175,8 +184,7 @@ pub fn saved_brake() -> u64 {
 }
 
 fn brake_frame(row: [f32], j: u64, angle: f64) -> bool {
-    // Endpoint rounding <= 2^-25. The midpoint normalizes a sum of
-    // norm > 1.99 before one more rounding.
+    // Unit quaternion components round by at most 2^-25.
     let q = [0.0f64,0.0,-(angle/2.0).sin(),(angle/2.0).cos()]
     for i in 0..4 { if !((row[4+i].to_f64()-q[i]).abs() <= 3.0/33554432.0) { return false } }
     row[0] == 0.0 && row[1] == 0.0 && row[2] == -j.to_f32()/2.0 && row[3] == 0.0
@@ -245,7 +253,7 @@ pub fn saved_capacity() -> u64 {
     if ticks[25] != travel { return 5 }
     let pages = ((travel.to_f64()*2.0+2.0)/1024.0).ceil().to_u64()
     let bytes = 1049152+16+2*(72+1024*108)+pages*1024*64
-    try { let _path = kinematics.spatial_path(p.length,ticks)?; return 6 } catch {
+    try { let _path = kinematics.framed_path(p,ticks)?; return 6 } catch {
         kinematics.CapacityError { diagnostic } => {
             if diagnostic != "ride capacity: $bytes bytes exceeds the kernel's 268435456" { return 7 }
         }

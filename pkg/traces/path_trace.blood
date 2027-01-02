@@ -1,138 +1,86 @@
 namespace traces
 
-fn path_rows(distances: [f32]) -> Vec<f32> {
-    let rows = Vec.filled<f32>(16*distances.len(),0.0)
-    for i in 0..distances.len() {
-        rows[16*i+2] = -distances[i]; rows[16*i+7] = 1.0; rows[16*i+9] = distances[i]
-    }
-    rows
-}
-
-fn car(p: kinematics.Pose, x: f64, y: f64, z: f64, bank: bool) -> bool {
-    let q = if bank { math.DQuat { x: 0.0, y: 0.0, z: -1.0, w: 0.0 } } else { math.DQuat {} }
-    p.rotation == q && p.position.sub(math.DVec3.new(x,y,z)).length() <= 8.881784197001252e-16
+fn path_run(speed: f64, holds: [kinematics.Intent]) -> kinematics.Prefix fails { kinematics.EvaluationError } {
+    let initial = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed, distance: 0.0 }
+    let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    kinematics.evaluate_prefix(holds.len().to_f64(),initial,holds,100.0,c,true)?
 }
 
 @export("checkStationaryPath")
 pub fn stationary_path() -> u64 {
-    let rows = path_rows([0.0,1.0])
-    let empty = try { kinematics.spatial_path(1,rows[0..16],0.0)? } catch { _ => return 1 }
-    if !(empty is .None) { return 2 }
-    for big in [false,true] {
-        let n = if big { 3000000u64 } else { 1u64 }
-        let spacing = if big { 0.5f64 } else { 0.0f64 }
-        let _path = try { kinematics.spatial_path(n,rows,spacing)? } catch {
-            kinematics.CapacityError { diagnostic } => {
-                // 2930 tick chunks plus the fixed workspace and one pose chunk.
-                let expected = if big { "ride capacity: 325360224 bytes exceeds the kernel's 268435456" } else { "ride capacity: expected positive chunk counts, got 1, Infinity" }
-                if diagnostic != expected { return 3 }
-                continue
-            }
-        }
-        return 4
-    }
-    let .Some(end) = try { kinematics.spatial_path(1,rows,std.f64.INFINITY)? } catch { _ => return 5 } else { return 6 }
-    if end.poses.len() != 1 || end.poses[0][2] != -1.0 || end.poses[0][7] != 1.0 { return 7 }
-    rows[18] = 0.0; rows[25] = 0.0; rows[6] = -1.0; rows[7] = 0.0
-    let .Some(fixed) = try { kinematics.spatial_path(1,rows)? } catch { _ => return 8 } else { return 9 }
-    let p = kinematics.place_asset(fixed,1,1.0,4.0,math.DVec3.new(1.0,2.0,3.0))
-    if fixed.poses.len() != 1 || !car(p,-1.0,-2.0,2.0,true) { return 10 }
-    rows[6] = 0.0
-    // Adjacent binary32 words bracketing each unit-norm limit.
-    for bits in [0u32,1065351538,1065351539,1065354054,1065354055] {
-        rows[7] = std.f32.from_bits(bits)
-        let .Some(path) = try { kinematics.spatial_path(1,rows)? } catch { _ => return 11 } else { return 12 }
-        let valid = bits == 1065351539 || bits == 1065354054
-        try { kinematics.validate_path(path)? } catch {
-            kinematics.PublicationError { diagnostic } => {
-                let v = if bits == 0 { "0" } else if bits == 1065351538 { "0.9998999834060669" } else { "1.000100016593933" }
-                if valid || diagnostic != "path rotation: pose 0 quaternion norm $v is not unit" { return 13 }
-                continue
-            }
-        }
-        if !valid || path.poses[0][7] != rows[7] { return 14 }
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let brake = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 100.0 } }
+    for v in [0.0f64,1.0] {
+        let p = try { path_run(v,[brake,brake])? } catch { _ => return 1 }
+        let rows = Vec.filled<f32>(16*(p.accepted.len()+1),0.0)
+        let _h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
+        let result = try { kinematics.framed_path(p,rows)? } catch { _ => return 3 }
+        if v == 0.0 { if result is .Some(_) { return 4 }; continue }
+        let .Some(path) = result else { return 5 }
+        if path.poses.len() != 2 || path.meters[1] != 0.005 { return 6 }
+        let pose = kinematics.place_car(p,1,1.0,4.0,math.DVec3.new(1.0,2.0,3.0))
+        if pose.position.sub(math.DVec3.new(1.0,2.0,1.995)).length() > 1e-15 { return 7 }
     }
     0
 }
 
-test "stationary path uses the first frame and respects capacity and norm limits" { assert stationary_path() == 0 }
+test "immediate refusal has no path; a terminal stop retains tangent extensions" { assert stationary_path() == 0 }
 
 @export("checkPathStops")
 pub fn path_stops() -> u64 {
     let zero = math.DVec3.new(0.0,0.0,0.0)
-    let rows = path_rows([0.0,0.0,1.0,1.0,2.25,2.25])
-    for i in [0u64,3,4] { rows[16*i+6] = -1.0; rows[16*i+7] = 0.0 }
-    let .Some(path) = try { kinematics.spatial_path(5,rows)? } catch { _ => return 1 } else { return 2 }
-    if path.poses.len() != 6 || path.length != 2.25 { return 3 }
-    let z = [0.0f32,-0.5,-1.0,-1.5,-2.0,-2.25]
-    for i in 0..6 {
-        let bank = if i < 2 { 0.0f32 } else { 1.0f32 }
-        let expected = [0.0f32,0.0,z[i],0.0,0.0,0.0,-bank,1.0-bank]
-        for j in 0..8 { if path.poses[i][j] != expected[j] { return 10+i } }
-    }
-    if !car(kinematics.place_asset(path,0,-1.0,0.0,zero),0.0,0.0,1.0,false) { return 4 }
-    if !car(kinematics.place_asset(path,2,0.0,0.0,math.DVec3.new(1.0,2.0,3.0)),-1.0,-2.0,2.0,true) { return 5 }
-    if !car(kinematics.place_asset(path,4,1.0,0.0,zero),0.0,0.0,-3.25,true) { return 6 }
-    if !car(kinematics.place_asset(path,3,1.125,0.0,zero),0.0,0.0,-2.125,true) { return 7 }
-    rows[41] = 1.5
-    try { let _bad = kinematics.spatial_path(5,rows)?; return 8 } catch {
-        kinematics.CapacityError { diagnostic } => {
-            if diagnostic != "path distance: expected nondecreasing distance at tick 3" { return 9 }
+    let roll = kinematics.Intent { shape: .Rates(math.DVec3.new(0.0,0.0,75.0*std.f64.PI)), energy: .Free }
+    let cruise = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 10.0, accel: 1000.0 } }
+    let holds = Vec.filled<kinematics.Intent>(102,cruise)
+    holds[0] = roll
+    holds[1] = roll
+    for v in [0.0001f64,0.01,25.0] {
+        let p = try { path_run(v,holds)? } catch { _ => return 1 }
+        let rows = Vec.filled<f32>(103*16,0.0)
+        let _h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
+        let .Some(path) = try { kinematics.framed_path(p,rows)? } catch { _ => return 3 } else { return 4 }
+        let d = v/100.0
+        if path.poses.len() != 6 || (path.meters[4]-2.0*d).abs() > d*1e-15 { return 5 }
+        let center = kinematics.place_car(p,0,d,0.0,math.DVec3.new(0.0,1.0,0.0))
+        let a = 0.5f64.sqrt()
+        if !(center.position.sub(math.DVec3.new(a,-a,-d)).length() < 1e-14) { return 6 }
+        let angle = 0.0f64
+        for i in 1..path.poses.len() {
+            let u = path.poses[i-1]
+            let w = path.poses[i]
+            let turn = 2.0*(u[6].to_f64()*w[7].to_f64()-u[7].to_f64()*w[6].to_f64()).atan2(u[6].to_f64()*w[6].to_f64()+u[7].to_f64()*w[7].to_f64())
+            if !(turn >= 0.0 && turn < std.f64.PI) { return 7 }
+            angle += turn
         }
+        if !((angle-1.5*std.f64.PI).abs() < 1e-6) { return 8 }
     }
     0
 }
 
-test "moving spans own the ends and interior holds depart in traversal order" { assert path_stops() == 0 }
+test "a short roll keeps its winding without subdividing the following straight" { assert path_stops() == 0 }
 
-// Unit-speed yaw integrates to (cos s-1,0,-sin s). Cubic Hermite
-// remainder per axis <= h^4/384. Four binary32 units cover packing
-// both positions and the tangent error (8 units weighted by <= h/4).
 @export("checkPathArc")
 pub fn path_arc() -> u64 {
-    let unit = 1.0f64/16777216.0
+    // Constant yaw at 100 m/s: a unit circle, one radian per tick.
     for dir in [-1.0f64,1.0] {
-        let previous = 1.0f64
-        for h in [1.0f64,0.5,0.25] {
-            let s = dir*h
-            let rows = path_rows([0.0,h.to_f32()])
-            rows[16] = (dir*(s.cos()-1.0)).to_f32(); rows[18] = -h.sin().to_f32()
-            rows[21] = -(s/2.0).sin().to_f32(); rows[23] = -(s/2.0).cos().to_f32()
-            let .Some(path) = try { kinematics.spatial_path(1,rows,h/4.0)? } catch { _ => return 1 } else { return 2 }
-            if path.poses.len() != 5 { return 3 }
-            let remainder = h*h*h*h/384.0
-            for i in 1..4 {
-                let a = i.to_f64()*s/4.0
-                let expected = [dir*(a.cos()-1.0),0.0,-dir*a.sin(),0.0,0.0,(a/2.0).sin(),0.0,(a/2.0).cos()]
-                for j in 0..8 {
-                    // Half-angle <= 0.5: sinc >= 0.95. Allow eight units
-                    // for the sine weights, normalization and repacking.
-                    let limit = if j < 3 { remainder+4.0*unit } else { 8.0*unit }
-                    if !((path.poses[i][j].to_f64()-expected[j]).abs() <= limit) { return 100+10*i+j }
-                }
-            }
-            let error = (path.poses[2][0].to_f64()-dir*((s/2.0).cos()-1.0)).abs()
-            if !(error >= h.cos()*remainder-4.0*unit && error < previous/8.0) { return 4 }
-            previous = error
+        let arc = kinematics.Intent { shape: .Rates(math.DVec3.new(0.0,dir*100.0,0.0)), energy: .Driven { target: 100.0, accel: 0.0 } }
+        let p = try { path_run(100.0,[arc])? } catch { _ => return 1 }
+        let rows = Vec.filled<f32>(32,0.0)
+        let _h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
+        let .Some(path) = try { kinematics.framed_path(p,rows)? } catch { _ => return 3 } else { return 4 }
+        if path.length != 1.0 || path.poses.len() < 2 { return 5 }
+        for i in 1..path.poses.len() {
+            let a = path.poses[i-1]
+            let b = path.poses[i]
+            let t = (path.meters[i-1]+path.meters[i])/2.0
+            let x = (a[0].to_f64()+b[0].to_f64())/2.0
+            let z = (a[2].to_f64()+b[2].to_f64())/2.0
+            if !((x-dir*(t.cos()-1.0)).hypot(z+t.sin()) <= 0.00025) { return 6 }
         }
-    }
-    for roll in [false,true] {
-        let rows = path_rows([0.0,1.0])
-        rows[23] = 0.5f64.cos().to_f32()
-        if roll { rows[22] = -0.5f64.sin().to_f32() } else {
-            rows[16] = (1.0f64.cos()-1.0).to_f32(); rows[18] = -1.0f64.sin().to_f32(); rows[21] = 0.5f64.sin().to_f32()
-        }
-        let .Some(path) = try { kinematics.spatial_path(1,rows)? } catch { _ => return 5 } else { return 6 }
-        let pose = if roll { kinematics.place_asset(path,0,0.375,0.5,math.DVec3.new(1.0,0.0,0.0)) }
-            else { kinematics.place_asset(path,0,0.5,1.0,math.DVec3.new(0.0,0.0,0.0)) }
-        let p = pose.position; let q = pose.rotation
-        let actual = [p.x,p.y,p.z,q.x,q.y,q.z,q.w]
-        let expected = if roll { [0.375f64.cos(),-0.375f64.sin(),-0.375,0.0,0.0,-0.1875f64.sin(),0.1875f64.cos()] }
-            else { [(1.0f64.cos()-1.0)/2.0,0.0,-1.0f64.sin()/2.0,0.0,0.25f64.sin(),0.0,0.25f64.cos()] }
-        let limit = if roll { 32.0*unit } else { 8.0*unit }
-        for i in 0..7 { if !((actual[i]-expected[i]).abs() <= limit) { return 20+i } }
+        let pose = kinematics.place_car(p,0,0.5,1.0,math.DVec3.new(0.0,0.0,0.0))
+        if !((pose.rotation.y-dir*0.25f64.sin()).abs() < 1e-14 && (pose.position.z+0.5*1.0f64.sin()).abs() < 1e-14) { return 7 }
     }
     0
 }
 
-test "left and right Hermite arcs converge and axle chords use the blended frame" { assert path_arc() == 0 }
+test "both yaw directions bound circle sag and center a wheelbase on its axle chord" { assert path_arc() == 0 }

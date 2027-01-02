@@ -27,9 +27,7 @@ interface ReleasePin {
     version: number;
     name: string;
     execution: Patch | null;
-    length?: number;
     policy: Patch;
-    path: Patch;
     observations: { tick: number; value: Record<string, number> | null }[];
 }
 function pins<T>(name: string): T[] {
@@ -87,11 +85,15 @@ function verify(actual: SolvedRide, pin: MotionPin) {
     packed(actual.trajectory.ticks, pin.rows, expected.execution ?? expected.policy, `${label} ticks`, TICK_FLOATS, laneOf, actual.origin);
     if (pin.path) {
         expect(actual.path?.generation, `${label} generation`).toBe(1);
-        expect(actual.path?.path.header, `${label} path header`).toEqual({
-            ...pin.path.header, length: expected.length ?? pin.path.header.length,
-        });
-        packed(actual.path!.path.poses, pin.path.poses, expected.path, `${label} path`, POSE_FLOATS,
-            k => ["x", "y", "z", "w", "qx", "qy", "qz", "qw"][k], actual.origin);
+        const { poses, meters, header: path } = actual.path!.path;
+        expect(path.spacing).toBeNull();
+        expect(meters).toHaveLength(path.count);
+        const ticks = actual.trajectory.ticks;
+        expect(Math.fround(path.length)).toBe(ticks[ticks.length-TICK_FLOATS+TICK_LANES.distance]);
+        for (const last of [false, true]) {
+            const i = last ? poses.length-POSE_FLOATS : 0, j = last ? ticks.length-TICK_FLOATS : 0;
+            expect(poses.slice(i,i+POSE_FLOATS), `${label} path endpoint`).toEqual(ticks.slice(j,j+POSE_FLOATS));
+        }
     } else expect(actual.path, `${label} initial-only path`).toBeUndefined();
 }
 
@@ -113,6 +115,17 @@ function analyticOffset(ride: SolvedRide) {
 const bend = JSON.stringify(bendDocument);
 
 function focused(read: ReturnType<typeof createSavedRideReader>) {
+    // Two legal +135° rolls over 0.5 m. The endpoint short arc is −90°.
+    const roll = read(JSON.stringify({ ...bendDocument, length: 2,
+        initial: { position: [0,0,0], rotation: [0,0,0,1], speed: 25 },
+        lanes: { ...Object.fromEntries(["pitch", "yaw", "roll"].map(name => [name, [{
+            start: 0, end: 2, quantity: `${name}RadPerSecond`, values: Array(2).fill(name === "roll" ? 75*Math.PI : 0),
+        }]])), speed: [{ start: 0, end: 2, quantity: "speedMps", values: [25,25], accelerationLimit: 0 }] } }));
+    expect(Array.from(roll.path!.path.meters!)).toContain(.25);
+    const middle = roll.placeCar(0, .25, 0, [0,1,0])!;
+    expect(middle.position[1]).toBeCloseTo(-Math.SQRT1_2, 6);
+    expect(middle.position[0]).toBeCloseTo(Math.SQRT1_2, 6);
+    roll.dispose();
     const seams = read(pick(sampled, "seams").text.replace('"values":[0.3,0.4]', '"values":[-0.0,0.4]'));
     expect(seams.lanes.pitch[1]).toEqual({ start: 2, end: 4, quantity: "pitchRadPerSecond", values: [-0, 0.4] });
     expect(Object.is((seams.lanes.pitch[1] as { values: readonly number[] }).values[0], -0)).toBe(true);

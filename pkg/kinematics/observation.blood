@@ -101,6 +101,23 @@ fn free_station(anchor: State, input: Input, h: f64, target: f64, span: f64) -> 
     }
 }
 
+// Return signed time from the selected endpoint and speed at that time.
+fn station_time(entry: State, state: State, input: Input, rate: f64, target: f64, left: f64) -> (f64,f64) {
+    let span = state.distance-entry.distance
+    if input.gravity != 0.0 {
+        if left < target { return free_station(state,input,1.0/rate,-left,span) }
+        return free_station(entry,input,1.0/rate,target,span)
+    }
+    // A drive holds acceleration, so d(v²)/ds = 2a. Keep remaining
+    // travel independently when the forward fraction rounds to one.
+    let u = entry.speed
+    let v = state.speed
+    let f = target/span
+    let at = ((left/span).sqrt()*u).hypot(f.sqrt()*v)
+    if at == 0.0 { return (0.0,0.0) }
+    (f*(u+v)/(u+at)/rate,at)
+}
+
 pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
     let rows = reader.rows
     if reader.offset == 0.0 { return at_tick(rows,reader.verdict,reader.g,tick) }
@@ -134,21 +151,8 @@ pub fn read_station(reader: StationReader, tick: f64) -> Option<Observation> {
         let start = entry.distance
         let target = (s-start)+tail
         let left = (end-s)-tail
-        let backward = input.gravity != 0.0 && left < target
-        let anchor = if backward { state } else { entry }
-        let (dt,station_speed) = if input.gravity != 0.0 {
-            free_station(anchor,input,1.0/reader.rate,if backward { -left } else { target },end-start)
-        } else {
-            let u = entry.speed
-            let f = target/(end-start)
-            // A drive holds acceleration, so d(v²)/ds = 2a.
-            // Near a braking stop f can round to one while the remaining
-            // distance still determines the entire station speed.
-            let remaining = left/(end-start)
-            let at = (remaining.sqrt()*u).hypot(f.sqrt()*v)
-            if at == 0.0 { return .None }
-            (f*(u+v)/(u+at)/reader.rate,at)
-        }
+        let (dt,station_speed) = station_time(entry,state,input,reader.rate,target,left)
+        let anchor = if dt < 0.0 { state } else { entry }
         v = station_speed
         if !(v > 0.0) { return .None }
         let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
