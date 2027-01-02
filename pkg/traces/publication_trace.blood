@@ -6,24 +6,112 @@ fn message(mut out: [f64], text: str) -> u32 {
     bytes.len().to_u32()
 }
 
-// Split count and end tick into high/low words: the native slice limit
-// cannot round-trip through a single binary64 transport slot.
-@export("validateTrace")
-pub fn validate_trace(src: [f64], mut out: [f64]) -> u32 {
-    let storage: kinematics.Storage = if src[0] == 32.0 { .Bits32 } else { .Bits64 }
-    let h = kinematics.Header {
-        version: src[1].to_u32(), count: src[2].to_u64()*4294967296+src[3].to_u64(), rate: src[4],
-        end_tick: src[5].to_u64()*4294967296+src[6].to_u64(),
-        constants: kinematics.Constants { g: src[7], heart_to_com: src[8], mass: src[9],
-            heart_to_rail: if src[10] == 0.0 { .None } else { .Some(src[11]) }, friction: src[12], drag: src[13] }
+fn validation(h: kinematics.Header, rows: [f32], storage: kinematics.Storage) -> str {
+    try { kinematics.validate(h,rows,storage)? } catch {
+        kinematics.PublicationError { diagnostic } => return diagnostic
     }
-    let ticks = Vec.new<f32>()
-    for i in 14..src.len() { ticks.push(std.f32.from_bits(src[i].to_u32())) }
-    try { kinematics.validate(h, ticks, storage)? } catch {
-        kinematics.PublicationError { diagnostic } => return message(mut out, diagnostic)
-    }
-    message(mut out, "ok")
+    "ok"
 }
+
+// Repair one field at a time. The rest of the malformed header and
+// short buffer must not change which diagnostic is reported first.
+@export("checkHeader")
+pub fn check_header() -> u64 {
+    let c = kinematics.Constants { g: 0.0, heart_to_com: -std.f64.INFINITY, mass: -1.0, heart_to_rail: .Some(std.f64.NAN), friction: -1e-8, drag: std.f64.INFINITY }
+    let h = kinematics.Header { version: 2, count: 0, end_tick: 0, rate: std.f64.INFINITY, constants: c }
+    let empty = Vec.new<f32>()
+    if validation(h,empty,.Bits32) != "trajectory version: expected 1, got 2" { return 1 }
+    h.version = 1
+    if validation(h,empty,.Bits32) != "trajectory count: expected a positive integer, got 0" { return 2 }
+    h.count = 2
+    if validation(h,empty,.Bits32) != "trajectory rate: expected a finite rate > 0, got Infinity" { return 3 }
+    h.rate = -0.0
+    if validation(h,empty,.Bits32) != "trajectory rate: expected a finite rate > 0, got 0" { return 4 }
+    h.rate = 100.0
+    if validation(h,empty,.Bits32) != "trajectory endTick: expected the last emitted tick 1, got 0" { return 5 }
+    h.end_tick = 1
+    if validation(h,empty,.Bits32) != "trajectory g: expected finite > 0, got 0" { return 6 }
+    h.constants.g = 10.0
+    if validation(h,empty,.Bits32) != "trajectory heartToCom: expected finite, got -Infinity" { return 7 }
+    h.constants.heart_to_com = -1.0
+    if validation(h,empty,.Bits32) != "trajectory mass: expected finite > 0, got -1" { return 8 }
+    h.constants.mass = 500.0
+    if validation(h,empty,.Bits32) != "trajectory heartToRail: expected finite, got NaN" { return 9 }
+    h.constants.heart_to_rail = .None
+    if validation(h,empty,.Bits32) != "trajectory friction: expected finite >= 0, got -1e-8" { return 10 }
+    h.constants.friction = 0.0
+    if validation(h,empty,.Bits32) != "trajectory drag: expected finite >= 0, got Infinity" { return 11 }
+    h.constants.drag = 0.0
+    // A row is 64 bytes. Check the largest signed byte range, its
+    // successor and the first count whose byte product wraps unsigned.
+    for bits in [32u64,64] {
+        let storage: kinematics.Storage = if bits == 32 { .Bits32 } else { .Bits64 }
+        let first = 1u64 << (bits-7)
+        h.count = first-1
+        h.end_tick = first-2
+        if validation(h,empty,storage) != "trajectory ticks: expected ${(first-1)*16} floats for count ${first-1}, got 0" { return 12 }
+        for count in [first,first*2] {
+            h.count = count
+            h.end_tick = count-1
+            if validation(h,empty,storage) != "trajectory ticks: count $count exceeds addressable storage" { return 13 }
+        }
+    }
+    0
+}
+
+test "header errors precede storage and both signed byte limits precede multiplication" { assert check_header() == 0 }
+
+@export("checkRows")
+pub fn check_rows() -> u64 {
+    let c = kinematics.Constants { g: 10.0, heart_to_com: -1.0, mass: 500.0, heart_to_rail: .Some(-0.0), friction: -0.0, drag: -0.0 }
+    let h = kinematics.Header { count: 2, end_tick: 1, rate: 100.0, constants: c }
+    let rows = Vec.filled<f32>(33,0.0)
+    if validation(h,rows[0..31],.Bits32) != "trajectory ticks: expected 32 floats for count 2, got 31" { return 1 }
+    if validation(h,rows,.Bits32) != "trajectory ticks: expected 32 floats for count 2, got 33" { return 2 }
+    rows[1] = -std.f32.INFINITY
+    rows[3] = -1.0
+    rows[13] = std.f32.INFINITY
+    rows[14] = 3.0
+    rows[28] = std.f32.NAN
+    if validation(h,rows[0..32],.Bits32) != "trajectory position: tick 0 float 1 is -Infinity" { return 3 }
+    rows[1] = 0.0
+    if validation(h,rows[0..32],.Bits32) != "trajectory a: tick 0 float 13 is Infinity" { return 4 }
+    rows[13] = 0.0
+    if validation(h,rows[0..32],.Bits32) != "trajectory rotation: tick 0 quaternion norm 0 is not unit" { return 5 }
+    rows[7] = 1.0
+    if validation(h,rows[0..32],.Bits32) != "trajectory w: tick 0 reserved w is -1" { return 6 }
+    rows[3] = -0.0
+    if validation(h,rows[0..32],.Bits32) != "trajectory reserved: tick 0 reserved lanes are 3, 0" { return 7 }
+    rows[14] = -0.0
+    rows[15] = -2.0
+    if validation(h,rows[0..32],.Bits32) != "trajectory reserved: tick 0 reserved lanes are 0, -2" { return 8 }
+    rows[15] = 0.0
+    if validation(h,rows[0..32],.Bits32) != "trajectory omega: tick 1 float 12 is NaN" { return 9 }
+    rows[28] = 0.0
+    rows[23] = 2.0
+    if validation(h,rows[0..32],.Bits32) != "trajectory rotation: tick 1 quaternion norm 2 is not unit" { return 10 }
+    h.count = 1
+    h.end_tick = 0
+    h.rate = 5e-324
+    rows[7] = -1.0
+    if validation(h,rows[0..16],.Bits32) != "ok" { return 11 }
+    // Adjacent binary32 words on each side of 1 ± 0.0001.
+    for bits in [1065351539u32,1065354054] {
+        rows[7] = std.f32.from_bits(bits)
+        if validation(h,rows[0..16],.Bits32) != "ok" { return 12 }
+    }
+    rows[7] = std.f32.from_bits(1065351538)
+    if validation(h,rows[0..16],.Bits32) != "trajectory rotation: tick 0 quaternion norm 0.9998999834060669 is not unit" { return 13 }
+    rows[7] = std.f32.from_bits(1065354055)
+    if validation(h,rows[0..16],.Bits32) != "trajectory rotation: tick 0 quaternion norm 1.000100016593933 is not unit" { return 14 }
+    for i in 4..8 { rows[i] = if i%2 == 0 { 0.5f32 } else { -0.5f32 } }
+    if validation(h,rows[0..16],.Bits32) != "ok" { return 15 }
+    for i in 4..8 { rows[i] = if i == 6 { 0.0f32 } else { 1.0f32 } }
+    if validation(h,rows[0..16],.Bits32) != "trajectory rotation: tick 0 quaternion norm 1.7320508075688772 is not unit" { return 16 }
+    0
+}
+
+test "row length, finite lanes, quaternion and padding report the first invalid field" { assert check_rows() == 0 }
 
 @export("publicationTrace")
 pub fn publication_trace(src: [f64], mut out: [f64]) -> u32 {

@@ -174,7 +174,7 @@ case "${1:-}" in
                         console.log(`WASM: ${checks.length + 1} Blood checks passed`);
                     ' "$stage/checks.wasm"
                     bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
-                        ./oracle/rust-core/{publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
+                        ./oracle/rust-core/{publication-targets,observation-native,observation-displaced}.check.ts ;;
                 blood-workers)
                     mkdir -p "$stage"
                     blood build solver.main --release -o "$stage/kexedit-solve"
