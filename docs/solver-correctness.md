@@ -8,7 +8,7 @@ Agreement with a previous build verifies compatibility. To check the physics, co
 | Forces and losses have the intended signs, offsets and units | [Forward and reverse force arcs](../pkg/traces/launch.blood#L45) and [per-tick and cumulative work](../pkg/traces/coast.blood#L96) check the policy against independently calculated loads and energy changes | Energy balance verifies the chosen loss model, not its coefficients on a real train |
 | A packed trajectory preserves the motion | [Publication checks](../oracle/rust-core/publication-targets.check.ts) compare straight and quarter-roll rows with closed forms and packed words with the reference | Matching packed bytes cannot establish the underlying equations |
 
-The model advances one heartline point with prescribed offsets. It does not distribute the mass of a train across the track. The [low-speed force check](../oracle/rust-core/policy-targets.check.ts) measures a particular climb at 100 Hz, not a universal force-error guarantee. Claims about real trains require independent observations at the corresponding physical point.
+The model advances one heartline point with prescribed offsets. It does not distribute the mass of a train across the track. The [low-speed force check](../pkg/traces/launch.blood#L96) measures a particular climb at 100 Hz, not a universal force-error guarantee. Claims about real trains require independent observations at the corresponding physical point.
 
 ## When changing the solver
 

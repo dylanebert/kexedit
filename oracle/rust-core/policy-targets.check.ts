@@ -1,42 +1,8 @@
 import { beforeAll, test } from "bun:test";
-import { rotate } from "../../src/path/path";
 import type { Intent, State } from "../../src/trajectory/motion-types";
 import { cases, constants, drive, rate, straight, verify } from "../../tests/driven-policy/cases";
 import { check, compare } from "./compare";
 import { loadPolicy, targets, type PolicyTrace } from "./policy-targets";
-
-const climbRate = 100, floor = 5, normalBound = 0.01;
-const climbConstants = { g: 9.80665, heartToCom: 0, mass: 5000, friction: 0.03, drag: 2e-5 };
-const halfPitch = 76.5 * Math.PI / 360;
-const climb: State = { position: [0, 0, 0], rotation: [Math.sin(halfPitch), 0, 0, Math.cos(halfPitch)], speed: 15, distance: 0 };
-const climbIntents: Intent[] = Array.from({ length: 400 }, () => ({
-    shape: { kind: "forces", normal: 0, lateral: 0, roll: 0 }, energy: { kind: "free" },
-}));
-
-function verifyForceFloor(id: string, trace: PolicyTrace) {
-    // In this planar climb, reconstruct the mean pitch rate from the poses,
-    // not from the resolved input. The normal load is midpoint speed times
-    // that rate plus the mean projection of gravity onto local up.
-    for (let tick = 0; tick < trace.inputs.length; tick++) {
-        const [start, end] = [trace.states[tick], trace.states[tick + 1]];
-        const [, y0, z0] = rotate(start.rotation, [0, 1, 0]);
-        const [, y1, z1] = rotate(end.rotation, [0, 1, 0]);
-        const pitchRate = climbRate * Math.atan2(y0 * z1 - z0 * y1, y0 * y1 + z0 * z1);
-        const realized = (start.speed + end.speed) / 2 * pitchRate / climbConstants.g + (y0 + y1) / 2;
-        if (!(Math.abs(realized) <= normalBound)) {
-            throw new Error(`${id} tick ${tick} at ${start.speed} m/s: normal load ${realized} g exceeds ${normalBound} g from zero`);
-        }
-    }
-
-    const firstBelow = trace.states.findIndex(state => Math.abs(state.speed) < floor);
-    check(id, "accepted ticks", trace.inputs.length, 113);
-    check(id, "first state below floor", firstBelow, trace.inputs.length);
-    check(id, "verdict", trace.verdict, "unsatisfiable");
-    check(id, "refusal", trace.refusal, {
-        tick: firstBelow, reason: "unsatisfiable", lane: "forces", quantity: "speed magnitude",
-        need: floor, have: Math.abs(trace.states[firstBelow].speed),
-    });
-}
 
 const freeRates = (pitch: number, roll = 0): Intent => ({
     shape: { kind: "rates", omega: [pitch, 0, roll] }, energy: { kind: "free" },
@@ -85,9 +51,19 @@ for (const target of targets) {
         check(id, "diagnostic", trace.diagnostic, "forces: nonfinite angular rate");
         check(id, "accepted ticks", trace.inputs.length, 1);
     });
-    test(`${target}: force floor on a free climb`, () => {
-        const id = `${target} force floor`;
-        verifyForceFloor(id, run(id, climb, climbIntents, climbRate, climbConstants));
+    test(`${target}: force refusal preserves pitch and the first rejected tick`, () => {
+        const id = `${target} force refusal`;
+        const hold: Intent = { shape: { kind: "forces", normal: 2, lateral: 0, roll: 0 }, energy: drive(4.5) };
+        const trace = run(id, straight(5), [hold, hold], rate, constants);
+        check(id, "verdict", trace.verdict, "unsatisfiable");
+        check(id, "accepted ticks", trace.inputs.length, 1);
+        check(id, "state count", trace.states.length, 2);
+        // Pitch rate (2g − g)/5 = 1.6 rad/s for half a second.
+        compare(id, "pitch pose", trace.states[1].rotation,
+            { kind: "quaternion", value: [Math.sin(0.4), 0, 0, Math.cos(0.4)], bound: 1e-9, normalize: false });
+        check(id, "refusal", trace.refusal, {
+            tick: 1, reason: "unsatisfiable", lane: "forces", quantity: "speed magnitude", need: 5, have: 4.5,
+        });
     });
     test(`${target}: banked force fields decode to distinct rate columns`, () => {
         const id = `${target} banked force fields`;

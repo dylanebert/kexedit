@@ -15,10 +15,10 @@ To check the trace adapter, temporarily set `rows[2]` to `0.0` in the
 `UnsatisfiableSpeedMagnitude` branch of `pkg/traces/trace.blood` and run:
 
 ```sh
-timeout 10s bun test ./oracle/rust-core/policy-targets.check.ts -t 'free climb'
+timeout 10s bun test ./oracle/rust-core/policy-targets.check.ts -t 'force refusal preserves'
 ```
 
-Both targets must fail at `refusal.tick` with `expected 113, got 0`. Restore
+Both targets must fail at `refusal.tick` with `expected 1, got 0`. Restore
 the tick before the wider check.
 
 [Free histories](../../pkg/traces/coast.blood) check grade, reversal and
