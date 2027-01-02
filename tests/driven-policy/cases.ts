@@ -12,7 +12,7 @@ export const straight = (speed: number, distance = 0): State => ({
 });
 
 export type Trace = { inputs: readonly Input[]; states: readonly State[]; refusal?: Refusal; diagnostic?: string };
-export type Case = { id: string; initial: State; intents: Intent[]; constants?: typeof constants } & (
+type Case = { id: string; initial: State; intents: Intent[] } & (
     | { diagnostic: string; inputs?: never; states?: never }
     | Pick<Trace, "inputs" | "states" | "diagnostic">
 );

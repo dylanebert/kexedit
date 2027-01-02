@@ -1,8 +1,7 @@
 import { beforeAll, expect, test } from "bun:test";
 import { frameQuat, rotate } from "../../src/path/path";
 import type { Intent, State } from "../../src/trajectory/motion-types";
-import { cases, constants, rate, straight, verify } from "../../tests/driven-policy/cases";
-import { forceCases } from "../../tests/driven-policy/forces";
+import { cases, constants, drive, rate, straight, verify } from "../../tests/driven-policy/cases";
 import { freeCases, verifyFree } from "../../tests/driven-policy/free";
 import pinned from "../../tests/driven-policy/free-prefix.json";
 import { check, compare } from "./compare";
@@ -154,9 +153,18 @@ for (const target of targets) {
             });
         }
     }
-    for (const fixture of [...cases, ...forceCases]) test(`${target}: ${fixture.id}`, () => {
+    test(`${target}: banked force fields decode to distinct rate columns`, () => {
+        const id = `${target} banked force fields`;
+        // World up is local +X. With g = speed, pitch = normal and yaw = 1 − lateral.
+        const initial: State = { ...straight(8), rotation: [0.5, 0.5, 0.5, 0.5] };
+        const shape = { kind: "forces", normal: 2, lateral: -2, roll: 4 } as const;
+        const trace = run(id, initial, [{ shape, energy: drive(8) }], rate, constants);
+        check(id, "verdict", trace.verdict, "complete");
+        check(id, "inputs", trace.inputs, [{ omega: [2, 3, 4], a: 0 }]);
+    });
+    for (const fixture of cases) test(`${target}: ${fixture.id}`, () => {
         const id = `${target} ${fixture.id}`;
-        verifyCase(id, fixture, run(id, fixture.initial, fixture.intents, rate, fixture.constants ?? constants));
+        verifyCase(id, fixture, run(id, fixture.initial, fixture.intents, rate, constants));
     });
     for (const fixture of freeCases) test(`${target}: ${fixture.id}`, () => {
         const id = `${target} ${fixture.id}`;
