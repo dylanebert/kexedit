@@ -387,6 +387,18 @@ fn drag_decisions() -> u64 {
         let drift = try { kinematics.evaluate_prefix(4.0,fast,[coast,restore,stop,coast],100.0,air,true)? } catch { _ => return 17 }
         if !(drift.verdict is .Complete && drift.accepted.len() == 4) { return 18 }
     }
+    // 6 -> 38/11 -> 285/22 -> 5. Neither intermediate quotient is
+    // binary64. A fresh numerator from the rounded drive loses equality.
+    let six = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 6.0, distance: 0.0 }
+    let heavy = kinematics.Constants { g: 10.0, mass: 57.0, heart_to_com: 0.0, friction: 0.0, drag: 700.0 }
+    for i in 0..3 {
+        let limit = std.f64.from_bits(950.0f64.to_bits()-1+i)
+        let boost = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 20.0, accel: limit } }
+        let back = try { kinematics.evaluate_prefix(4.0,six,[coast,boost,coast,force],100.0,heavy,true)? } catch { _ => return 19 }
+        if i == 0 {
+            if !(back.verdict is .UnsatisfiableSpeedMagnitude { tick: 3,.. } && back.accepted.len() == 3) { return 20 }
+        } else if !(back.verdict is .Complete && back.accepted.len() == 4) { return 21 }
+    }
     // Rolling costs 10 m/s². (700-10)/(100+38) is still exactly 5.
     let seven = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 7.0, distance: 0.0 }
     let losses = kinematics.Constants { g: 10.0, mass: 7.0, heart_to_com: 0.0, friction: 1.0, drag: 38.0 }

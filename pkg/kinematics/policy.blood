@@ -122,7 +122,7 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
         arrival.pending += 1
         return (0.0,0.0)
     }
-    arrival.exact = .None
+    if c.friction != 0.0 || rise != 0.0 || height != 0.0 { arrival.exact = .None }
     let entry = if v == 0.0 { tail } else { v }
     let dir = if entry != 0.0 { sign(entry) } else if l.z != 0.0 { sign(l.z) } else { -sign(rise) }
     // At rest only a downhill launch along body forward starts a design pass.
@@ -157,9 +157,8 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
         let level = c.drag > 0.0 && rise == 0.0 && (c.friction == 0.0 || (w.x == 0.0 && w.y == 0.0 && load == c.g))
         if !level { arrival.den.clear() }
         else {
-            if arrival.den.is_empty() {
+            if arrival.den.is_empty() && arrival.exact.is_none() {
                 arrival.pending = 0
-                arrival.composed = false
                 arrival.num.clear()
                 for part in arrival.parts { arrival.num.push(part) }
                 rebase(mut arrival.num,v,0.0,rate)
@@ -189,10 +188,13 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
             arrival.parts.push(residual)
         }
         let speed = corrected(mut arrival.parts,u,rate)
-        if level && (speed.abs() == 5.0 || speed.abs() <= std.f64.EPSILON*v.abs()) {
-            speed = drag_speed(mut arrival,rate,c,dir)
-        }
         arrival.below = short && rise == 0.0 && v.abs() == 5.0 && speed == v
+        if level && (speed.abs() == 5.0 || speed.abs() <= std.f64.EPSILON*v.abs()) {
+            if rate == 100.0 && c.friction == 0.0 {
+                let ratio = coast_ratio(mut arrival,c,v)
+                speed = report_ratio(mut arrival,ratio)
+            } else { speed = drag_speed(mut arrival,rate,c,dir) }
+        }
         (speed,(-drag).fma(speed,-coulomb))
     } else {
         arrival = Arrival {}
@@ -305,7 +307,6 @@ struct Arrival {
     num: Vec<f64> = []
     den: Vec<f64> = []
     pending: u64 = 0
-    composed: bool = false
     exact: Option<Ratio> = .None
 }
 
@@ -398,7 +399,6 @@ fn drag_speed(mut a: Arrival, r: f64, c: Constants, dir: f64) -> f64 {
         t = products(p,t,p,t)
         p = diagonal
     }
-    a.composed = true
     let divisor = remainder(a.den)
     let u = remainder(a.num)/divisor
     for i in 0..2 {
@@ -454,12 +454,12 @@ fn rounded_ratio(x: std.bigint.BigInt, den: std.bigint.BigInt) -> f64 {
 }
 
 // At 100 Hz store 100V as an integer ratio in quanta. A pure drag
-// run adds n*d/(100m) to reciprocal speed. Translate the numerator
-// for each subsequent drive, without rounding the incoming quotient.
-fn drive_ratio(mut state: Arrival, target: f64, limit: f64, c: Constants, v: f64) -> (f64,f64) {
+// run adds n*d/(100m) to reciprocal speed. Keep the denominator on
+// return to free motion: the next quotient can land on a threshold.
+fn coast_ratio(mut state: Arrival, c: Constants, v: f64) -> Ratio {
     let rate = std.bigint.BigInt.from_u64(100)
     let ratio = if state.exact.take() is .Some(x) { x }
-    else if !state.composed && c.friction == 0.0 {
+    else if c.friction == 0.0 {
         Ratio { num: total_quanta(state.num), den: std.bigint.BigInt.one() }
     } else {
         if state.pending > 0 { let _ = drag_speed(mut state,100.0,c,sign(v)) }
@@ -468,23 +468,40 @@ fn drive_ratio(mut state: Arrival, target: f64, limit: f64, c: Constants, v: f64
     if state.pending > 0 {
         let scale = quanta(c.mass).mul(rate).mul(rate).shl(1074)
         let loss = quanta(c.drag).mul(ratio.num.abs()).mul(std.bigint.BigInt.from_u64(state.pending))
-        ratio = Ratio { num: ratio.num.mul(scale), den: ratio.den.mul(scale).add(loss) }
+        // Strip shared binary factors before multiplying. Without this
+        // each alternating coast adds over 2000 redundant bits.
+        let a = scale.trailing_zeros().unwrap_or(0)
+        let b = loss.trailing_zeros().unwrap_or(a)
+        let shift = if a < b { a } else { b }
+        let factor = scale.shr(shift)
+        ratio = Ratio { num: ratio.num.mul(factor), den: ratio.den.mul(factor).add(loss.shr(shift)) }
         state.pending = 0
     }
     state.den.clear()
     state.parts.clear()
-    state.below = state.below && limit == 0.0
+    state.below = false
+    ratio
+}
+
+fn drive_ratio(mut state: Arrival, target: f64, limit: f64, c: Constants, v: f64) -> (f64,f64) {
+    let ratio = coast_ratio(mut state,c,v)
+    let rate = std.bigint.BigInt.from_u64(100)
     let gap = quanta(target).mul(rate).mul(ratio.den).sub(ratio.num)
     let delta = quanta(limit).mul(ratio.den)
     if !gap.abs().sub(delta).is_pos() { return (target,rounded_ratio(gap,ratio.den)) }
     let a = if gap.is_neg() { -limit } else { limit }
     let num = ratio.num.add(quanta(a).mul(ratio.den))
-    let end = rounded_ratio(num,ratio.den.mul(rate))
-    let error = num.sub(quanta(end).mul(rate).mul(ratio.den))
+    (report_ratio(mut state,Ratio { num, den: ratio.den }),a)
+}
+
+fn report_ratio(mut state: Arrival, move ratio: Ratio) -> f64 {
+    let divisor = ratio.den.mul(std.bigint.BigInt.from_u64(100))
+    let end = rounded_ratio(ratio.num,divisor)
+    let error = ratio.num.sub(quanta(end).mul(divisor))
     state.parts.push(rounded_ratio(error,ratio.den))
-    state.below = state.below || (end.abs() == 5.0 && (if end < 0.0 { error.is_pos() } else { error.is_neg() }))
-    state.exact = .Some(Ratio { num, den: ratio.den })
-    (end,a)
+    state.below = end.abs() == 5.0 && (if end < 0.0 { error.is_pos() } else { error.is_neg() })
+    state.exact = .Some(ratio)
+    end
 }
 
 // Change the reference speed without changing r*v + sum(parts).
