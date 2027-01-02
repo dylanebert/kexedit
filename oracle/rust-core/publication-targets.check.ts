@@ -50,6 +50,20 @@ function verifyAnalytic(id: string, fixture: string, words: Uint32Array) {
 
 for (const target of targets) {
     let producer: ReturnType<typeof loadPublication> | undefined;
+    test(`${target} publication keeps force and geometry fields in distinct rate lanes`, async () => {
+        const run = await (producer ??= loadPublication(target));
+        // World up is local +X. With g = speed, pitch = normal and yaw = 1 − lateral.
+        const energy = { kind: "driven", target: 8, accel: 1 } as const;
+        const result = run("banked", { position: [0, 0, 0], rotation: [0.5, 0.5, 0.5, 0.5], speed: 8, distance: 0 }, [
+            { shape: { kind: "forces", normal: 2, lateral: -2, roll: 4 }, energy },
+            { shape: { kind: "geometry", radiansPerMeter: [0.125, -0.25, 0.375] }, energy },
+        ], 2, { g: 8, mass: 1, heartToCom: 0, friction: 0, drag: 0 });
+        assert.equal(result.metadata[0], 0, result.diagnostic);
+        const rows = new Float32Array(result.rows.buffer, result.rows.byteOffset, result.rows.length);
+        const rates = (tick: number) => rows.slice(tick * TICK_FLOATS + TICK_LANES.omega, tick * TICK_FLOATS + TICK_LANES.omega + 3);
+        assert.deepEqual([...rates(1)], [2, 3, 4]);
+        assert.deepEqual([...rates(2)], [1, -2, 3]);
+    }, 30_000);
     for (const [i, fixture] of publicationCases.entries()) test(`${target} publication ${fixture.id}`, async () => {
         const run = await (producer ??= loadPublication(target));
         const id = `${target} ${fixture.id}`;

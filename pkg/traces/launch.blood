@@ -277,12 +277,40 @@ pub fn cruise_entry() -> u64 {
             _ => return 2
         }
         if !exact || p.accepted.len() != 2 { return 3 }
-        if p.accepted[1].input.a != 0.0 || p.accepted[1].input.omega.z != 2.5 { return 4 }
+        let row = p.accepted[1]
+        if row.input.a != 0.0 || row.input.omega != math.DVec3.new(0.0,0.0,2.5) { return 4 }
+        // The first hold travels 0.050625 m. The next adds 0.05 m
+        // along -Z and rolls by 0.025 rad about forward.
+        let q = row.end.rotation
+        if !((row.end.distance-0.100625).abs() < 1e-12 && row.end.position == math.DVec3.new(0.0,0.0,-row.end.distance)) { return 5 }
+        if !(q.x == 0.0 && q.y == 0.0 && (q.z*q.w.signum()+0.0125f64.sin()).hypot(q.w.abs()-0.0125f64.cos()) < 1e-12) { return 6 }
     }
     0
 }
 
 test "geometry requires cruise before the hold, not rounded target equality" { assert cruise_entry() == 0 }
+
+// At 5 m/s and g=10, either load of 1e308 g requires a rate
+// beyond binary64 even after division. No failed hold may be appended.
+@export("checkForceOverflow")
+pub fn force_overflow() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 5.0, distance: 0.0 }
+    let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+    for normal in [true,false] {
+        let shape = kinematics.Shape.Forces { normal: if normal { 1e308 } else { 1.0 }, lateral: if normal { 0.0 } else { 1e308 }, roll: 0.0 }
+        let accepted = Vec.new<kinematics.Accepted>()
+        let _result = try { kinematics.march(s,[coast,kinematics.Intent { shape, energy: .Free }],2.0,c,mut accepted)? } catch {
+            kinematics.EvaluationError.NonfiniteForceRate => { if accepted.len() != 1 { return 1 }; continue },
+            _ => return 2
+        }
+        return 3
+    }
+    0
+}
+
+test "unrepresentable normal and lateral rates preserve the accepted prefix" { assert force_overflow() == 0 }
 
 // Decoded 5.01 is 5 + 11258999068426 / 2^50. After braking,
 // reaching 5 on the next hold requires exactly 3 * 2^-47 m/s².

@@ -141,7 +141,7 @@ case "${1:-}" in
                         fi
                         browser_checks tests/host-view.e2e.ts
                     fi ;;
-                focus) bun test --path-ignore-patterns '**/*.gpu.test.ts' src/trajectory src/path oracle/rust-core tests/driven-policy tests/resolved-march ;;
+                focus) bun test --path-ignore-patterns '**/*.gpu.test.ts' src/trajectory src/path oracle/rust-core tests/resolved-march ;;
                 static) static_checks ;;
                 application)
                     static_checks
@@ -174,7 +174,7 @@ case "${1:-}" in
                         console.log(`WASM: ${checks.length + 1} Blood checks passed`);
                     ' "$stage/checks.wasm"
                     bun test ./tests/resolved-march/{targets,path,ride}.check.ts \
-                        ./oracle/rust-core/{policy-targets,publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
+                        ./oracle/rust-core/{publication-targets,publication-validation,observation-native,observation-displaced}.check.ts ;;
                 blood-workers)
                     mkdir -p "$stage"
                     blood build solver.main --release -o "$stage/kexedit-solve"

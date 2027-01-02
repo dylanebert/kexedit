@@ -33,15 +33,6 @@ fn store(mut rows: [f64], k: u64, s: kinematics.State) -> () {
     rows[k+8] = s.distance
 }
 
-// Same numeric rows as the policy oracle. Evaluation errors return a tag, not text.
-@export("policyTrace")
-pub fn policy_trace(src: [f64], mut rows: [f64]) -> u32 {
-    let (c, s, intents) = decode(src, 16, true)
-    store(mut rows, 5, s)
-    rows[1] = 0.0
-    policy_rows(src[0], c, s, intents, mut rows)
-}
-
 fn decode(src: [f64], start: u64, rail: bool) -> (kinematics.Constants, kinematics.State, Vec<kinematics.Intent>) {
     let c = kinematics.Constants {
         g: src[1], heart_to_com: src[2], heart_to_rail: if rail { .Some(src[3]) } else { .None }, friction: src[4], drag: src[5], mass: src[6]
@@ -61,37 +52,4 @@ fn decode(src: [f64], start: u64, rail: bool) -> (kinematics.Constants, kinemati
         intents.push(kinematics.Intent { shape, energy })
     }
     (c, s, intents)
-}
-
-fn policy_rows(rate: f64, c: kinematics.Constants, s: kinematics.State, intents: [kinematics.Intent], mut rows: [f64]) -> u32 {
-    let accepted = Vec.new<kinematics.Accepted>()
-    let tag: u32 = try {
-        match kinematics.march(s, intents, rate, c, mut accepted)? {
-            .Complete => {},
-            .UnsatisfiableSpeedMagnitude { tick, need, have } => {
-                rows[1] = 2.0; rows[2] = tick.to_f64(); rows[3] = need; rows[4] = have
-            },
-            .Stalled { tick, need, have } => {
-                rows[1] = 1.0; rows[2] = tick.to_f64(); rows[3] = need; rows[4] = have
-            }
-        }
-        0
-    } catch {
-        kinematics.EvaluationError.GeometryCruise => 1,
-        kinematics.EvaluationError.NonfiniteForceRate => 2,
-        kinematics.EvaluationError.Length => 3,
-        kinematics.EvaluationError.Rate => 4
-    }
-    if tag != 0 { rows[1] = 5.0 }
-    rows[0] = accepted.len().to_f64()
-    for i in 0..accepted.len() {
-        let input = accepted[i].input
-        let k = 14+i*13
-        rows[k] = input.omega.x
-        rows[k+1] = input.omega.y
-        rows[k+2] = input.omega.z
-        rows[k+3] = kinematics.acceleration(accepted[i].end.rotation,input)
-        store(mut rows, k+4, accepted[i].end)
-    }
-    tag
 }
