@@ -202,9 +202,13 @@ Observation: unavailable
 Observation tick: 0
 Offset [m]: 100
 `));
-    straight.initial.speed = -6;
-    straight.spans[0].target[0].value = -6;
-    writeFileSync(file, JSON.stringify(straight));
+    const dwell = JSON.parse(text(canonical("body-rates")));
+    dwell.initial.speed = -6;
+    writeFileSync(file, JSON.stringify(dwell));
+    check(id, "invalid speed", run("observe", file, "0"), refusal("ride document initial.speed: expected a nonnegative speed"));
+    dwell.initial.speed = 0;
+    dwell.energy = { kind: "driven", target: 0, accel: 1 };
+    writeFileSync(file, JSON.stringify(dwell));
     check(id, "query refusal", run("observe", file, "0", "--offset", "1"), refusal(
         "nonzero offset requires a forward traversal (nonnegative speed and strictly increasing distance)"));
     straight.spans[0].normal[0].value = -1e308;

@@ -5,7 +5,7 @@ enum Ease { Hold, Linear, Cubic { bias: f64 }, Custom { seed: Vec<f64>, pins: Ve
 struct Key { tick: u64, value: f64, ease: Ease }
 pub struct KeySpan { end: u64, keys: [Vec<Key>; 5] }
 
-fn keys(j: codec.Json, n: u64, at: str, start: u64, end: u64, accel: bool) -> Vec<Key> fails { Invalid } {
+fn keys(j: codec.Json, n: u64, at: str, start: u64, end: u64, lane: u64) -> Vec<Key> fails { Invalid } {
     let .Array(items) = j.nodes[n] else { fail invalid(at,"expected at least one key") }
     if items.len() == 0 { fail invalid(at,"expected at least one key") }
     let out = Vec.new<Key>()
@@ -17,7 +17,8 @@ fn keys(j: codec.Json, n: u64, at: str, start: u64, end: u64, accel: bool) -> Ve
         if i == 0 && t != start { fail invalid("$p.tick","first key must be at the span start") }
         if (i > 0 && t <= out[i-1].tick) || t > end { fail invalid("$p.tick","keys must increase through the span end at most") }
         let value = finite(j,get(j,k,"value"),"$p.value")?
-        if accel && value < 0.0 { fail invalid("$p.value","acceleration limit must be nonnegative") }
+        if lane == 3 { check_speed(value,"$p.value")? }
+        if lane == 4 && value < 0.0 { fail invalid("$p.value","acceleration limit must be nonnegative") }
         let ease: Ease = match name(j,get(j,k,"ease")) {
             "linear" => .Linear, "hold" => .Hold, _ => fail invalid("$p.ease","expected hold or linear")
         }
@@ -77,9 +78,12 @@ fn segment(j: codec.Json, n: u64, at: str, roll: bool) -> Segment fails { Invali
         let .Custom { seed,.. } = ease else { fail error }
         let parsed = try { pins(j,k,end-start)? } catch { Invalid { .. } => .None }
         let .Some(points) = parsed else { fail error }
+        for i in 0..points.len() { check_speed(points[i].value,"$at.keys[$i].value")? }
         ease = .Custom { seed: seed.clone(),pins: points }
     }
-    Segment { start,end,destination: finite(j,get(j,n,"destination"),"$at.destination")?,ease }
+    let destination = finite(j,get(j,n,"destination"),"$at.destination")?
+    if !roll { check_speed(destination,"$at.destination")? }
+    Segment { start,end,destination,ease }
 }
 
 fn finish_keys(mut keys: Vec<Key>, next: u64, move merged: Vec<Key>) {
@@ -150,7 +154,7 @@ fn keyed(j: codec.Json, v: u64) -> Ride fails { Invalid } {
         fields(j,n,at,["start","end","normal","lateral","roll","target","accel"],[])?
         let end = bounds(j,n,at,length)?
         let data: [Vec<Key>; 5] = [[],[],[],[],[]]
-        for k in 0..5 { data[k] = keys(j,get(j,n,names[k]),"$at.${names[k]}",length,end,k == 4)? }
+        for k in 0..5 { data[k] = keys(j,get(j,n,names[k]),"$at.${names[k]}",length,end,k)? }
         spans.push(KeySpan { end,keys: data })
         length = end
     }

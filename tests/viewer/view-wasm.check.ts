@@ -143,9 +143,12 @@ function focused(read: ReturnType<typeof createSavedRideReader>) {
     expect(short.observe(1)(2)).toBeNull();
     const stalled = read(pick(legacy, "stalled").text);
     expect(stalled.observe()(0)).toBeNull();
-    const reverse = read(pick(legacy, "refused").text);
-    expect(reverse.observe()(0)?.speedMps).toBe(-5);
-    expect(() => reverse.observe(1)).toThrow("forward traversal");
+    const invalid = JSON.parse(pick(legacy, "endpoint").text);
+    invalid.initial.speed = -5;
+    rejects(() => read(JSON.stringify(invalid)), "ride document initial.speed: expected a nonnegative speed");
+    invalid.initial.speed = 0;
+    invalid.spans[0].target[0].value = -1;
+    rejects(() => read(JSON.stringify(invalid)), "ride document spans[0].target[0].value: expected a nonnegative speed");
     expect(() => short.observe(Infinity)).toThrow("offset: expected finite meters");
 
     const bent = read(bend);
@@ -154,7 +157,7 @@ function focused(read: ReturnType<typeof createSavedRideReader>) {
     const station = launch.trajectory.ticks[TICK_FLOATS + TICK_LANES.distance];
     expect(launch.observe(station)(0)?.speedMps).toBe(0);
     expect(launch.observe(-station)(1)).toBeNull();
-    for (const ride of [seams, handoff, short, stalled, reverse, bent, launch]) ride.dispose();
+    for (const ride of [seams, handoff, short, stalled, bent, launch]) ride.dispose();
 }
 
 function compareLanes(ride: SolvedRide, pin: MotionPin) {

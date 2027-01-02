@@ -70,6 +70,7 @@ fn transition(j: codec.Json, n: u64, i: u64, length: u64, seeds: [kinematics.See
     let end = tick(j,get(j,n,"end"),"$at.end")?
     if end <= start || end > length.to_f64() { fail invalid("$at.end","expected end after start and at most length") }
     let to = finite(j,get(j,n,"to"),"$at.to")?
+    if q == "speedMps" { check_speed(to,"$at.to")? }
     let (id,params) = shape(j,get(j,n,"shape"),"$at.shape")?
     Transition { lane: lanes[k], quantity: q, start, end, to, id, params }
 }
@@ -85,6 +86,7 @@ fn energy(j: codec.Json, n: u64) -> kinematics.Energy fails { Invalid } {
         if kind == "driven" {
             fields(j,n,"energy",["kind","target","accel"],[])?
             let target = finite(j,get(j,n,"target"),"energy.target")?
+            check_speed(target,"energy.target")?
             let accel = finite(j,get(j,n,"accel"),"energy.accel")?
             if accel < 0.0 { fail invalid("energy.accel","acceleration limit must be nonnegative") }
             return .Driven { target, accel }
@@ -135,6 +137,7 @@ pub fn shaped(j: codec.Json) -> Document fails { Invalid } {
             fields(j,n,at,["quantity","value"],[])?
             let q = quantity(j,n,i,at)?
             let value = finite(j,get(j,n,"value"),"$at.value")?
+            if q == "speedMps" { check_speed(value,"$at.value")? }
             seeds[i] = kinematics.Seed { quantity: q, value }
         }
     }

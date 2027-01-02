@@ -57,6 +57,39 @@ fn rejected(text: str) -> str {
     ""
 }
 
+test "forward design rejects negative speeds before packing or solving" {
+    let reason = "expected a nonnegative speed"
+    assert rejected(rates().replace("speed\":12.5","speed\":-1e-80")) == "ride document initial.speed: $reason"
+    assert rejected(rates().replace("target\":12.5","target\":-1")) == "ride document energy.target: $reason"
+    assert rejected(keyed_text("").replace("value\":12.5","value\":-1")) == "ride document spans[0].target[0].value: $reason"
+    let custom = keyed_text(r#","targetTransitions":[{"start":1,"end":5,"destination":20,"shape":"custom","seed":[0,0,0,0,1],"keys":[{"offset":2,"value":0}]}]"#)
+    assert rejected(custom.replace("destination\":20","destination\":-1")) == "ride document targetTransitions[0].destination: $reason"
+    assert rejected(custom.replace("value\":0}","value\":-1}")) == "ride document targetTransitions[0].keys[0].value: $reason"
+    assert rejected(manual().replace("12.5,12.5]","12.5,-1]")) == "ride document lanes.speed[1].values[3]: $reason"
+    let shaped_text = straight().replace(r#""pitch":{"#,r#""speed":{"quantity":"speedMps","value":0},"pitch":{"#)
+    assert rejected(shaped_text.replace("speedMps\",\"value\":0","speedMps\",\"value\":-1")) == "ride document initialLanes.speed.value: $reason"
+    let ramp = shaped_text.replace("transitions\":[]",r#"transitions":[{"lane":"speed","quantity":"speedMps","start":0,"end":2,"to":-1,"shape":{"id":"linear","params":null}}]"#)
+    assert rejected(ramp) == "ride document transitions[0].to: $reason"
+    let rest = open_saved_ride(rates().replace("12.5","-0"))?
+    let p = solve_ride(rest)?
+    assert p.verdict is .Complete && p.accepted[7].end.distance == 0.0
+}
+
+test "nonnegative keys can still interpolate a negative speed" {
+    // With a zero start and pin, u^4 lies below its chord to the pin.
+    let keyed = keyed_text(r#","targetTransitions":[{"start":1,"end":5,"destination":16,"shape":"custom","seed":[0,0,0,0,1],"keys":[{"offset":2,"value":0}]}]"#).replace("value\":12.5","value\":0")
+    let shaped_text = straight().replace("normalG","pitchRadPerSecond").replace("lateralG","yawRadPerSecond")
+        .replace(r#""pitch":{"#,r#""speed":{"quantity":"speedMps","value":0},"pitch":{"#)
+        .replace(r#""kind":"free""#,r#""kind":"driven","target":1,"accel":2"#)
+        .replace("transitions\":[]",r#"transitions":[{"lane":"speed","quantity":"speedMps","start":2,"end":3,"to":0,"shape":{"id":"bezier","params":[-1,-1]}}]"#)
+    for text in [keyed,shaped_text] {
+        let ride = open_saved_ride(text)?
+        try { let _ = sample(ride,0)?; assert false } catch {
+            kinematics.PrescriptionError { diagnostic } => assert diagnostic == "target tick 2: expected a nonnegative speed"
+        }
+    }
+}
+
 test "schema checks precede motion and report the first authored defect" {
     let text = manual().replace("[1,2,3,4]","[-1,null,3,4]")
     assert rejected(text) == "ride document lanes.speed[1].accelerationLimit[1]: expected a finite number"
@@ -79,9 +112,9 @@ test "sample expansion precedes tick bounds but compact holds need no intents" {
     try { let _ = sample(dense,-1)?; assert false } catch {
         kinematics.PrescriptionError { diagnostic } => assert diagnostic == "ride intents: cannot materialize 4294967295 ticks"
     }
-    let huge = keyed_text(r#","targetTransitions":[{"start":1,"end":5,"destination":-1.7e308,"shape":"custom","seed":[0,0,0,0,1],"keys":[{"offset":3,"value":1.7e308}]}]"#)
+    let huge = keyed_text(r#","targetTransitions":[{"start":1,"end":5,"destination":0,"shape":"custom","seed":[0,0,0,0,1],"keys":[{"offset":3,"value":1.7e308}]}]"#)
         .replace(r#""value":12.5"#,r#""value":1.7e308"#)
-    // At offset 1 the chord is 1.7e308; the seed adds (26/256)*3.4e308.
+    // At offset 1 the chord is 1.7e308; the seed adds (26/256)*1.7e308.
     let ride = open_saved_ride(huge)?
     try { let _ = sample(ride,0)?; assert false } catch {
         kinematics.PrescriptionError { diagnostic } => assert diagnostic == "target tick 2: nonfinite prescribed speed"

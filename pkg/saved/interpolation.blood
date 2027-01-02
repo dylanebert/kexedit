@@ -80,6 +80,11 @@ fn expand_keys(spans: [KeySpan]) -> kinematics.Lanes fails { kinematics.Prescrip
                     while split+1 < span.keys[4].len() && span.keys[4][split+1].tick <= start { split += 1 }
                     let edge = if split+1 < span.keys[4].len() && span.keys[4][split+1].tick < end { span.keys[4][split+1].tick } else { end }
                     let target = interval(span.keys[k],i,start,edge,false,mut pin)?
+                    if target is .PerTick(values) {
+                        for j in 0..values.len() {
+                            if values[j] < 0.0 { fail kinematics.PrescriptionError { diagnostic: "target tick ${start+j}: expected a nonnegative speed" } }
+                        }
+                    }
                     let limit_pin: u64 = 0
                     let accel = interval(span.keys[4],split,start,edge,true,mut limit_pin)?
                     lanes.speed.push(kinematics.Region<kinematics.Speed> { start,end: edge,prescription: .Driven { target,accel } })

@@ -20,6 +20,10 @@ fn unit(q: [f64], packed: bool) -> bool {
     (sum.sqrt()*scale-1.0).abs() <= 1e-4
 }
 
+fn check_speed(value: f64, at: str) fails { Invalid } {
+    if value < 0.0 { fail invalid(at,"expected a nonnegative speed") }
+}
+
 pub fn state(j: codec.Json) -> State fails { Invalid } {
     if !(j.nodes[j.root] is .Object(_)) { fail invalid("root","expected an object") }
     let .Some(i) = member(j,j.root,"initial") else { fail invalid("initial","expected an object") }
@@ -28,6 +32,7 @@ pub fn state(j: codec.Json) -> State fails { Invalid } {
     let q = tuple(j,get(j,i,"rotation"),"initial.rotation",4)?
     if !unit(q,false) { fail invalid("initial.rotation","expected a unit quaternion") }
     let speed = finite(j,get(j,i,"speed"),"initial.speed")?
+    check_speed(speed,"initial.speed")?
     for x in p {
         if !x.to_f32().is_finite() { fail invalid("initial.position","expected finite Float32 components") }
     }

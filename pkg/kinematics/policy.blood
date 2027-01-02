@@ -113,7 +113,8 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64) -
     let (high,low_work) = com_work(w,l,c.heart_to_com,rate)
     let height = (high+low_work)/rate/rate
     let dir = if v != 0.0 { sign(v) } else if l.z != 0.0 { sign(l.z) } else { -sign(rise) }
-    if dir == 0.0 { fail .Energy { tick, need: 0.0, have: v } }
+    // At rest only a downhill launch along body forward starts a design pass.
+    if v == 0.0 && !(dir > 0.0) { fail .Energy { tick, need: 0.0, have: v } }
     let normal = v*w.x+l.y
     let lateral = l.x-v*w.y
     let load = normal.hypot(lateral)

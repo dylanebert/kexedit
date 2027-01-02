@@ -32,6 +32,11 @@ quantity, value and unit, or `free`. It does not solve: step N starts at tick N,
 ends at N+1 (10 ms later), and exists for `0 <= N < length`, even in an unsolved
 tail. V5 shapes are evaluated at the step midpoint.
 
+Initial speed and driven speed targets must be nonnegative. Negative authored
+values are document errors. A curve that produces a negative speed target
+between valid keys fails during sample expansion. A drive can brake to zero,
+wait or launch. A free hold that can only launch backward stalls instead.
+
 `solve`, `trace` and `observe` start with the solve verdict (`complete`, `stalled` or
 `unsatisfiable`). `Ticks: end of length` gives the last solved tick and authored
 length. Extrema give the minimum and maximum with their tick indices (`@N`).

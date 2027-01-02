@@ -57,7 +57,7 @@ legacy = (root / 'src/authoring/shuttle.kex').read_bytes()
 warning = b'Only part of the legacy ride was imported.\n'
 converted = invoke(legacy, '--import', warning=warning)
 assert json.loads(converted)['version'] == 6
-# The full shuttle spans several writes and reverses travel direction.
+# The imported prefix spans several writes.
 shuttle = json.loads(invoke(legacy, warning=warning))
 assert len(shuttle.pop('ticks')) == len(shuttle.pop('cars')) == shuttle['tick'] + 1
 assert shuttle == json.loads(invoke(converted, '--preview'))

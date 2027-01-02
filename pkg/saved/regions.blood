@@ -112,6 +112,9 @@ fn sampled(j: codec.Json) -> Ride fails { Invalid } {
             } else {
                 let values = tuple(j,get(j,n,"values"),"$path.values",end-start)?
                 if k == 3 {
+                    for i in 0..values.len() {
+                        if values[i] < 0.0 { check_speed(values[i],"$path.values[$i]")? }
+                    }
                     let accel = limit(j,get(j,n,"accelerationLimit"),end-start,"$path.accelerationLimit")?
                     lanes.speed.push(kinematics.Region<kinematics.Speed> { start,end,prescription: .Driven { target: .PerTick(values),accel } })
                 } else { angular(mut lanes,k,start,end,q,.PerTick(values)) }

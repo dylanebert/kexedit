@@ -43,6 +43,9 @@ fn expand(length: u64, lane: u64, seed: Seed, spans: [Transition], order: [u64])
             if !value.is_finite() {
                 fail PrescriptionError { diagnostic: "$span: shape $id is non-finite at tick $tick" }
             }
+            if lane == 3 && value < 0.0 {
+                fail PrescriptionError { diagnostic: "target tick $tick: expected a nonnegative speed" }
+            }
             values.push(value)
         }
         regions.push(Region<Angular> { start, end, prescription: Angular { quantity: seed.quantity.clone(), samples: .PerTick(values) } })
