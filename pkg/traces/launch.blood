@@ -1,5 +1,47 @@
 namespace traces
 
+// The adjacent binary64 speeds at 5 differ by 2^-50. Upright 1 g
+// leaves the path straight; integrate the half-second trapezoid exactly.
+@export("checkForceFloor")
+pub fn force_floor() -> u64 {
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let c = kinematics.Constants { g: 8.0, mass: 1.0, heart_to_com: 1.0, friction: 0.0, drag: 0.0 }
+    let shape = kinematics.Shape.Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }
+    let ulp = 1.0f64/1125899906842624.0
+    for dir in [1.0f64,-1.0] {
+        let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 0.0, distance: 0.0 }
+        // At rest a level coast would stall. Force eligibility comes first.
+        for magnitude in [0.0f64,5.0-ulp] {
+            s.speed = dir*magnitude
+            let normal = if magnitude == 0.0 { 1.0f64 } else { 4.0 }
+            let coast = kinematics.Intent { shape: .Forces { normal, lateral: 0.0, roll: 0.0 }, energy: .Free }
+            let p = try { kinematics.evaluate_prefix(1.0,s,[coast],2.0,c)? } catch { _ => return 1 }
+            if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,need,have } && tick == 0 && need == 5.0 && have == magnitude && p.accepted.len() == 0) { return 2 }
+        }
+        for target in [5.0f64,5.0+ulp,4.5] {
+            let brake = target == 4.5
+            s.speed = if brake { dir*5.0 } else { dir*target }
+            let end = dir*target
+            let first = kinematics.Intent { shape, energy: .Driven { target: end, accel: 1.0 } }
+            let later = kinematics.Intent { shape, energy: .Driven { target: dir*8.0, accel: 1.0 } }
+            let steps = [first,later,later]
+            let n = if brake { 3u64 } else { 1u64 }
+            let p = try { kinematics.evaluate_prefix(n.to_f64(),s,steps[0..n],2.0,c)? } catch { _ => return 3 }
+            if brake {
+                if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick,need,have } && tick == 1 && need == 5.0 && have == 4.5) { return 4 }
+            } else if !(p.verdict is .Complete) { return 5 }
+            if p.accepted.len() != 1 { return 6 }
+            let row = p.accepted[0]
+            let distance = (s.speed+end)/4.0
+            if row.input.omega != zero || kinematics.acceleration(row.end.rotation,row.input) != 2.0*(end-s.speed) { return 7 }
+            if row.end.speed != end || row.end.distance != distance || row.end.position != math.DVec3.new(0.0,0.0,-distance) || row.end.rotation != s.rotation { return 8 }
+        }
+    }
+    0
+}
+
+test "force floor precedes energy and retains the exact straight prefix" { assert force_floor() == 0 }
+
 // Every incoming speed rounds to the force floor. Exact 5.01 as decoded
 // is below 501/100; 5.125 is exact. On level track a free tick loses
 // mu*g/100, strictly positive even when the loss itself rounds to zero.
