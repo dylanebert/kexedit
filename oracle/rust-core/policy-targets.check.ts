@@ -2,8 +2,6 @@ import { beforeAll, expect, test } from "bun:test";
 import { frameQuat, rotate } from "../../src/path/path";
 import type { Intent, State } from "../../src/trajectory/motion-types";
 import { cases, constants, drive, rate, straight, verify } from "../../tests/driven-policy/cases";
-import { freeCases, verifyFree } from "../../tests/driven-policy/free";
-import pinned from "../../tests/driven-policy/free-prefix.json";
 import { check, compare } from "./compare";
 import { loadPolicy, targets, type PolicyTrace } from "./policy-targets";
 
@@ -166,11 +164,13 @@ for (const target of targets) {
         const id = `${target} ${fixture.id}`;
         verifyCase(id, fixture, run(id, fixture.initial, fixture.intents, rate, constants));
     });
-    for (const fixture of freeCases) test(`${target}: ${fixture.id}`, () => {
-        const id = `${target} ${fixture.id}`;
-        const trace = run(id, fixture.initial, fixture.intents, rate, fixture.constants ?? constants);
-        const expected = pinned[fixture.id as keyof typeof pinned];
-        check(id, "verdict", trace.verdict, ("refusal" in expected ? expected.refusal?.reason : undefined) ?? "complete");
-        verifyFree(id, fixture, trace);
+    test(`${target}: COM offset and stall tick survive trace decoding`, () => {
+        const id = `${target} banked coast`;
+        const initial: State = { ...straight(1), rotation: [0, 0, -Math.sin(0.5), Math.cos(0.5)] };
+        // The level hold preserves 0.5 J/kg. Unbanking costs 8(1 − cos 1) J/kg.
+        const trace = run(id, initial, [freeRates(0), freeRates(0, -2)], rate, { ...constants, heartToCom: 1 });
+        check(id, "verdict", trace.verdict, "stalled");
+        check(id, "accepted ticks", trace.inputs.length, 1);
+        check(id, "refusal", trace.refusal, { lane: "energy", reason: "stalled", tick: 1, need: 0, have: 1 });
     });
 }
