@@ -315,12 +315,12 @@ fn corrected(mut parts: Vec<f64>, next: f64, rate: f64) -> f64 {
 
 // Saved holds last exactly 1/100 s. Compare squared rates before
 // rounding the duration, norm or angle. Only a near tie needs the low bits.
-fn below_half_turn(w: math.DVec3) -> bool {
+fn saved_half_cos(w: math.DVec3, tick: u64) -> Option<f64> fails { Stop } {
     let square = w.dot(w)
     let limit = 98696.04401089359f64
-    let margin = 4.0*std.f64.EPSILON*limit
-    if square < limit-margin { return true }
-    if !(square <= limit+margin) { return false }
+    let margin = 32.0*std.f64.EPSILON*limit
+    if square < limit-margin { return .None }
+    if !(square <= limit+margin) { fail .HalfTurn { tick } }
     // Successive nearest binary64 parts of 10000π². Seven parts resolve
     // every possible sum of three binary64 squares at this boundary.
     let gap = Vec.new<f64>()
@@ -333,7 +333,11 @@ fn below_half_turn(w: math.DVec3) -> bool {
         accumulate(mut gap,-high)
         accumulate(mut gap,(-x).fma(x,high))
     }
-    remainder(gap) > 0.0
+    let delta = remainder(gap)
+    if !(delta > 0.0) { fail .HalfTurn { tick } }
+    // cos(θ/2) = sin((π-θ)/2). Rounding θ first can reverse the
+    // next grade. Rationalize the small difference using the same gap.
+    .Some((delta/(200.0*(100.0*std.f64.PI+square.sqrt()))).sin())
 }
 
 fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, tick: u64, mut arrival: Arrival, saved: bool = false) -> (Input, State) fails { Stop } {
@@ -355,9 +359,9 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
             math.DVec3.new(pitch, yaw, roll)
         }
     }
-    if saved && !below_half_turn(omega) { fail .HalfTurn { tick } }
+    let half_cos: Option<f64> = if saved { saved_half_cos(omega,tick)? } else { .None }
     let dt = 1.0/rate
-    let t = geometry(s.rotation, omega, dt)
+    let t = geometry(s.rotation, omega, dt, half_cos)
     let (end,a) = match energy {
         .Free => coast(s,omega,t,rate,c,tick,mut arrival)?,
         .Driven { target, accel } => {

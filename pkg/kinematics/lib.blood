@@ -37,8 +37,10 @@ fn rotate(q: math.DQuat, v: math.DVec3) -> math.DVec3 {
     v.add(math.DVec3.new(correction.x/n,correction.y/n,correction.z/n))
 }
 
-fn turned(rotation: math.DQuat, r: math.DVec3, theta: f64) -> math.DQuat {
-    let q = rotation.mul(turn(r, theta * 0.5))
+fn turned(rotation: math.DQuat, r: math.DVec3, theta: f64, half_cos: Option<f64> = .None) -> math.DQuat {
+    let delta = turn(r, theta * 0.5)
+    if half_cos is .Some(value) { delta.w = value }
+    let q = rotation.mul(delta)
     let n = q.length()
     math.DQuat { x: q.x/n, y: q.y/n, z: q.z/n, w: q.w/n }
 }
@@ -71,7 +73,7 @@ fn area_factor(theta: f64) -> f64 {
     }
 }
 
-fn geometry(rotation: math.DQuat, w: math.DVec3, dt: f64) -> Turn {
+fn geometry(rotation: math.DQuat, w: math.DVec3, dt: f64, half_cos: Option<f64> = .None) -> Turn {
     let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
     let theta = r.length()
     let forward = math.DVec3.new(0.0, 0.0, -1.0)
@@ -82,7 +84,7 @@ fn geometry(rotation: math.DQuat, w: math.DVec3, dt: f64) -> Turn {
     let moment = r.cross(mid).scale(moment_factor(theta*0.5))
     let side = axis.x*axis.x + axis.y*axis.y
     let area = rotate(rotation,r).cross(math.DVec3.new(0.0,1.0,0.0)).scale(side*area_factor(theta))
-    Turn { chord: rotate(rotation, chord), moment: rotate(rotation,moment), area, rotation: turned(rotation, r, theta) }
+    Turn { chord: rotate(rotation, chord), moment: rotate(rotation,moment), area, rotation: turned(rotation, r, theta, half_cos) }
 }
 
 pub fn acceleration(q: math.DQuat, input: Input) -> f64 {

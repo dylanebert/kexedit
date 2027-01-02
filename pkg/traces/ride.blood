@@ -83,6 +83,21 @@ fn turn_boundary() -> u64 {
         }
         if i%2 != 0 || !(p.verdict is .Complete) { return 40+i }
     }
+    // Equal pitch and yaw just below a half turn. The following level-rate
+    // coast changes speed by -dir*0.1*sin(angle)/sqrt(2). Both round to 5.
+    let zero = math.DVec3.new(0.0,0.0,0.0)
+    let s = kinematics.State { position: zero, rotation: math.DQuat {}, speed: 5.0, distance: 0.0 }
+    let c = kinematics.Constants { g: 10.0, mass: 500.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let coast = kinematics.Intent { shape: .Rates(zero), energy: .Free }
+    let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
+    for w in [222.1441469079183f64,-222.1441469079183] {
+        let turn = kinematics.Intent { shape: .Rates(math.DVec3.new(w,w,0.0)), energy: .Driven { target: 5.0, accel: 0.0 } }
+        let p = try { kinematics.evaluate_prefix(3.0,s,[turn,coast,force],100.0,c,true)? } catch { _ => return 50 }
+        if p.accepted.len() < 2 || p.accepted[1].end.speed != 5.0 { return 51 }
+        if w > 0.0 {
+            if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick: 2,.. }) { return 52 }
+        } else if !(p.verdict is .Complete) { return 53 }
+    }
     0
 }
 
