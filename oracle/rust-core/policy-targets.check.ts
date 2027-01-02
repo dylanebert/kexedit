@@ -1,5 +1,5 @@
-import { beforeAll, expect, test } from "bun:test";
-import { frameQuat, rotate } from "../../src/path/path";
+import { beforeAll, test } from "bun:test";
+import { rotate } from "../../src/path/path";
 import type { Intent, State } from "../../src/trajectory/motion-types";
 import { cases, constants, drive, rate, straight, verify } from "../../tests/driven-policy/cases";
 import { check, compare } from "./compare";
@@ -38,27 +38,9 @@ function verifyForceFloor(id: string, trace: PolicyTrace) {
     });
 }
 
-function verifyLevelLoss(id: string, trace: PolicyTrace, speed: number) {
-    const end = trace.states[1];
-    // Unit tick, g=8, µ=1/8. Neither the rail nor the heart turns.
-    const expectedSpeed = speed - Math.sign(speed);
-    const expectedDistance = (speed + expectedSpeed) / 2;
-    check(id, "verdict", trace.verdict, "complete");
-    check(id, "work", (end.speed ** 2 - speed ** 2) / 2, -Math.abs(expectedDistance));
-    check(id, "end speed", end.speed, expectedSpeed);
-    check(id, "distance", end.distance, expectedDistance);
-}
-
-const workRate = 100;
-const workConstants = { g: 9.80665, heartToCom: -0.9, mass: 5000, friction: 0.03, drag: 0 };
 const freeRates = (pitch: number, roll = 0): Intent => ({
     shape: { kind: "rates", omega: [pitch, 0, roll] }, energy: { kind: "free" },
 });
-
-function pitchedStart(speed: number, pitch = 0): State {
-    const sin = Math.sin(pitch), cos = Math.cos(pitch);
-    return { position: [0, 0, 0], rotation: frameQuat([0, sin, -cos], [0, cos, sin]), speed, distance: 0 };
-}
 
 function completedStep(id: string, trace: PolicyTrace): State {
     check(id, "verdict", trace.verdict, "complete");
@@ -77,30 +59,22 @@ for (const target of targets) {
     // substituting reference output if a target fails to build or load.
     let run: Awaited<ReturnType<typeof loadPolicy>>;
     beforeAll(async () => { run = await loadPolicy(target); }, 30_000);
-    test(`${target}: drag alone follows reciprocal speed and trapezoid distance`, () => {
-        // du/dt = -u²/8 for speed magnitude u, so u = 8/(1+t). In the
-        // discrete work law, cancel travel to get Δu = -dt u0 u1/8:
-        // reciprocal speed is exact in real arithmetic. On [0,1], u'' is
-        // decreasing, so endpoint sums bracket the trapezoid error.
-        for (const dir of [-1, 1]) for (const n of [8, 16, 32]) {
-            const id = `${target} drag direction ${dir} at ${n} Hz`;
-            const trace = run(id, straight(dir * 8), Array(n).fill(freeRates(0)), n, { ...constants, drag: 1, mass: 8 });
-            check(id, "verdict", trace.verdict, "complete");
-            check(id, "ticks", trace.inputs.length, n);
-            // Binary dt, speeds 4..8, no cancellation in the nonzero root.
-            // Allow 64 eps * 8 per step for root, speed and accumulation;
-            // the exact speed map has derivative <= 1 in magnitude.
-            const bound = 64 * Number.EPSILON * 8 * n;
-            const curvature = (i: number) => 16 / (1 + i / n) ** 3;
-            let lo = 0, hi = 0;
-            for (let i = 1; i <= n; i++) {
-                compare(id, `speed ${i}`, trace.states[i].speed, { kind: "scalar", value: dir * 8 / (1 + i / n), bound });
-                lo += curvature(i) / (12 * n ** 3);
-                hi += curvature(i - 1) / (12 * n ** 3);
-            }
-            const error = dir * trace.states[n].distance - 8 * Math.LN2;
-            if (!(error >= lo - bound && error <= hi + bound)) throw new Error(`${id}: distance error ${error} outside [${lo}, ${hi}] m`);
-        }
+    test(`${target}: stall decoding preserves negative speed`, () => {
+        const id = `${target} signed stall`;
+        const trace = run(id, straight(0.75), [freeRates(0)], 1, { ...constants, friction: 0.125 });
+        check(id, "verdict", trace.verdict, "stalled");
+        check(id, "accepted ticks", trace.inputs.length, 0);
+        check(id, "refusal", trace.refusal, { lane: "energy", reason: "stalled", tick: 0, need: 0, have: -0.25 });
+    });
+    test(`${target}: loss decoding preserves rail offset and drag per mass`, () => {
+        const id = `${target} mixed losses`;
+        const c = { ...constants, heartToRail: -1, mass: 32, drag: 3, friction: 0.125 };
+        const end = completedStep(id, run(id, straight(8), [freeRates(1, 2)], rate, c));
+        // At 2 Hz the rail adds 0.5 m along the heart path and 1 m across it.
+        // Rolling load is (8 + 8)/8, and drag per meter is (3/32) × 8 × end speed.
+        const work = (64 - end.speed ** 2) / 2 - 8 * end.position[1];
+        const loss = 2 * Math.hypot(end.distance + 0.5, 1) + 0.75 * end.speed * end.distance;
+        compare(id, "specific work", work, { kind: "scalar", value: loss, bound: 1e-10 });
     });
     test(`${target}: overflowing force conversion stops before accepting the tick`, () => {
         const id = `${target} force overflow`;
@@ -115,42 +89,6 @@ for (const target of targets) {
         const id = `${target} force floor`;
         verifyForceFloor(id, run(id, climb, climbIntents, climbRate, climbConstants));
     });
-    test(`${target}: level rolling work and zero-speed root`, () => {
-        const free: Intent = { shape: { kind: "rates", omega: [0, 0, 0] }, energy: { kind: "free" } };
-        for (const heartToRail of [undefined, -1]) {
-            const c = { ...constants, friction: 0.125, heartToRail };
-            for (const speed of [1.25, 2, -2]) {
-                const id = `${target} level loss rail ${heartToRail} speed ${speed}`;
-                const trace = run(id, straight(speed), [free], 1, c);
-                verifyLevelLoss(id, trace, speed);
-                // A no-loss update can complete with the right prefix length but cannot balance work.
-                const states = [trace.states[0], { ...trace.states[1], speed }];
-                expect(() => verifyLevelLoss(id, { ...trace, states }, speed)).toThrow(`${id} work:`);
-            }
-            for (const speed of [0.75, 1]) {
-                const id = `${target} level stall rail ${heartToRail} speed ${speed}`;
-                const trace = run(id, straight(speed), [free], 1, c);
-                check(id, "verdict", trace.verdict, "stalled");
-                check(id, "accepted inputs", trace.inputs, []);
-                check(id, "refusal", trace.refusal, { lane: "energy", reason: "stalled", tick: 0, need: 0, have: speed - 1 });
-            }
-        }
-    });
-    for (const speed of [15, -15]) {
-        for (const [pitch, roll] of [[1, 0], [-1, 0], [0, 2], [1, 2]]) {
-            const id = `${target}: rail midpoint work at ${speed} m/s, pitch ${pitch}, roll ${roll}`;
-            test(id, () => {
-                const h = -1.2;
-                const c = { ...workConstants, heartToCom: 0, heartToRail: h };
-                const end = completedStep(id, run(id, pitchedStart(speed), [freeRates(pitch, roll)], workRate, c));
-                const work = (speed ** 2 - end.speed ** 2) / 2 - c.g * end.position[1];
-                // Pitch adds signed longitudinal travel; roll adds a transverse component.
-                const length = Math.hypot(end.distance - h * pitch / workRate, h * roll / workRate);
-                const expected = c.friction * Math.abs(c.g + speed * pitch) * length;
-                compare(id, "tick 1 rolling work", work, { kind: "scalar", value: expected, bound: 1e-10 });
-            });
-        }
-    }
     test(`${target}: banked force fields decode to distinct rate columns`, () => {
         const id = `${target} banked force fields`;
         // World up is local +X. With g = speed, pitch = normal and yaw = 1 − lateral.

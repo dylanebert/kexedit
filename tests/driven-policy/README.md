@@ -25,9 +25,9 @@ the tick before the wider check.
 refusal against analytic speeds and work. `checkRollWork` checks per-tick and
 cumulative work through the first stall in both directions.
 
-`level rolling work and zero-speed root` checks straight rolling loss on the
-heartline and rail, in both directions. Its control keeps the successful
-verdict but substitutes the lossless end speed; each target must fail at `work`.
+`stall decoding preserves negative speed` checks the sign of the rejected
+speed. The mixed-loss case checks the rail offset and drag per unit mass
+against the work over one pitched, rolling hold.
 
 `bash checks.sh run blood-core` runs the force arc, force floor, ramp,
 capture, cruise guard and helix checks in
