@@ -36,7 +36,7 @@ fn publish(input: [u8]) -> Response {
         let prefix = saved.solve_ride(ride)?
         let ticks = Vec.filled<f32>(16*(prefix.accepted.len()+1),0.0)
         let h = kinematics.publish(prefix,.Bits32,mut ticks)?
-        let path = kinematics.framed_path(prefix,ticks)?
+        let path = kinematics.framed_path(prefix)?
         if path is .Some(p) { kinematics.validate_frames(p.poses)? }
         let info = header(version,prefix,warning,h,path)
         let wire = if ride is .Regions { lanes: data,.. } { lanes(data,version) }

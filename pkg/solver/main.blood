@@ -47,7 +47,7 @@ fn write_solve(prefix: kinematics.Prefix, preview: bool) needs { std.sys.Stdio }
     let n = prefix.accepted.len()
     let rows = Vec.filled<f32>((n+1)*16,0.0)
     let _ = kinematics.publish(prefix,.Bits64,mut rows)?
-    let path = kinematics.framed_path(prefix,rows)?
+    let path = kinematics.framed_path(prefix)?
     let (end,why) = match prefix.verdict {
         .Complete => ("complete","null"),
         .Stalled { need,have,.. } => ("stalled",reason("Energy",need,have)),

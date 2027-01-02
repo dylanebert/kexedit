@@ -153,7 +153,7 @@ pub fn saved_brake() -> u64 {
         }
         let rows = Vec.filled<f32>(48,0.0)
         let h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 6 }
-        let .Some(path) = try { kinematics.framed_path(p,rows)? } catch { _ => return 7 } else { return 8 }
+        let .Some(path) = try { kinematics.framed_path(p)? } catch { _ => return 7 } else { return 8 }
         if h.count != 3 || path.length != 1.5 { return 9 }
         for i in 0..3 {
             let k = 16*i
@@ -251,13 +251,8 @@ pub fn saved_capacity() -> u64 {
     let _h = try { kinematics.publish(p,.Bits32,mut ticks)? } catch { _ => return 4 }
     let travel = (536870912.0f64/200.0).to_f32()
     if ticks[25] != travel { return 5 }
-    let pages = ((travel.to_f64()*2.0+2.0)/1024.0).ceil().to_u64()
-    let bytes = 1049152+16+2*(72+1024*108)+pages*1024*64
-    try { let _path = kinematics.framed_path(p,ticks)?; return 6 } catch {
-        kinematics.CapacityError { diagnostic } => {
-            if diagnostic != "ride capacity: $bytes bytes exceeds the kernel's 268435456" { return 7 }
-        }
-    }
+    let .Some(path) = try { kinematics.framed_path(p)? } catch { _ => return 6 } else { return 7 }
+    if path.poses.len() != 2 || path.meters[1].to_f32() != travel { return 11 }
     let huge = r#""length":2472960,"energy":{"kind":"free"},"initialLanes":{"pitch":{"quantity":"normalG","value":1},"yaw":{"quantity":"lateralG","value":0},"roll":{"quantity":"rollRadPerSecond","value":0}},"transitions":[]"#
     let too_long = try { saved.open_saved_ride(document(5,"[1,2,3]","[0,0,0,1]","0",huge))? } catch { _ => return 8 }
     try { let _p = saved.solve_ride(too_long)?; return 9 } catch {

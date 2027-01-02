@@ -7,42 +7,29 @@ test "authored tail and initial row consume tick capacity" {
     let chunk: u64 = 110664
     let fit = (268435456-fixed)/chunk
     for i in 1..(fit+1) {
-        let last = capacities(i*1024-1, 0.0, 0.5)?
-        assert last.ticks == i*1024 && last.poses == 1024
-        let next = try { capacities(i*1024, 0.0, 0.5)? } catch {
+        check_capacity(i*1024-1,1)?
+        try { check_capacity(i*1024,1)? } catch {
             CapacityError { diagnostic } => {
                 assert i == fit
                 assert diagnostic == "ride capacity: ${fixed+(fit+1)*chunk} bytes exceeds the kernel's 268435456"
                 continue
             }
         }
-        assert i < fit && next.ticks == (i+1)*1024
+        assert i < fit
     }
 }
 
-test "packed travel reserves both pose endpoints" {
-    let ticks = Vec.filled<f32>(48, 0.0)
-    for i in 0..3 { ticks[16*i+7] = 1.0 }
-    let .None = execution_capacity(2048, ticks[0..16], 0.0)? else { assert false; return }
-    for i in 0..2 {
-        ticks[25] = 511.0+i.to_f32()
-        ticks[41] = 2.0*ticks[25]
-        let .Some(cap) = execution_capacity(2048, ticks, 1.0)? else { assert false; return }
-        assert cap.ticks == 3072 && cap.poses == (i+1)*1024
-    }
-    for i in 0..3 {
-        let spacing = if i == 0 { 0.0 } else if i == 1 { -1.0 } else { -2048.0 }
-        let _cap = try { execution_capacity(2048, ticks, spacing)? } catch {
-            CapacityError { diagnostic } => {
-                let expected = if i == 0 { "ride capacity: expected positive chunk counts, got 3, Infinity" }
-                    else if i == 1 { "path count: expected a non-negative integer, got -1023" }
-                    else { "path spacing: expected > 0, got -2048" }
-                assert diagnostic == expected
-                continue
-            }
+test "the first adaptive frame beyond the last complete block is charged" {
+    let fixed: u64 = 1049152+16+3*110664
+    let pages = (268435456-fixed)/65536
+    check_capacity(2048,pages*1024)?
+    try { check_capacity(2048,pages*1024+1)? } catch {
+        CapacityError { diagnostic } => {
+            assert diagnostic == "ride capacity: ${fixed+(pages+1)*65536} bytes exceeds the kernel's 268435456"
+            return
         }
-        assert false
     }
+    assert false
 }
 
 test "short destination or late narrowing overflow publishes nothing" {

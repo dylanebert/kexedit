@@ -7,23 +7,32 @@ pub struct FramedPath {
     pub length: f64
 }
 
-fn append_frame(mut path: FramedPath, s: State, authored: u64) -> () fails { CapacityError } {
-    if path.poses.len()%1024 == 0 {
-        let _budget = check_chunks(authored,path.poses.len().to_f64()/1024.0+1.0)?
-    }
-    if !path.meters.is_empty() && s.distance < path.meters[path.meters.len()-1] {
+struct Frames {
+    authored: u64
+    emit: bool
+    count: u64 = 0
+    last: f64 = 0.0
+    path: FramedPath
+}
+
+fn append_frame(mut frames: Frames, s: State) -> () fails { CapacityError } {
+    if frames.count%1024 == 0 { check_capacity(frames.authored,frames.count+1)? }
+    if s.distance < frames.last {
         fail CapacityError { diagnostic: "path: solved station decreased within a turn" }
     }
+    frames.count += 1
+    frames.last = s.distance
+    if !frames.emit { return }
     let p = s.position
     let q = s.rotation
-    path.poses.push([p.x.to_f32(),p.y.to_f32(),p.z.to_f32(),0.0,q.x.to_f32(),q.y.to_f32(),q.z.to_f32(),q.w.to_f32()])
-    path.meters.push(s.distance)
+    frames.path.poses.push([p.x.to_f32(),p.y.to_f32(),p.z.to_f32(),0.0,q.x.to_f32(),q.y.to_f32(),q.z.to_f32(),q.w.to_f32()])
+    frames.path.meters.push(s.distance)
 }
 
 // For arclength fraction f the chord error is at most D*f*(1-f)
 // times the largest tangent difference. Rotation is uniform in time;
 // |s''| <= |a|+g bounds departure from linear station by (|a|+g)h²/8.
-fn tessellate(mut path: FramedPath, authored: u64, start: State, input: Input, lo: f64, a: State, hi: f64, b: State) -> () fails { CapacityError } {
+fn tessellate(mut frames: Frames, start: State, input: Input, lo: f64, a: State, hi: f64, b: State) -> () fails { CapacityError } {
     let h = hi-lo
     let d = b.distance-a.distance
     let w = input.omega
@@ -39,30 +48,46 @@ fn tessellate(mut path: FramedPath, authored: u64, start: State, input: Input, l
         let mid = (lo+hi)*0.5
         if !(lo < mid && mid < hi) { fail CapacityError { diagnostic: "path: cannot resolve turn in time" } }
         let m = step(start,input,mid)
-        tessellate(mut path,authored,start,input,lo,a,mid,m)?
-        tessellate(mut path,authored,start,input,mid,m,hi,b)?
-    } else { append_frame(mut path,b,authored)? }
+        tessellate(mut frames,start,input,lo,a,mid,m)?
+        tessellate(mut frames,start,input,mid,m,hi,b)?
+    } else { append_frame(mut frames,b)? }
 }
 
-pub fn framed_path(p: Prefix, rows: [f32]) -> Option<FramedPath> fails { CapacityError } {
-    // Keep the same execution eligibility as CLI inspection. Adaptive
-    // output is charged separately as each new pose block is reached.
-    let .Some(_) = execution_capacity(p.length,rows,0.5)? else { return .None }
+pub fn framed_path(p: Prefix) -> Option<FramedPath> fails { CapacityError } {
+    if p.accepted.is_empty() { return .None }
+    .Some(build_frames(p,true)?)
+}
+
+pub fn execution_capacity(p: Prefix) -> () fails { CapacityError } {
+    if !p.accepted.is_empty() { let _ = build_frames(p,false)? }
+}
+
+fn build_frames(p: Prefix, emit: bool) -> FramedPath fails { CapacityError } {
     let n = p.accepted.len()
-    let path = FramedPath { length: p.accepted[n-1].end.distance }
-    append_frame(mut path,p.initial,p.length)?
+    let frames = Frames { authored: p.length, emit, path: FramedPath { length: p.accepted[n-1].end.distance } }
+    append_frame(mut frames,p.initial)?
     let h = 1.0/p.rate
     let zero = math.DVec3.new(0.0,0.0,0.0)
     for i in 0..n {
         let hold = p.accepted[i]
         if hold.input.omega == zero {
-            if i+1 == n || p.accepted[i+1].input.omega != zero { append_frame(mut path,hold.end,p.length)? }
+            if i+1 == n || p.accepted[i+1].input.omega != zero { append_frame(mut frames,hold.end)? }
         } else {
             let a = if i == 0 { p.initial } else { p.accepted[i-1].end }
-            tessellate(mut path,p.length,a,hold.input,0.0,a,h,hold.end)?
+            // At constant speed both bend and travel scale with time.
+            // Reject impossible arcs before materializing millions of frames.
+            if hold.input.gravity == 0.0 && hold.input.a == 0.0 {
+                let w = hold.input.omega
+                let product = (hold.end.distance-a.distance)*w.x.hypot(w.y)*h
+                let available = remaining_frames(p.length)-frames.count
+                if product > 0.001*available.to_f64()*available.to_f64() {
+                    check_capacity(p.length,frames.count+available+1)?
+                }
+            }
+            tessellate(mut frames,a,hold.input,0.0,a,h,hold.end)?
         }
     }
-    .Some(path)
+    frames.path
 }
 
 pub fn validate_frames(poses: [[f32;8]]) -> () fails { PublicationError } {

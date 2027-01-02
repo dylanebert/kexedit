@@ -1,48 +1,16 @@
 namespace kinematics
 
-@derive(Copy)
-pub struct Capacity { pub ticks: u64, pub poses: u64 }
 pub struct CapacityError { pub diagnostic: str }
 
 // Compatibility budget, not a native allocation estimate. Reserve tick zero
-// and the authored tail, but measure absolute travel on packed endpoints only.
-pub fn capacities(length: u64, travel: f64, spacing: f64) -> Capacity fails { CapacityError } {
-    let required = ((travel/spacing+2.0)/1024.0).ceil()
-    let result = check_chunks(length,if required < 1.0 { 1.0 } else { required })?
-    if !(spacing > 0.0) {
-        let count = (travel/spacing).ceil()+1.0
-        if !count.is_finite() || count < 0.0 {
-            fail CapacityError { diagnostic: "path count: expected a non-negative integer, got ${number(count)}" }
-        }
-        fail CapacityError { diagnostic: "path spacing: expected > 0, got ${number(spacing)}" }
-    }
-    result
-}
+// and the authored tail, but only the frames emitted by the accepted prefix.
+fn tick_bytes(length: u64) -> u64 { 1049152+16 + (length/1024+1)*(1024*108+72) }
 
-fn check_chunks(length: u64, pose_chunks: f64) -> Capacity fails { CapacityError } {
-    let chunks = ((length.to_f64()+1.0)/1024.0).ceil()
-    let ticks = chunks*1024.0
-    let poses = pose_chunks*1024.0
-    if !poses.is_finite() {
-        fail CapacityError { diagnostic: "ride capacity: expected positive chunk counts, got ${number(chunks)}, ${number(pose_chunks)}" }
-    }
-    // Ordered binary64 additions also determine the over-budget diagnostic.
-    let bytes = 1049152.0 + ticks*32.0 + ticks*64.0 + chunks*72.0 + ticks*8.0 + ticks*4.0 + poses*32.0 + poses*32.0 + 16.0
-    if bytes > 268435456.0 {
-        fail CapacityError { diagnostic: "ride capacity: ${number(bytes)} bytes exceeds the kernel's 268435456" }
-    }
-    Capacity { ticks: ticks.to_u64(), poses: poses.to_u64() }
-}
+fn remaining_frames(length: u64) -> u64 { (268435456-tick_bytes(length))/(1024*64)*1024 }
 
-// Requires the exact validated slice. Immediate refusal needs no execution.
-pub fn execution_capacity(length: u64, ticks: [f32], spacing: f64) -> Option<Capacity> fails { CapacityError } {
-    if ticks.len() == 16 { return .None }
-    let n = ticks.len()/16
-    for i in 1..n {
-        if distance(ticks,i) < distance(ticks,i-1) {
-            fail CapacityError { diagnostic: "path distance: expected nondecreasing distance at tick $i" }
-        }
+fn check_capacity(length: u64, frames: u64) -> () fails { CapacityError } {
+    let bytes = tick_bytes(length) + (frames+1023)/1024*1024*64
+    if bytes > 268435456 {
+        fail CapacityError { diagnostic: "ride capacity: $bytes bytes exceeds the kernel's 268435456" }
     }
-    let travel = distance(ticks,n-1)-distance(ticks,0)
-    .Some(capacities(length, travel, spacing)?)
 }

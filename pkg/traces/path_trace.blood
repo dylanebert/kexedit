@@ -12,9 +12,7 @@ pub fn stationary_path() -> u64 {
     let brake = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 100.0 } }
     for v in [0.0f64,1.0] {
         let p = try { path_run(v,[brake,brake])? } catch { _ => return 1 }
-        let rows = Vec.filled<f32>(16*(p.accepted.len()+1),0.0)
-        let _h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
-        let result = try { kinematics.framed_path(p,rows)? } catch { _ => return 3 }
+        let result = try { kinematics.framed_path(p)? } catch { _ => return 3 }
         if v == 0.0 { if result is .Some(_) { return 4 }; continue }
         let .Some(path) = result else { return 5 }
         if path.poses.len() != 2 || path.meters[1] != 0.005 { return 6 }
@@ -36,9 +34,7 @@ pub fn path_stops() -> u64 {
     holds[1] = roll
     for v in [0.0001f64,0.01,25.0] {
         let p = try { path_run(v,holds)? } catch { _ => return 1 }
-        let rows = Vec.filled<f32>(103*16,0.0)
-        let _h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
-        let .Some(path) = try { kinematics.framed_path(p,rows)? } catch { _ => return 3 } else { return 4 }
+        let .Some(path) = try { kinematics.framed_path(p)? } catch { _ => return 3 } else { return 4 }
         let d = v/100.0
         if path.poses.len() != 6 || (path.meters[4]-2.0*d).abs() > d*1e-15 { return 5 }
         let center = kinematics.place_car(p,0,d,0.0,math.DVec3.new(0.0,1.0,0.0))
@@ -65,9 +61,7 @@ pub fn path_arc() -> u64 {
     for dir in [-1.0f64,1.0] {
         let arc = kinematics.Intent { shape: .Rates(math.DVec3.new(0.0,dir*100.0,0.0)), energy: .Driven { target: 100.0, accel: 0.0 } }
         let p = try { path_run(100.0,[arc])? } catch { _ => return 1 }
-        let rows = Vec.filled<f32>(32,0.0)
-        let _h = try { kinematics.publish(p,.Bits32,mut rows)? } catch { _ => return 2 }
-        let .Some(path) = try { kinematics.framed_path(p,rows)? } catch { _ => return 3 } else { return 4 }
+        let .Some(path) = try { kinematics.framed_path(p)? } catch { _ => return 3 } else { return 4 }
         if path.length != 1.0 || path.poses.len() < 2 { return 5 }
         for i in 1..path.poses.len() {
             let a = path.poses[i-1]

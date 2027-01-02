@@ -809,14 +809,22 @@ async function checkContract() {
     assert.match(run(trace(["dwell.kex"])).output,
         /^Verdict: stalled\nTicks: 0 of 2\nRefusal tick: 0\nRefusal lane: energy\nNeed \[m\/s\]: 0\nHave \[m\/s\]: 0\n[^\n]+\n0,[^\n]+,,,\n$/);
 
-    // A short motion prefix can be valid even when the spatial path is too
-    // large to allocate. Trace must not depend on spatial path execution.
+    // Straight travel needs only two display poses, regardless of length.
     dwell.initial.speed = 1e10;
     dwell.lanes.speed[0].values = [1e10, 1e10];
     writeFileSync(join(cwd, "long-travel.kex"), JSON.stringify(dwell));
     const travel = traceRows(run(trace(["long-travel.kex"])).output, "Verdict: complete\nTicks: 2 of 2", 2);
     assert.equal(travel[2][4], -2e8, "trace retains the endpoint without a spatial path");
-    diagnostic(solve(["long-travel.kex"]), 2, /ride capacity/);
+    assert.match(run(solve(["long-travel.kex"])).output, /Verdict: complete\nTicks: 2 of 2/);
+    // Two one-radian turns of radius 10^11 m exceed the adaptive pose
+    // budget. Tick inspection still does not require display geometry.
+    const curved = structuredClone(dwell);
+    curved.initial.speed = 1e13;
+    curved.lanes.speed[0].values = [1e13, 1e13];
+    curved.lanes.yaw[0].values = [100, 100];
+    writeFileSync(join(cwd, "long-arc.kex"), JSON.stringify(curved));
+    traceRows(run(trace(["long-arc.kex"])).output, "Verdict: complete\nTicks: 2 of 2", 2);
+    diagnostic(solve(["long-arc.kex"]), 2, /ride capacity/);
     if (probe) {
         inspection(sampleAt324(file), expected.sample);
         rejectsJson(file);

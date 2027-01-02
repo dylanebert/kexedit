@@ -112,7 +112,7 @@ fn motion(ride: saved.Ride, request: Read) -> str fails { Failure } {
         let h = kinematics.publish(p,.Bits64,mut rows)?
         if request is .Trace { let out = verdict(p)?; trace(mut out,rows,h,p)?; return out }
         // Unlike trace, solve and observe require a feasible path allocation.
-        let _ = kinematics.execution_capacity(p.length,rows,0.5)?
+        kinematics.execution_capacity(p)?
         if request is .Observe { tick,offset } {
             let x = offset ?? 0.0
             let reader = kinematics.stations(rows,p,x)?
