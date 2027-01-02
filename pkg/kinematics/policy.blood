@@ -297,7 +297,7 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
             arrival.below = false
             if gap == 0.0 || want <= accel {
                 arrival.tail = 0.0
-                (target,gap*rate)
+                if gap == 0.0 { (v+gap,gap) } else { (target,gap*rate) }
             } else {
                 let a = sign(gap)*accel
                 (compensated(v,v+a/rate,a,rate,mut arrival),a)
