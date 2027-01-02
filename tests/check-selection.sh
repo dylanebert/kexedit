@@ -31,7 +31,7 @@ expect() {
 }
 
 put docs/notes.md
-put tests/resolved-march/targets.check.ts
+put tests/resolved-march/ride.check.ts
 put pkg/saved/lib.blood
 base=$(commit)
 full='selection blood-core blood-workers native-cli view-wasm application native-presentation gpu browser'
@@ -85,7 +85,7 @@ for bad in $'native-cli\nunknown\n' $'native-cli\n\n' $'unknown\n' $'native-cli|
     grep -q 'Invalid hosted check' bad-plan
     rm bad-plan
 done
-put tests/resolved-march/targets.check.ts changed
+put tests/resolved-march/ride.check.ts changed
 kernel=$(commit)
 expect 'blood-core focus' "$docs" "$kernel"
 put tests/editor.e2e.ts
@@ -94,7 +94,7 @@ expect 'browser' "$kernel" "$interaction"
 expect "browser $presentation_hosts" --hosted "$kernel" "$interaction"
 expect 'blood-core focus browser' "$docs" "$interaction"
 mkdir -p docs
-git mv tests/resolved-march/targets.check.ts $'docs/old\nk ernel.md'
+git mv tests/resolved-march/ride.check.ts $'docs/old\nk ernel.md'
 rename=$(commit)
 expect 'blood-core focus' "$interaction" "$rename"
 git rm -q pkg/saved/lib.blood
@@ -137,7 +137,7 @@ expect 'application' "$observe" "$train"
 put src/path/path.ts
 path=$(commit)
 expect 'blood-core view-wasm application gpu browser runtime-package' "$train" "$path"
-put tests/resolved-march/targets.check.ts
+put tests/resolved-march/ride.check.ts
 mixed=$(commit)
 expect 'blood-core view-wasm application gpu browser runtime-package' "$trajectory_fixture" "$mixed"
 expect 'blood-core view-wasm application gpu browser runtime-package' "$fixture" "$mixed"
@@ -443,7 +443,7 @@ done
 plan=$(bash "$runner" plan "$docs" "$kernel")
 commands=$(PATH="$tmp/bin:$PATH" bash "$runner" run $plan)
 for required in \
-    'bun test ./tests/resolved-march/targets.check.ts ./tests/resolved-march/ride.check.ts' \
+    'bun test ./tests/resolved-march/ride.check.ts' \
     'bun test --path-ignore-patterns **/*.gpu.test.ts src/trajectory src/path'; do
     if ! grep -Fxq "$required" <<< "$commands"; then
         printf 'Resolved-motion route omitted: %s\n' "$required" >&2

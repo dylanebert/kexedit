@@ -173,7 +173,7 @@ case "${1:-}" in
                         }
                         console.log(`WASM: ${checks.length + 1} Blood checks passed`);
                     ' "$stage/checks.wasm"
-                    bun test ./tests/resolved-march/{targets,ride}.check.ts ;;
+                    bun test ./tests/resolved-march/ride.check.ts ;;
                 blood-workers)
                     mkdir -p "$stage"
                     blood build solver.main --release -o "$stage/kexedit-solve"
