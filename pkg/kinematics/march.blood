@@ -39,7 +39,7 @@ pub struct Prefix {
 // The diagnostic trace can inspect partial work even on an evaluation error.
 // The motion boundary returns no trajectory in that case.
 pub fn march(initial: State, intents: [Intent], rate: f64, c: Constants, mut accepted: Vec<Accepted>, saved: bool = false) -> Verdict fails { EvaluationError } {
-    let arrival = Arrival {}
+    let arrival = Arrival { pitch_only: saved && initial.rotation == math.DQuat {} }
     for i in 0..intents.len() {
         let s = if i == 0 { initial } else { accepted[i-1].end }
         let intent = intents[i]

@@ -73,9 +73,16 @@ fn area_factor(theta: f64) -> f64 {
     }
 }
 
-fn geometry(rotation: math.DQuat, w: math.DVec3, dt: f64, half_cos: Option<f64> = .None) -> Turn {
+fn geometry(rotation: math.DQuat, w: math.DVec3, dt: f64, half_cos: Option<f64> = .None, pitch_mid: Option<f64> = .None) -> Turn {
     let r = math.DVec3.new(w.x, w.y, -w.z).scale(dt)
     let theta = r.length()
+    if pitch_mid is .Some(angle) {
+        let mid = math.DVec3.new(0.0,angle.sin(),-angle.cos())
+        return Turn {
+            chord: mid.scale(sinc(theta*0.5)), moment: r.cross(mid).scale(moment_factor(theta*0.5)),
+            area: math.DVec3.new(0.0,0.0,r.x*area_factor(theta)), rotation: turned(rotation,r,theta,half_cos)
+        }
+    }
     let forward = math.DVec3.new(0.0, 0.0, -1.0)
     let mid = rotate(turn(r.scale(0.5), theta * 0.25), forward)
     let axis = if theta > 0.0 { math.DVec3.new(r.x/theta, r.y/theta, r.z/theta) } else { r }

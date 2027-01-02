@@ -468,8 +468,31 @@ fn drag_decisions() -> u64 {
     0
 }
 
+// Pitch w,-2w,w gives antisymmetric grade and no net change of speed.
+// Moving the middle rate up increases grade throughout the second half:
+// every pitch angle is inside (-π/2,π/2), where sine is increasing.
+fn mirrored_grade() -> u64 {
+    let s = kinematics.State { position: math.DVec3.new(0.0,0.0,0.0), rotation: math.DQuat {}, speed: 5.0, distance: 0.0 }
+    let c = kinematics.Constants { g: 10.0, mass: 1.0, heart_to_com: 0.0, friction: 0.0, drag: 0.0 }
+    let force = kinematics.Intent { shape: .Forces { normal: 1.0, lateral: 0.0, roll: 0.0 }, energy: .Free }
+    for w in [0.001f64,50.0,150.0] {
+        let outer = kinematics.Intent { shape: .Rates(math.DVec3.new(w,0.0,0.0)), energy: .Free }
+        for i in 0..3 {
+            let pitch = -std.f64.from_bits((2.0*w).to_bits()-1+i)
+            let inner = kinematics.Intent { shape: .Rates(math.DVec3.new(pitch,0.0,0.0)), energy: .Free }
+            let p = try { kinematics.evaluate_prefix(4.0,s,[outer,inner,outer,force],100.0,c,true)? } catch { _ => return 1 }
+            if i == 0 {
+                if !(p.verdict is .UnsatisfiableSpeedMagnitude { tick: 3,.. } && p.accepted.len() == 3) { return 2 }
+            } else if !(p.verdict is .Complete && p.accepted.len() == 4) { return 3 }
+        }
+    }
+    0
+}
+
 @export("checkCapture")
 pub fn capture() -> u64 {
+    let grade_error = mirrored_grade()
+    if grade_error != 0 { return 400+grade_error }
     let drag_error = drag_decisions()
     if drag_error != 0 { return 100+drag_error }
     let miss = cancellation()

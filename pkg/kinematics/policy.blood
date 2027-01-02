@@ -311,6 +311,8 @@ pub fn advance(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants, 
 // Remainder in acceleration units, before division by the tick rate.
 struct Arrival {
     parts: Vec<f64> = []
+    pitch_only: bool = false
+    pitch: Vec<f64> = []
     below: bool = false
     num: Vec<f64> = []
     den: Vec<f64> = []
@@ -611,7 +613,16 @@ fn advance_hold(s: State, shape: Shape, energy: Energy, rate: f64, c: Constants,
     }
     let half_cos: Option<f64> = if saved { saved_half_cos(omega,tick)? } else { .None }
     let dt = 1.0/rate
-    let t = geometry(s.rotation, omega, dt, half_cos)
+    // Pitch rotations commute. Sum rates before converting to radians
+    // so opposite midpoint angles give exactly opposite grade integrals.
+    arrival.pitch_only = arrival.pitch_only && omega.y == 0.0 && omega.z == 0.0
+    let pitch_mid: Option<f64> = if arrival.pitch_only && (omega.x != 0.0 || !arrival.pitch.is_empty()) {
+        accumulate(mut arrival.pitch,omega.x)
+        let mid = remainder(arrival.pitch)/(2.0*rate)
+        accumulate(mut arrival.pitch,omega.x)
+        .Some(mid)
+    } else { .None }
+    let t = geometry(s.rotation,omega,dt,half_cos,pitch_mid)
     let (end,a) = match energy {
         .Free => coast(s,omega,t,rate,c,tick,mut arrival)?,
         .Driven { target, accel } => {
