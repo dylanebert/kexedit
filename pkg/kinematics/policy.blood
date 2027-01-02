@@ -168,8 +168,7 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
         let drag = k*v.abs()
         // Either division or multiplication can overflow even though
         // the quotient speed and net acceleration are both finite.
-        let exact_drag = level && rate == 100.0 && c.friction == 0.0
-        let overflow = exact_drag && !drag.is_finite()
+        let overflow = level && rate == 100.0 && !drag.is_finite()
         let grade = c.g*rise
         accumulate(mut arrival.parts,-grade)
         accumulate(mut arrival.parts,-c.g.fma(rise,-grade))
@@ -198,6 +197,9 @@ fn coast(s: State, w: math.DVec3, t: Turn, rate: f64, c: Constants, tick: u64, m
         if overflow || (level && (speed.abs() == 5.0 || speed.abs() <= std.f64.EPSILON*v.abs())) {
             if rate == 100.0 {
                 let ratio = coast_ratio(mut arrival,c,v)
+                if !ratio.num.is_zero() && ratio.num.is_neg() != (dir < 0.0) {
+                    fail .Energy { tick, need: 0.0, have: rounded_ratio(ratio.num,ratio.den.mul(std.bigint.BigInt.from_u64(100))) }
+                }
                 speed = report_ratio(mut arrival,ratio)
             } else { speed = drag_speed(mut arrival,rate,c,dir) }
         }
@@ -487,18 +489,24 @@ fn entry_ratio(mut state: Arrival) -> Ratio {
 // return to free motion: the next quotient can land on a threshold.
 fn coast_ratio(mut state: Arrival, c: Constants, v: f64) -> Ratio {
     let rate = std.bigint.BigInt.from_u64(100)
-    if c.friction != 0.0 && state.pending > 0 { compose_drag(mut state,100.0,c,sign(v)) }
+    if c.friction != 0.0 && state.pending > 1 { compose_drag(mut state,100.0,c,sign(v)) }
     let ratio = entry_ratio(mut state)
     if state.pending > 0 {
-        let scale = quanta(c.mass).mul(rate).mul(rate).shl(1074)
+        let base = quanta(c.mass).mul(rate).mul(rate)
+        let scale = base.shl(1074)
         let loss = quanta(c.drag).mul(ratio.num.abs()).mul(std.bigint.BigInt.from_u64(state.pending))
+        // For one rolling hold subtract μg before division. Scaling
+        // mass by drag first can lose the whole numerator.
+        let rolling = quanta(c.friction*sign(v)).mul(quanta(c.g)).mul(base).mul(ratio.den)
         // Strip shared binary factors before multiplying. Without this
         // each alternating coast adds over 2000 redundant bits.
         let a = scale.trailing_zeros().unwrap_or(0)
         let b = loss.trailing_zeros().unwrap_or(a)
         let shift = if a < b { a } else { b }
+        let zeros = rolling.trailing_zeros().unwrap_or(shift)
+        if zeros < shift { shift = zeros }
         let factor = scale.shr(shift)
-        ratio = Ratio { num: ratio.num.mul(factor), den: ratio.den.mul(factor).add(loss.shr(shift)) }
+        ratio = Ratio { num: ratio.num.mul(factor).sub(rolling.shr(shift)), den: ratio.den.mul(factor).add(loss.shr(shift)) }
         state.pending = 0
     }
     state.den.clear()

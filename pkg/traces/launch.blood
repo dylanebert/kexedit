@@ -382,6 +382,19 @@ fn drag_decisions() -> u64 {
         let step = run.accepted[0]
         if !(step.end.speed > 0.0 && step.input.a == -1000.0 && step.end.distance == 0.05) { return 24 }
     }
+    // With rolling loss the positive divisor cannot change the sign
+    // of 1000-10μ. At equality retain the stopping pose.
+    for i in 0..6 {
+        let mu = 99.0+(i%3).to_f64()
+        let losses = kinematics.Constants { g: 10.0, mass: 1e-310, heart_to_com: 0.0, friction: mu, drag: if i < 3 { 1.0 } else { 1e30 } }
+        let run = try { kinematics.evaluate_prefix(2.0,fast,[coast,force],100.0,losses,true)? } catch { _ => return 27 }
+        if mu < 100.0 {
+            if !(run.verdict is .UnsatisfiableSpeedMagnitude { tick: 1,.. } && run.accepted.len() == 1) { return 28 }
+        } else {
+            let n = if mu == 100.0 { 1u64 } else { 0u64 }
+            if !(run.verdict is .Stalled { tick,have,.. } && tick == n && run.accepted.len() == n && have.is_finite()) { return 29 }
+        }
+    }
     let trim = kinematics.Intent { shape: .Rates(zero), energy: .Driven { target: 0.0, accel: 500.0 } }
     let shifted = try { kinematics.evaluate_prefix(3.0,fast,[coast,trim,force],100.0,faint,true)? } catch { _ => return 15 }
     if !(shifted.verdict is .UnsatisfiableSpeedMagnitude { tick: 2,.. } && shifted.accepted.len() == 2) { return 16 }
